@@ -457,7 +457,7 @@ class UnifiedArchiveRepository:
             rows = conn.execute(
                 """SELECT * FROM review_events
                    WHERE workspace_id = ? AND target_id = ?
-                   ORDER BY created_at ASC""",
+                   ORDER BY created_at ASC, rowid ASC""",
                 (ws, target_id),
             ).fetchall()
         return [dict(r) for r in rows]

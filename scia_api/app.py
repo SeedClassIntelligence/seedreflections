@@ -1,0 +1,139 @@
+"""Modular FastAPI application factory for SeedReflections v2 Control Plane.
+
+Run locally with:
+    uvicorn scia_api.app:app --host 127.0.0.1 --port 8476
+"""
+from __future__ import annotations
+
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from scia_api.deps import AppRuntime, is_local_request_allowed
+from scia_api.event_bus import WorkspaceEventBus
+from scia_api.model_gateway_v2 import ModelGatewayV2
+from scia_api.routers import archive, artifacts, companion, review, system, work
+from scia_api.worker import BackgroundJobWorker
+from scia_store import LocalBlobStore, SQLiteDatabase, UnifiedArchiveRepository
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def create_app(
+    *,
+    mode: str | None = None,
+    public_origin: str | None = None,
+    data_dir: str | Path | None = None,
+    gateway: ModelGatewayV2 | None = None,
+    companion_enabled: bool | None = None,
+    billing_enabled: bool | None = None,
+    teams_enabled: bool | None = None,
+    external_ai_enabled: bool | None = None,
+) -> FastAPI:
+    resolved_mode = (mode or os.environ.get("SEED_REFLECTIONS_MODE", "local")).strip().lower()
+    if resolved_mode not in {"local", "hosted", "enterprise"}:
+        raise RuntimeError(f"Invalid SEED_REFLECTIONS_MODE: {resolved_mode}")
+
+    resolved_origin = (
+        public_origin
+        if public_origin is not None
+        else os.environ.get("SEED_REFLECTIONS_PUBLIC_ORIGIN", "" if resolved_mode != "local" else "")
+    ).rstrip("/")
+    if resolved_mode != "local" and (not resolved_origin or resolved_origin == "*"):
+        raise RuntimeError("Hosted/enterprise mode requires an explicit SEED_REFLECTIONS_PUBLIC_ORIGIN")
+
+    base_dir = Path(data_dir or os.environ.get("SEED_REFLECTIONS_DATA_DIR", ROOT / "data"))
+    db = SQLiteDatabase(base_dir / "unified.db")
+    blobs = LocalBlobStore(base_dir / "blobs")
+    repo = UnifiedArchiveRepository(db, blobs)
+    event_bus = WorkspaceEventBus()
+    worker = BackgroundJobWorker(repo, event_bus)
+    model_gw = gateway or ModelGatewayV2(
+        monthly_budget_usd=float(os.environ.get("SEED_REFLECTIONS_AI_MONTHLY_BUDGET_USD", "50.0"))
+    )
+
+    runtime = AppRuntime(
+        mode=resolved_mode,
+        public_origin=resolved_origin,
+        repo=repo,
+        event_bus=event_bus,
+        worker=worker,
+        gateway=model_gw,
+        companion_enabled=(
+            companion_enabled
+            if companion_enabled is not None
+            else os.environ.get("SEED_REFLECTIONS_COMPANION_ENABLED", "0") == "1"
+        ),
+        billing_enabled=(
+            billing_enabled
+            if billing_enabled is not None
+            else os.environ.get("SEED_REFLECTIONS_BILLING_ENABLED", "0") == "1"
+        ),
+        teams_enabled=(
+            teams_enabled
+            if teams_enabled is not None
+            else os.environ.get("SEED_REFLECTIONS_TEAM_ENABLED", "0") == "1"
+        ),
+        external_ai_enabled=(
+            external_ai_enabled
+            if external_ai_enabled is not None
+            else os.environ.get("SEED_REFLECTIONS_EXTERNAL_AI_ENABLED", "0") == "1"
+        ),
+    )
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        yield
+        worker.shutdown()
+
+    api = FastAPI(
+        title="SeedReflections Control Plane",
+        version="2.0.0",
+        docs_url=None if resolved_mode != "local" else "/api/v2/docs",
+        redoc_url=None,
+        lifespan=lifespan,
+    )
+    api.state.runtime = runtime
+
+    @api.middleware("http")
+    async def security_and_cors_middleware(request: Request, call_next):
+        if not is_local_request_allowed(request, runtime.mode):
+            return JSONResponse(
+                status_code=403,
+                content={"error": "Local requests require a loopback Host and matching Origin"},
+            )
+        if request.method == "OPTIONS":
+            resp = JSONResponse(status_code=204, content=None)
+        else:
+            resp = await call_next(request)
+
+        # Strict CORS + security headers matching Caddy / S1 contract.
+        origin = (request.headers.get("origin") or "").strip().rstrip("/")
+        if runtime.mode == "local":
+            if origin:
+                resp.headers["Access-Control-Allow-Origin"] = origin
+        elif runtime.public_origin:
+            resp.headers["Access-Control-Allow-Origin"] = runtime.public_origin
+        resp.headers["Vary"] = "Origin"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+        resp.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["X-Frame-Options"] = "DENY"
+        resp.headers["Referrer-Policy"] = "no-referrer"
+        if request.url.path.startswith("/api/"):
+            resp.headers.setdefault("Cache-Control", "no-store")
+        return resp
+
+    api.include_router(system.router)
+    api.include_router(archive.router)
+    api.include_router(review.router)
+    api.include_router(artifacts.router)
+    api.include_router(work.router)
+    api.include_router(companion.router)
+    return api
+
+
+app = create_app()
