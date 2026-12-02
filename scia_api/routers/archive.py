@@ -4,6 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 
+from scia_api import archive_bridge
 from scia_api.deps import AppRuntime, SessionContext, get_runtime, require_authenticated, require_editor
 
 router = APIRouter(prefix="/api/v2", tags=["archive"])
@@ -17,8 +18,9 @@ def list_conversations(
     session: SessionContext = Depends(require_authenticated),
     runtime: AppRuntime = Depends(get_runtime),
 ):
-    items = runtime.repo.list_conversations(session.workspace_id, query=q, limit=limit, offset=offset)
-    total = runtime.repo.count_conversations(session.workspace_id, query=q)
+    items, total = archive_bridge.list_conversations(
+        runtime, session.workspace_id, query=q, limit=limit, offset=offset
+    )
     return {
         "conversations": items,
         "total": total,
@@ -34,7 +36,7 @@ def get_conversation(
     session: SessionContext = Depends(require_authenticated),
     runtime: AppRuntime = Depends(get_runtime),
 ):
-    found = runtime.repo.get_conversation(session.workspace_id, conversation_id)
+    found = archive_bridge.get_conversation(runtime, session.workspace_id, conversation_id)
     if not found:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return found
@@ -45,21 +47,7 @@ def overview(
     session: SessionContext = Depends(require_authenticated),
     runtime: AppRuntime = Depends(get_runtime),
 ):
-    coverage = runtime.repo.source_coverage(session.workspace_id)
-    total_conversations = sum(int(row["conversations"]) for row in coverage)
-    total_messages = sum(int(row["messages"]) for row in coverage)
-    total_unreadable = sum(int(row["unreadable"]) for row in coverage)
-    pending_candidates = runtime.repo.count_candidates(session.workspace_id, "pending")
-    accepted_candidates = runtime.repo.count_candidates(session.workspace_id, "accepted")
-    return {
-        "workspace_id": session.workspace_id,
-        "conversations": total_conversations,
-        "messages": total_messages,
-        "unreadable_conversations": total_unreadable,
-        "pending_candidates": pending_candidates,
-        "accepted_candidates": accepted_candidates,
-        "source_coverage": coverage,
-    }
+    return archive_bridge.merged_overview(runtime, session.workspace_id)
 
 
 @router.post("/imports/json", status_code=202)

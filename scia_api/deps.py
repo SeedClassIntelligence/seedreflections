@@ -56,6 +56,8 @@ class AppRuntime:
         billing_enabled: bool = False,
         teams_enabled: bool = False,
         external_ai_enabled: bool = False,
+        legacy_platform_enabled: bool = True,
+        legacy_data_bridge: bool = False,
     ):
         self.mode = mode
         self.public_origin = public_origin.rstrip("/")
@@ -69,6 +71,8 @@ class AppRuntime:
         self.billing_enabled = billing_enabled
         self.teams_enabled = teams_enabled
         self.external_ai_enabled = external_ai_enabled
+        self.legacy_platform_enabled = legacy_platform_enabled
+        self.legacy_data_bridge = legacy_data_bridge
 
 
 def get_runtime(request: Request) -> AppRuntime:
@@ -120,7 +124,7 @@ def resolve_session(request: Request, runtime: AppRuntime = Depends(get_runtime)
             email="local@seedreflections.local",
             name="Local Owner",
         )
-    token = _extract_bearer(request)
+    token = _extract_bearer(request) or (request.cookies.get("seedreflections_session") or "").strip()
     if not token:
         return SessionContext(
             authenticated=False,

@@ -62,8 +62,8 @@ class DarkConsoleDesignAndSpaTests(unittest.TestCase):
                 self.assertEqual(client.get("/app/review").status_code, 200)
                 self.assertEqual(client.get("/app/nonexistent.js").status_code, 404)
 
-                # Traversal attempts never escape web/dist
-                for bad in ("/app/../../server.py", "/app/../package.json", "/app/assets/../../index.html"):
+                # Traversal attempts never escape web/dist or expose non-public files
+                for bad in ("/app/../../server.py", "/app/../package.json", "/app/assets/../../web/index.html", "/app/%2e%2e/package.json"):
                     self.assertEqual(client.get(bad).status_code, 404, bad)
         finally:
             remove_temp(temp)

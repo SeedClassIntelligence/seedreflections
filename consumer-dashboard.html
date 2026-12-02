@@ -191,6 +191,28 @@ a{color:var(--accent);text-decoration:none}
   min-width: 0;
   transition: all 0.25s ease;
 }
+.cockpit-chat.agent-workspace-mounted {
+  padding: 0;
+  background: transparent;
+  border-color: var(--border);
+  height: calc(100vh - 188px);
+  min-height: 500px;
+  max-height: 760px;
+}
+.cockpit-chat.agent-workspace-mounted > .cockpit-panel-head,
+.cockpit-chat.agent-workspace-mounted > .chat-wrap {
+  display: none;
+}
+#workspace-agent-root {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+#workspace-agent-root[hidden] {
+  display: none;
+}
 
 .cockpit-inspector {
   position:fixed;
@@ -1820,6 +1842,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):
         </div>
       </div>
       <div class="idea-panel" id="idea-panel" role="tabpanel" tabindex="0" hidden></div>
+      <div id="workspace-agent-root" hidden aria-label="Agentic workspace"></div>
       <section id="companion-work" class="companion-work" hidden aria-label="Local agent work">
         <div class="companion-work-head">
           <div><strong>Work with a local agent</strong><p>Choose one source conversation. Review every source read and save the result only when it is useful.</p></div>
@@ -2742,7 +2765,7 @@ async function loadConnectedSources() {
         '<details style="margin-top:8px"'+(found.length ? '' : ' open')+'><summary style="cursor:pointer">Where SeedBridge looked on this computer</summary><div style="margin-top:6px">'+looked.join('')+
         '<div style="margin-top:6px">If you keep a project somewhere else, paste its folder path below. Windows folders such as <code>.claude</code> and <code>.codex</code> are hidden; paste <code>%USERPROFILE%\\.claude\\projects</code> into File Explorer\u2019s address bar to open one.</div></div></details>';
     }
-    var connectors=data.connectors || [];
+    var connectors=Array.isArray(data.seedbridge_connectors) ? data.seedbridge_connectors : (data.connectors || []);
     if (!connectors.length) { list.innerHTML='<div style="font-size:12px;color:var(--text-muted)">No AI applications connected yet.</div>'; return; }
     list.innerHTML=connectors.map(function(item){
       var state=item.status==='synced' ? '✓ Synced' : item.status==='attention' ? 'Needs attention' : 'Connected';
@@ -4478,6 +4501,9 @@ function selectSeedForCockpit(seedId) {
 
   // Populate active working card directly inside Center Workspace Chat
   renderActiveCardInChat(seed);
+  if (window.SeedAgentWorkspace && seed) {
+    window.SeedAgentWorkspace.setFocusSeed({ seed_id: seed.seed_id, title: (seed.content || '').substring(0, 80) });
+  }
   loadWorkSession(seedId);
   showIdeaView(seedId);
 
@@ -4561,6 +4587,10 @@ function clearActiveSeedFocus() {
   var welcomeBlock = document.getElementById('chat-welcome-block');
   if (welcomeBlock) welcomeBlock.style.display = 'block';
   hideIdeaView();
+  if (window.SeedAgentWorkspace) {
+    window.SeedAgentWorkspace.setFocusSeed(null);
+    window.SeedAgentWorkspace.clearSession();
+  }
   renderWorkHome();
   var badge = document.getElementById('cockpit-scope-badge');
   if (badge) badge.textContent = 'All Ideas';
@@ -4587,6 +4617,10 @@ function clearChatStream() {
   activeFocusSeedId = null;
   activeWorkingThreadId = null;
   hideIdeaView();
+  if (window.SeedAgentWorkspace) {
+    window.SeedAgentWorkspace.setFocusSeed(null);
+    window.SeedAgentWorkspace.clearSession();
+  }
   renderWorkHome();
   var badge = document.getElementById('cockpit-scope-badge');
   if (badge) badge.textContent = 'All Ideas';
@@ -7076,11 +7110,50 @@ function renderCompanionJob(job, events) {
     companionButton(card, 'Start another', function(){ companionJobId = null; companionSkipHistory = true;
       target.replaceChildren(); document.getElementById('companion-prompt').focus(); });
 }
+async function mountAgentWorkspaceIfAvailable() {
+  var host = document.getElementById('workspace-agent-root');
+  var panel = document.getElementById('cockpit-chat-panel');
+  if (!host || !panel || host.dataset.mounted === '1') return;
+  try {
+    if (!document.getElementById('seed-agent-workspace-css')) {
+      var link = document.createElement('link');
+      link.id = 'seed-agent-workspace-css';
+      link.rel = 'stylesheet';
+      link.href = '/assets/agent-workspace.css';
+      document.head.appendChild(link);
+    }
+    await new Promise(function(resolve, reject) {
+      if (window.SeedAgentWorkspace) { resolve(); return; }
+      var script = document.createElement('script');
+      script.src = '/assets/agent-workspace.js';
+      script.onload = resolve;
+      script.onerror = reject;
+      document.body.appendChild(script);
+    });
+    if (window.SeedAgentWorkspace) {
+      host.hidden = false;
+      host.dataset.mounted = '1';
+      panel.classList.add('agent-workspace-mounted');
+      window.SeedAgentWorkspace.mount(host, {
+        onOpenSources: function(subtab) { openWorkspaceSources(subtab || 'upload'); },
+        onArtifactSaved: function() { if (typeof loadArtifacts === 'function') loadArtifacts(); }
+      });
+    }
+  } catch (err) {
+    // Graceful fallback to built-in legacy chat panel if bundle is not present
+    host.hidden = true;
+    panel.classList.remove('agent-workspace-mounted');
+  }
+}
+
 async function enableCompanionIfConfigured() {
   try {
     var response = await fetch('/api/v2/capabilities'); var caps = await response.json();
     companionEnabled = !!(response.ok && caps.local_companion);
     document.getElementById('companion-open').hidden = !companionEnabled;
+    if (response.ok && caps.agent_workspace) {
+      mountAgentWorkspaceIfAvailable();
+    }
   } catch (error) { companionEnabled = false; }
 }
 

@@ -648,6 +648,7 @@ class UnifiedArchiveRepository:
             sig_state = "signed_then_edited"
         return {
             **dict(art),
+            "artifact_id": art["id"],
             "content_md": ver["content_md"],
             "content_sha256": ver["content_sha256"],
             "evidence_manifest": json.loads(ver["evidence_manifest_json"]),
@@ -656,3 +657,17 @@ class UnifiedArchiveRepository:
             "signed_sha256": ver["signed_sha256"],
             "signature_state": sig_state,
         }
+
+    def list_artifacts(self, workspace_id: str, limit: int = 200) -> list[dict[str, Any]]:
+        ws = _require_workspace(workspace_id)
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT id FROM artifacts WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT ?",
+                (ws, max(1, min(int(limit), 500))),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            item = self.get_artifact(ws, row["id"])
+            if item:
+                out.append(item)
+        return out

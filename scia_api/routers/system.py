@@ -33,6 +33,9 @@ def capabilities(runtime: AppRuntime = Depends(get_runtime)):
         "teams": runtime.teams_enabled,
         "external_ai": runtime.external_ai_enabled,
         "companion": runtime.companion_enabled,
+        "local_companion": runtime.companion_enabled,
+        "seedbridge": runtime.mode == "local",
+        "agent_workspace": True,
         "streaming_sse": True,
     }
 

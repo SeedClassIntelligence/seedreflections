@@ -3,27 +3,37 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 import seed_signature
+from scia_api import archive_bridge
 from scia_api.deps import AppRuntime, SessionContext, get_runtime, require_authenticated, require_editor
 
 router = APIRouter(prefix="/api/v2", tags=["artifacts"])
 
+ALLOWED_ARTIFACT_KINDS = {"plan", "brief", "report", "task_set", "note", "code_bundle"}
+
 
 class ArtifactCreateBody(BaseModel):
-    kind: str = Field(default="note", pattern="^(plan|brief|report|task_set|note|code_bundle)$")
+    kind: str | None = Field(default=None)
+    type: str | None = Field(default=None)
     title: str = Field(..., min_length=1, max_length=200)
-    content_md: str = Field(..., min_length=1, max_length=200000)
+    content_md: str | None = Field(default=None, max_length=200000)
+    content: str | None = Field(default=None, max_length=200000)
+    status: str | None = Field(default="draft", max_length=40)
     project_id: str | None = None
     seed_id: str | None = None
+    seed_ids: list[str] = Field(default_factory=list)
+    conversation_ids: list[str] = Field(default_factory=list)
     evidence_manifest: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ArtifactUpdateBody(BaseModel):
     title: str = Field(..., min_length=1, max_length=200)
-    content_md: str = Field(..., min_length=1, max_length=200000)
+    content_md: str | None = Field(default=None, max_length=200000)
+    content: str | None = Field(default=None, max_length=200000)
+    status: str | None = Field(default=None, max_length=40)
     evidence_manifest: list[dict[str, Any]] = Field(default_factory=list)
 
 
@@ -32,23 +42,54 @@ class ArtifactSignatureBody(BaseModel):
     certificate_url: str = Field(..., min_length=1, max_length=500)
 
 
+def _resolve_kind(kind: str | None, legacy_type: str | None) -> str:
+    val = (kind or legacy_type or "note").strip().lower()
+    if val not in ALLOWED_ARTIFACT_KINDS:
+        raise HTTPException(status_code=422, detail=f"Unsupported artifact kind: {val}")
+    return val
+
+
+def _resolve_content(content_md: str | None, content: str | None) -> str:
+    text = content_md if content_md is not None else content
+    if text is None or not str(text).strip():
+        raise HTTPException(status_code=422, detail="Artifact content is required")
+    return str(text)
+
+
+@router.get("/artifacts")
+def list_artifacts(
+    type: str = Query(default="", max_length=40),  # noqa: A002
+    session: SessionContext = Depends(require_authenticated),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    items = archive_bridge.list_artifacts(runtime, session.workspace_id, artifact_type=type.strip())
+    return {"artifacts": items, "total": len(items)}
+
+
 @router.post("/artifacts", status_code=201)
 def create_artifact(
     body: ArtifactCreateBody,
     session: SessionContext = Depends(require_editor),
     runtime: AppRuntime = Depends(get_runtime),
 ):
+    kind = _resolve_kind(body.kind, body.type)
+    content = _resolve_content(body.content_md, body.content)
+    seed_id = body.seed_id or (body.seed_ids[0] if body.seed_ids else None)
     artifact = runtime.repo.save_artifact(
         session.workspace_id,
-        kind=body.kind,
+        kind=kind,
         title=body.title,
-        content_md=body.content_md,
+        content_md=content,
         created_by="user",
         project_id=body.project_id,
-        seed_id=body.seed_id,
+        seed_id=seed_id,
         evidence_manifest=body.evidence_manifest,
     )
-    return {"artifact": artifact}
+    norm = archive_bridge.normalize_artifact(
+        {**artifact, "status": body.status or "draft", "seed_ids": body.seed_ids, "conversation_ids": body.conversation_ids}
+    )
+    archive_bridge.sync_artifact_to_legacy(runtime, session.workspace_id, norm)
+    return {"artifact": norm}
 
 
 @router.get("/artifacts/{artifact_id}")
@@ -57,10 +98,61 @@ def get_artifact(
     session: SessionContext = Depends(require_authenticated),
     runtime: AppRuntime = Depends(get_runtime),
 ):
-    artifact = runtime.repo.get_artifact(session.workspace_id, artifact_id)
+    artifact = archive_bridge.get_artifact(runtime, session.workspace_id, artifact_id)
     if not artifact:
         raise HTTPException(status_code=404, detail="Artifact not found")
     return {"artifact": artifact}
+
+
+@router.get("/artifacts/{artifact_id}/export")
+def export_artifact(
+    artifact_id: str,
+    session: SessionContext = Depends(require_authenticated),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    artifact = archive_bridge.get_artifact(runtime, session.workspace_id, artifact_id)
+    if not artifact:
+        raise HTTPException(status_code=404, detail="Artifact not found")
+    markdown = (
+        f"# {artifact.get('title', 'Untitled artifact')}\n\n"
+        f"Type: {artifact.get('type', 'note')}  \n"
+        f"Status: {artifact.get('status', 'draft')}\n\n"
+        f"{artifact.get('content_md', '')}\n"
+    )
+    return {"artifact": artifact, "markdown": markdown}
+
+
+def _update_artifact_impl(
+    artifact_id: str,
+    body: ArtifactUpdateBody,
+    session: SessionContext,
+    runtime: AppRuntime,
+):
+    content = _resolve_content(body.content_md, body.content)
+    try:
+        artifact = runtime.repo.save_artifact(
+            session.workspace_id,
+            kind="note",
+            title=body.title,
+            content_md=content,
+            evidence_manifest=body.evidence_manifest,
+            artifact_id=artifact_id,
+        )
+    except KeyError:
+        # Check if this artifact only exists in legacy workspace_store and promote it cleanly
+        legacy = archive_bridge.get_artifact(runtime, session.workspace_id, artifact_id)
+        if not legacy:
+            raise HTTPException(status_code=404, detail="Artifact not found") from None
+        artifact = runtime.repo.save_artifact(
+            session.workspace_id,
+            kind=legacy.get("kind", "note"),
+            title=body.title,
+            content_md=content,
+            evidence_manifest=body.evidence_manifest,
+        )
+    norm = archive_bridge.normalize_artifact({**artifact, "status": body.status or artifact.get("status", "draft")})
+    archive_bridge.sync_artifact_to_legacy(runtime, session.workspace_id, norm)
+    return {"artifact": norm}
 
 
 @router.put("/artifacts/{artifact_id}")
@@ -70,18 +162,18 @@ def update_artifact(
     session: SessionContext = Depends(require_editor),
     runtime: AppRuntime = Depends(get_runtime),
 ):
-    try:
-        artifact = runtime.repo.save_artifact(
-            session.workspace_id,
-            kind="note",
-            title=body.title,
-            content_md=body.content_md,
-            evidence_manifest=body.evidence_manifest,
-            artifact_id=artifact_id,
-        )
-    except KeyError:
-        raise HTTPException(status_code=404, detail="Artifact not found") from None
-    return {"artifact": artifact}
+    return _update_artifact_impl(artifact_id, body, session, runtime)
+
+
+@router.post("/artifacts/{artifact_id}")
+def update_artifact_post(
+    artifact_id: str,
+    body: ArtifactUpdateBody,
+    session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Legacy consumer-dashboard compatibility alias for artifact updates."""
+    return _update_artifact_impl(artifact_id, body, session, runtime)
 
 
 @router.post("/artifacts/{artifact_id}/signature")
@@ -96,7 +188,9 @@ def attach_signature(
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Artifact not found")
-    return {"artifact": updated}
+    norm = archive_bridge.normalize_artifact(updated)
+    archive_bridge.sync_artifact_to_legacy(runtime, session.workspace_id, norm)
+    return {"artifact": norm}
 
 
 @router.post("/artifacts/{artifact_id}/signature/bridge")
@@ -106,7 +200,7 @@ def sign_artifact_via_bridge(
     runtime: AppRuntime = Depends(get_runtime),
 ):
     """Cryptographically bind the exact server-stored artifact SHA-256 via Seed Signature bridge."""
-    artifact = runtime.repo.get_artifact(session.workspace_id, artifact_id)
+    artifact = archive_bridge.get_artifact(runtime, session.workspace_id, artifact_id)
     if not artifact:
         raise HTTPException(status_code=404, detail="Artifact not found")
     try:
@@ -124,4 +218,6 @@ def sign_artifact_via_bridge(
         signed["signature_id"],
         signed["certificate_url"],
     )
-    return {"artifact": updated, "signature": signed}
+    norm = archive_bridge.normalize_artifact(updated or artifact)
+    archive_bridge.sync_artifact_to_legacy(runtime, session.workspace_id, norm)
+    return {"artifact": norm, "signature": signed}

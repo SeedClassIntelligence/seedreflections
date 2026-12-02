@@ -165,6 +165,8 @@
   border: 1px solid var(--border-strong);
   background: var(--bg-surface);
   color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .pill-green {

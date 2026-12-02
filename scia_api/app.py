@@ -1,4 +1,13 @@
-"""Modular FastAPI application factory for SeedReflections v2 Control Plane.
+"""Modular FastAPI application factory for SeedReflections Unified Control Plane.
+
+Serves BOTH:
+  1. The complete SeedReflections platform (front-page website `/`, `/consumer`
+     with SeedBridge, Library, Review, Overview, Tools, Prompt Engine, Settings,
+     and `/admin`) via the in-process legacy bridge.
+  2. The upgraded Phase 1-5 Control Plane (SSE streaming + native tools,
+     persistent Work Sessions + unified diff proposals, pluggable OpenCode /
+     Goose companion protocol, live OAuth 2.1 PKCE connectors, MCP + RFC 9728,
+     Seed Signature digest bridge, and the Antigravity-style Agentic Workspace).
 
 Run locally with:
     uvicorn scia_api.app:app --host 127.0.0.1 --port 8476
@@ -14,6 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 from scia_api.deps import AppRuntime, is_local_request_allowed
 from scia_api.event_bus import WorkspaceEventBus
+from scia_api.legacy_bridge import proxy_to_legacy
 from scia_api.model_gateway_v2 import ModelGatewayV2
 from scia_api.routers import archive, artifacts, companion, connectors, mcp, review, system, work
 from scia_api.worker import BackgroundJobWorker
@@ -34,6 +44,8 @@ def create_app(
     billing_enabled: bool | None = None,
     teams_enabled: bool | None = None,
     external_ai_enabled: bool | None = None,
+    legacy_platform_enabled: bool = True,
+    legacy_data_bridge: bool | None = None,
 ) -> FastAPI:
     resolved_mode = (mode or os.environ.get("SEED_REFLECTIONS_MODE", "local")).strip().lower()
     if resolved_mode not in {"local", "hosted", "enterprise"}:
@@ -47,7 +59,16 @@ def create_app(
     if resolved_mode != "local" and (not resolved_origin or resolved_origin == "*"):
         raise RuntimeError("Hosted/enterprise mode requires an explicit SEED_REFLECTIONS_PUBLIC_ORIGIN")
 
-    base_dir = Path(data_dir or os.environ.get("SEED_REFLECTIONS_DATA_DIR", ROOT / "data"))
+    default_data_dir = Path(os.environ.get("SEED_REFLECTIONS_DATA_DIR", ROOT / "data"))
+    base_dir = Path(data_dir) if data_dir is not None else default_data_dir
+    # Auto-enable legacy archive/artifact unification for real deployments while
+    # keeping isolated temp-dir unit tests completely hermetic unless explicitly enabled.
+    resolved_legacy_data_bridge = (
+        legacy_data_bridge
+        if legacy_data_bridge is not None
+        else (legacy_platform_enabled and data_dir is None)
+    )
+
     db = SQLiteDatabase(base_dir / "unified.db")
     blobs = LocalBlobStore(base_dir / "blobs")
     repo = UnifiedArchiveRepository(db, blobs)
@@ -89,6 +110,8 @@ def create_app(
             if external_ai_enabled is not None
             else os.environ.get("SEED_REFLECTIONS_EXTERNAL_AI_ENABLED", "0") == "1"
         ),
+        legacy_platform_enabled=legacy_platform_enabled,
+        legacy_data_bridge=resolved_legacy_data_bridge,
     )
 
     @asynccontextmanager
@@ -107,6 +130,9 @@ def create_app(
 
     @api.middleware("http")
     async def security_and_cors_middleware(request: Request, call_next):
+        raw_path = (request.scope.get("raw_path") or b"").decode("latin-1", errors="ignore").lower()
+        if ".." in request.url.path or "%2e%2e" in raw_path or ".." in raw_path:
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
         if not is_local_request_allowed(request, runtime.mode):
             return JSONResponse(
                 status_code=403,
@@ -144,31 +170,46 @@ def create_app(
     api.include_router(mcp.router)
 
     web_dist = (ROOT / "web" / "dist").resolve()
+    embed_dist = (ROOT / "web" / "dist-embed").resolve()
 
-    def _safe_web_file(rel_path: str) -> Path | None:
-        if not web_dist.is_dir():
+    def _safe_file(base: Path, rel_path: str) -> Path | None:
+        if not base.is_dir():
             return None
-        candidate = (web_dist / rel_path.lstrip("/")).resolve()
-        if not candidate.is_relative_to(web_dist) or not candidate.is_file():
+        candidate = (base / rel_path.lstrip("/")).resolve()
+        if not candidate.is_relative_to(base) or not candidate.is_file():
             return None
         return candidate
 
+    @api.get("/assets/agent-workspace.js")
+    def serve_embedded_workspace_js():
+        target = _safe_file(embed_dist, "agent-workspace.js")
+        if not target:
+            return JSONResponse(status_code=404, content={"detail": "Agent workspace bundle not built"})
+        return FileResponse(target, media_type="application/javascript", headers={"Cache-Control": "no-cache"})
+
+    @api.get("/assets/agent-workspace.css")
+    def serve_embedded_workspace_css():
+        target = _safe_file(embed_dist, "agent-workspace.css")
+        if not target:
+            return JSONResponse(status_code=404, content={"detail": "Agent workspace stylesheet not built"})
+        return FileResponse(target, media_type="text/css", headers={"Cache-Control": "no-cache"})
+
     @api.get("/app")
     def serve_spa_root():
-        index_file = _safe_web_file("index.html")
+        index_file = _safe_file(web_dist, "index.html")
         if not index_file:
             return JSONResponse(status_code=404, content={"detail": "Frontend bundle not built (run npm run build in web/)"})
         return FileResponse(index_file, headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
 
     @api.get("/app/{asset_path:path}")
     def serve_spa_asset(asset_path: str):
-        target = _safe_web_file(asset_path)
+        target = _safe_file(web_dist, asset_path)
         if target:
             headers = {"Cache-Control": "public, max-age=31536000, immutable"} if asset_path.startswith("assets/") else {"Cache-Control": "no-cache"}
             return FileResponse(target, headers=headers)
         if "." in Path(asset_path).name:
             return JSONResponse(status_code=404, content={"detail": "Asset not found"})
-        index_file = _safe_web_file("index.html")
+        index_file = _safe_file(web_dist, "index.html")
         if not index_file:
             return JSONResponse(status_code=404, content={"detail": "Frontend bundle not built"})
         return FileResponse(index_file, headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
@@ -176,6 +217,25 @@ def create_app(
     @api.get("/workspace")
     def redirect_workspace():
         return RedirectResponse(url="/app", status_code=302)
+
+    if legacy_platform_enabled:
+        @api.api_route("/", methods=["GET", "HEAD"])
+        async def legacy_root(request: Request):
+            return await proxy_to_legacy(
+                request,
+                mode=runtime.mode,
+                public_origin=runtime.public_origin,
+                companion_enabled=runtime.companion_enabled,
+            )
+
+        @api.api_route("/{full_path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"])
+        async def legacy_catchall(request: Request, full_path: str):
+            return await proxy_to_legacy(
+                request,
+                mode=runtime.mode,
+                public_origin=runtime.public_origin,
+                companion_enabled=runtime.companion_enabled,
+            )
 
     return api
 
