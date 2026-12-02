@@ -10,16 +10,20 @@ from scia_store.runner_registry import (
     list_runners,
     validate_runner_and_scope,
 )
+from scia_store.work_repo import ProposalConflictError, WorkSessionRepository, compute_unified_diff
 
 __all__ = [
     "BlobStore",
     "CAPABILITY_SCOPES",
     "LocalBlobStore",
+    "ProposalConflictError",
     "RUNNERS",
     "RunnerSpec",
     "SQLiteDatabase",
     "StoredBlob",
     "UnifiedArchiveRepository",
+    "WorkSessionRepository",
+    "compute_unified_diff",
     "get_runner",
     "list_migrations",
     "list_runners",

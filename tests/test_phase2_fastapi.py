@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import archive_store
 import auth_store
 import companion_jobs
+import companion_pairing
 from model_invoke import ModelCallError
 from scia_api.app import create_app
 from scia_api.model_gateway_v2 import (
@@ -109,6 +110,7 @@ class FastAPIControlPlaneTests(unittest.TestCase):
         self.patches = [
             patch.object(archive_store, "DB_PATH", self.root / "legacy_archive.db"),
             patch.object(companion_jobs, "DB_PATH", self.root / "companion_jobs.db"),
+            patch.object(companion_pairing, "DB_PATH", self.root / "companion_pairing.db"),
         ]
         for p in self.patches:
             p.start()
@@ -202,9 +204,11 @@ class FastAPIControlPlaneTests(unittest.TestCase):
             self.assertEqual(parsed_sse[0][0], "connected")
             self.assertGreaterEqual(len(parsed_sse), 2)
 
-            # Pluggable companion job endpoint supports OpenCode + project_sandbox, rejects invalid scope
+            # Pluggable companion job endpoint requires paired device, supports OpenCode + project_sandbox, rejects invalid scope
+            pair_req = client.post("/api/v2/companion/pair/request").json()
+            paired = client.post("/api/v2/companion/pair/claim", json={"code": pair_req["code"], "name": "Test PC"}).json()
             oc = client.post("/api/v2/companion/jobs", json={
-                "device_id": "dev-1",
+                "device_id": paired["device_id"],
                 "conversation_id": conv_id,
                 "prompt": "Build migration script",
                 "runner": "opencode",
@@ -213,7 +217,7 @@ class FastAPIControlPlaneTests(unittest.TestCase):
             self.assertEqual(oc.status_code, 201)
             self.assertEqual(oc.json()["job"]["runner"], "opencode")
             bad = client.post("/api/v2/companion/jobs", json={
-                "device_id": "dev-1",
+                "device_id": paired["device_id"],
                 "conversation_id": conv_id,
                 "prompt": "Try sandbox on openmausbot",
                 "runner": "openmausbot",
