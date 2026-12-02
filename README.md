@@ -1,19 +1,25 @@
-# Seed Reflection — Standalone Product
+# SeedReflections — Canonical Platform
 
 > Find every lost idea in your AI conversations.
 
-**Seed Reflections** imports complete AI conversation exports and documents, preserves their source evidence, maps reviewable ideas and decisions, and provides a workspace for continuing the work.
+**SeedReflections** imports complete AI conversation exports and documents, preserves their source evidence, maps reviewable ideas and decisions, and provides a workspace for continuing the work.
+
+## One canonical home
+
+This repository's `main` branch is the single source tree for the public site, consumer Workspace, administration, local and hosted server, deployment, tests, and integration experiments. The root `consumer-dashboard.html` is the actual consumer interface; `index.html` is the public site; `admin-dashboard.html` is the admin interface. `server.py` serves all three with one local/hosted backend. `deploy/` contains the persistent-server deployment and recovery scripts. `tests/` holds product and regression checks.
+
+`docs/LOCAL_COMPANION.md` explains the optional agent companion and its current limits. Its implementation is in `companion_*.py` and `experiments/openmausbot-spike/`. `experiments/runtime-spike/` preserves the earlier OpenCode transport proof. `experiments/design/workroom-prototype.html` is a historical design reference, **not** another product entry point or an alternative dashboard. Keep new product work in the root app and supporting modules; keep disposable proofs in `experiments/`. Do not treat experimental code as a deployed capability.
 
 The authoritative product definition, consumer journey, capability inventory, tier truth, and public-claims rules are maintained in [PRODUCT_CAPABILITIES_AND_TIERS.md](PRODUCT_CAPABILITIES_AND_TIERS.md).
 
-This folder is completely independent and has no dependencies on the Seed Reflections Code Indexer repository.
+This repository is independent of the Seed Reflections Code Indexer repository.
 
 ---
 
 ## Folder Structure
 
 ```
-seed-reflection-isolated/
+seedreflections/
 ├── consumer-dashboard.html ← Main dashboard UI (seeds, garden, chats)
 ├── admin-dashboard.html    ← Admin panel
 ├── index.html              ← Landing and setup page

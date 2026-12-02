@@ -9,6 +9,7 @@
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import sqlite3
 from contextlib import closing
@@ -41,11 +42,23 @@ def _connect():
     db.execute("""CREATE TABLE IF NOT EXISTS agent_tokens(
         id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, name TEXT NOT NULL,
         digest TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
-        revoked_at TEXT, last_used_at TEXT, use_count INTEGER NOT NULL DEFAULT 0)""")
+        revoked_at TEXT, last_used_at TEXT, use_count INTEGER NOT NULL DEFAULT 0,
+        purpose TEXT NOT NULL DEFAULT 'connector', companion_job_id TEXT)""")
+    columns={row[1] for row in db.execute("PRAGMA table_info(agent_tokens)")}
+    if "purpose" not in columns:
+        db.execute("ALTER TABLE agent_tokens ADD COLUMN purpose TEXT NOT NULL DEFAULT 'connector'")
+    if "companion_job_id" not in columns:
+        db.execute("ALTER TABLE agent_tokens ADD COLUMN companion_job_id TEXT")
+    db.commit()
     return db
 
 
-def create_token(workspace_id, name, days=DEFAULT_DAYS):
+def create_token(workspace_id, name, days=DEFAULT_DAYS, *, minutes=None, companion_job_id=None):
+    if minutes is not None and (type(minutes) is not int or not 1 <= minutes <= 60):
+        raise ValueError("Short-lived agent grants must last 1 to 60 minutes")
+    if companion_job_id is not None and (not isinstance(companion_job_id,str) or
+            not re.fullmatch(r"[a-f0-9]{32}",companion_job_id) or minutes is None):
+        raise ValueError("Companion grants require a job ID and a short lifetime")
     name = " ".join(str(name or "").split())[:60] or "Assistant"
     with closing(_connect()) as db, db:
         active = db.execute("SELECT COUNT(*) FROM agent_tokens WHERE workspace_id=? AND revoked_at IS NULL AND expires_at>?",
@@ -54,9 +67,12 @@ def create_token(workspace_id, name, days=DEFAULT_DAYS):
             raise ValueError(f"A workspace can have at most {MAX_ACTIVE_PER_WORKSPACE} active tokens. Revoke one first.")
         token = PREFIX + secrets.token_urlsafe(32)
         token_id = secrets.token_hex(8)
-        created, expires = _now(), _now() + timedelta(days=int(days))
-        db.execute("INSERT INTO agent_tokens(id,workspace_id,name,digest,created_at,expires_at) VALUES(?,?,?,?,?,?)",
-                   (token_id, workspace_id, name, _digest(token), _iso(created), _iso(expires)))
+        created = _now()
+        expires = created + (timedelta(minutes=minutes) if minutes is not None else timedelta(days=int(days)))
+        db.execute("""INSERT INTO agent_tokens(id,workspace_id,name,digest,created_at,expires_at,purpose,companion_job_id)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                   (token_id, workspace_id, name, _digest(token), _iso(created), _iso(expires),
+                    "companion" if companion_job_id else "connector", companion_job_id))
     return {"id": token_id, "name": name, "token": token, "created_at": _iso(created), "expires_at": _iso(expires)}
 
 
@@ -88,4 +104,5 @@ def verify(token):
         if row["revoked_at"] is not None or row["expires_at"] <= _iso(_now()):
             return None
         db.execute("UPDATE agent_tokens SET last_used_at=?, use_count=use_count+1 WHERE id=?", (_iso(_now()), row["id"]))
-    return {"id": row["id"], "workspace_id": row["workspace_id"]}
+    return {"id": row["id"], "workspace_id": row["workspace_id"],
+            "purpose": row["purpose"], "companion_job_id": row["companion_job_id"]}

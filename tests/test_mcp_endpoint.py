@@ -67,6 +67,39 @@ class TokenStoreTests(unittest.TestCase):
             agent_tokens.create_token("ws-a", "one too many")
         agent_tokens.create_token("ws-b", "different workspace is fine")
 
+    def test_short_lived_token_expires_and_preserves_default(self):
+        from datetime import datetime, timedelta
+        made = agent_tokens.create_token("ws-a", "companion", minutes=15)
+        default = agent_tokens.create_token("ws-a", "connector")
+        created = datetime.fromisoformat(made["created_at"].replace("Z", "+00:00"))
+        expires = datetime.fromisoformat(made["expires_at"].replace("Z", "+00:00"))
+        default_expires = datetime.fromisoformat(default["expires_at"].replace("Z", "+00:00"))
+        self.assertEqual(expires-created, timedelta(minutes=15))
+        self.assertEqual(default_expires-datetime.fromisoformat(default["created_at"].replace("Z", "+00:00")), timedelta(days=90))
+        with patch.object(agent_tokens, "_now", return_value=expires + timedelta(seconds=1)):
+            self.assertIsNone(agent_tokens.verify(made["token"]))
+        self.assertIsNotNone(agent_tokens.verify(default["token"]))
+        for invalid in [0, 61, True, "15", 1.5]:
+            with self.assertRaises(ValueError):
+                agent_tokens.create_token("ws-a", "invalid", minutes=invalid)
+
+    def test_existing_token_database_migrates_without_changing_connector_scope(self):
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(agent_tokens.DB_PATH)) as db, db:
+            db.execute("""CREATE TABLE agent_tokens(id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL,
+                name TEXT NOT NULL, digest TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL, revoked_at TEXT, last_used_at TEXT,
+                use_count INTEGER NOT NULL DEFAULT 0)""")
+        made=agent_tokens.create_token("ws-a","existing connector")
+        verified=agent_tokens.verify(made["token"])
+        self.assertEqual(verified["purpose"],"connector")
+        self.assertIsNone(verified["companion_job_id"])
+        job=agent_tokens.create_token("ws-a","job",minutes=15,companion_job_id="a"*32)
+        self.assertEqual(agent_tokens.verify(job["token"])["companion_job_id"],"a"*32)
+        with self.assertRaises(ValueError):
+            agent_tokens.create_token("ws-a","bad job",companion_job_id="a"*32)
+
 
 class ProtocolTests(unittest.TestCase):
     def rpc(self, method, params=None, rid=1):
@@ -130,8 +163,11 @@ class HttpTests(unittest.TestCase):
                 text = response.read().decode()
                 return response.status, (json.loads(text) if text else None), response.headers
         except urllib.error.HTTPError as error:
-            text = error.read().decode()
-            return error.code, (json.loads(text) if text else None), error.headers
+            try:
+                text = error.read().decode()
+                return error.code, (json.loads(text) if text else None), error.headers
+            finally:
+                error.close()
 
     def session(self, method, path, body=None):
         status, data, _ = self.request(method, path, body)
@@ -171,6 +207,15 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.session("POST", "/api/v2/agent-tokens/revoke", {"id": listing[0]["id"]})[0], 200)
         self.assertEqual(self.mcp({"jsonrpc": "2.0", "id": 1, "method": "ping"})[0], 401)
         self.assertEqual(self.session("POST", "/api/v2/agent-tokens/revoke", {"id": "nope"})[0], 404)
+
+    def test_short_lived_grant_route_and_revoke(self):
+        status, made = self.session("POST", "/api/v2/agent-tokens", {"name":"local companion", "expires_in_minutes":15})
+        self.assertEqual(status, 201)
+        self.assertEqual(self.mcp({"jsonrpc":"2.0","id":1,"method":"ping"}, token=made["token"])[0], 200)
+        for invalid in [0, 61, True, "15", None]:
+            self.assertEqual(self.session("POST", "/api/v2/agent-tokens", {"expires_in_minutes":invalid})[0], 400)
+        self.assertEqual(self.session("POST", "/api/v2/agent-tokens/revoke", {"id":made["id"]})[0], 200)
+        self.assertEqual(self.mcp({"jsonrpc":"2.0","id":2,"method":"ping"}, token=made["token"])[0], 401)
 
     def test_origin_size_method_and_rate_limits(self):
         ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}

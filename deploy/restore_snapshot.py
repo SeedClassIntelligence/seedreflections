@@ -15,6 +15,7 @@ import tarfile
 import time
 
 MAX_BYTES = 200 * 1024 ** 3
+EPHEMERAL_CREDENTIAL_DBS = {"agent_tokens.db", "companion_pairing.db"}
 
 
 class RestoreError(RuntimeError):
@@ -38,6 +39,32 @@ def _safe_members(tar):
             raise RestoreError("Backup is larger than the safety limit.")
         members.append(member)
     return members
+
+
+def _invalidate_restored_credentials(staging):
+    """Keep archive/accounts, but refuse to resurrect pre-restore access."""
+    archive = os.path.join(staging, "archive.db")
+    db = sqlite3.connect(archive)
+    try:
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        with db:
+            for table in ("runtime_sessions", "runtime_password_resets", "runtime_invitations",
+                          "model_credentials", "google_drive_states"):
+                if table in tables:
+                    db.execute(f"DELETE FROM {table}")
+            if "api_integrations" in tables:
+                db.execute("UPDATE api_integrations SET status='revoked'")
+            if "google_drive_connections" in tables:
+                db.execute("UPDATE google_drive_connections SET status='disconnected'")
+    except sqlite3.DatabaseError as exc:
+        raise RestoreError(f"Could not invalidate restored credentials: {exc}") from exc
+    finally:
+        db.close()
+    for folder, _dirs, files in os.walk(staging):
+        for name in files:
+            if name in EPHEMERAL_CREDENTIAL_DBS or any(name == db_name + suffix
+                    for db_name in EPHEMERAL_CREDENTIAL_DBS for suffix in ("-wal", "-shm")):
+                os.unlink(os.path.join(folder, name))
 
 
 def restore(backup_path, data_dir):
@@ -69,6 +96,7 @@ def restore(backup_path, data_dir):
                 db.close()
             if result != "ok":
                 raise RestoreError(f"A database in the backup is damaged ({os.path.relpath(path, staging)}): {result}")
+        _invalidate_restored_credentials(staging)
         os.makedirs(aside)
         moved_aside, moved_in = [], []
         try:

@@ -1,0 +1,5 @@
+node_modules/
+.npm-cache/
+.opencode/
+seeds.json
+tmp*/

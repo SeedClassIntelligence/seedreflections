@@ -46,7 +46,7 @@ import mailer
 from html import escape as _esc
 import seed_signature
 import auth_store as _auth_store
-from workspace_store import load_workspace, save_workspace, storage_status, create_empty_workspace, accept_tenant_candidate
+from workspace_store import load_workspace, save_workspace, append_artifact_once, storage_status, create_empty_workspace, accept_tenant_candidate
 from auth_store import (signup as auth_signup, login as auth_login, authenticate as auth_authenticate,
     logout as auth_logout, delete_account as auth_delete_account, create_password_reset as auth_create_password_reset, reset_password as auth_reset_password, consume_auth_attempt, list_members as auth_list_members,
     list_workspaces as auth_list_workspaces, create_invitation as auth_create_invitation,
@@ -81,6 +81,9 @@ from workspace_agent import run_agent, make_draft_tool, make_proposal_tools, mak
 import work_sessions
 import work_context
 import agent_tokens
+import companion_jobs
+import companion_pairing
+import companion_result
 import mcp_endpoint
 import time as _time_module
 import tenant_archive_store as _tenant_archive_module
@@ -91,6 +94,19 @@ from tool_store import list_tools as list_workspace_tools, get_tool as get_works
 PORT = int(os.environ.get("SEED_REFLECTIONS_PORT", "8476"))
 DEPLOYMENT_MODE = os.environ.get("SEED_REFLECTIONS_MODE", "local").strip().lower()
 if DEPLOYMENT_MODE not in {"local","hosted","enterprise"}: raise RuntimeError("Invalid SEED_REFLECTIONS_MODE")
+COMPANION_API_ENABLED = os.environ.get("SEED_REFLECTIONS_COMPANION_ENABLED") == "1"
+
+
+def expire_companion_grants():
+    """Make a lost or crashed companion job visibly terminal after its grant expires."""
+    if not COMPANION_API_ENABLED:
+        return
+    for job in companion_jobs.overdue_grants():
+        if job["grant_id"]:
+            agent_tokens.revoke_token(job["workspace_id"],job["grant_id"])
+        companion_jobs.transition(job["workspace_id"],job["id"],job["state"],"expired",
+            "grant_expired",error="Source access expired; start a new job",
+            expected_generation=job["generation"])
 # Local mode only: lets someone on their own machine add pages from their own network. Hosted mode ignores it.
 # The built-in "signing" screens below only simulate a signature (a hash, not a real one). They are off unless someone
 # running locally turns them on for a demo, and they never run in hosted or enterprise mode. Real signing goes through
@@ -1502,9 +1518,41 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
         except (ValueError,UnicodeDecodeError):
             self._send_json({"jsonrpc":"2.0","id":None,"error":{"code":-32700,"message":"Parse error"}},400); return
         workspace_id=grant["workspace_id"]
+        companion_job=companion_jobs.by_grant(workspace_id,grant["id"]) if grant["purpose"]=="companion" else None
+        if grant["purpose"]=="companion":
+            if not COMPANION_API_ENABLED:
+                self._send_json({"error":"Companion access is disabled"},403); return
+            if not companion_job or companion_job["id"]!=grant["companion_job_id"]:
+                self._send_json({"error":"Companion source grant has no active job"},403); return
+            if companion_job["state"]!="running" or not isinstance(payload,dict):
+                self._send_json({"error":"Companion job is not running"},403); return
+            method=payload.get("method")
+            if method not in {"initialize","ping","tools/list","tools/call"}:
+                self._send_json({"error":"Companion source grant permits read only"},403); return
+            if method=="tools/call":
+                params=payload.get("params")
+                args=params.get("arguments") if isinstance(params,dict) else None
+                if not isinstance(params,dict) or params.get("name")!="read_conversation" or \
+                        not isinstance(args,dict) or args.get("conversation_id")!=companion_job["conversation_id"]:
+                    self._send_json({"error":"Source is outside this companion job"},403); return
+                latest=companion_jobs.latest_event(workspace_id,companion_job["id"])
+                if not latest or latest["kind"]!="permission_decision" or \
+                        latest["payload"].get("behavior")!="allow":
+                    self._send_json({"error":"Approve this source read in the Workspace first"},403); return
         reply=mcp_endpoint.handle(payload,_AgentStores(workspace_id,load_workspace(workspace_id=workspace_id)))
         if reply is None:
             self.send_response(202); self.send_header("Content-Length","0"); self.end_headers(); return
+        if companion_job and payload.get("method")=="tools/list":
+            reply["result"]["tools"]=[tool for tool in reply["result"]["tools"] if tool["name"]=="read_conversation"]
+        if companion_job and payload.get("method")=="tools/call" and isinstance(reply,dict) and \
+                isinstance(reply.get("result"),dict) and not reply["result"].get("isError"):
+            try:
+                read=json.loads(reply["result"]["content"][0]["text"])
+                ordinals=[item["message"] for item in read["messages"]]
+            except (KeyError,IndexError,TypeError,ValueError):
+                self._send_json({"error":"Source read could not be recorded"},503); return
+            if not companion_jobs.record_read(workspace_id,grant["id"],companion_job["conversation_id"],ordinals):
+                self._send_json({"error":"Source read could not be recorded"},503); return
         self._send_json(reply)
 
     def _send_json(self, data, status=200):
@@ -1558,12 +1606,16 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
     def _do_GET_impl(self):
         if not self._local_request_allowed(): return
         path = self.path.split("?")[0]
+        if path.startswith("/api/v2/companion/") and not COMPANION_API_ENABLED:
+            self._send_json({"error":"Not found"},404); return
+        if path.startswith("/api/v2/companion/"): expire_companion_grants()
         if (path in LEGACY_SIGNING_PATHS and not LOCAL_SIGNING_DEMO) or (path.startswith("/seeds/verify/") and DEPLOYMENT_MODE != "local"):
             self._send_json({"error":"Not found"},404); return
         if path == "/api/v2/capabilities":
             self._send_json({"mode":DEPLOYMENT_MODE,"billing":os.environ.get("SEED_REFLECTIONS_BILLING_ENABLED","0")=="1",
                 "external_ai":os.environ.get("SEED_REFLECTIONS_EXTERNAL_AI_ENABLED","0")=="1",
-                "teams":os.environ.get("SEED_REFLECTIONS_TEAM_ENABLED","0")=="1","local_first":True,
+                "teams":os.environ.get("SEED_REFLECTIONS_TEAM_ENABLED","0")=="1",
+                "local_companion":COMPANION_API_ENABLED,"local_first":True,
                 "product_version":2,"runtime":"unified","hosted_archive_ingestion":True})
             return
         if path == "/api/v2/health":
@@ -1572,6 +1624,30 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/v2/readiness":
             result=production_readiness(); self._send_json(result,200 if result["ready"] else 503); return
+        if path=="/api/v2/companion/device/next":
+            device=companion_pairing.verify(self._bearer_token())
+            if not device: self._send_json({"error":"Paired device token required"},401); return
+            job=companion_jobs.next_queued(device["workspace_id"],device["owner_id"],device["id"])
+            self._send_json({"job":job}); return
+        companion_device_job=re.fullmatch(r"/api/v2/companion/device/jobs/([a-f0-9]{32})",path)
+        if companion_device_job:
+            device=companion_pairing.verify(self._bearer_token())
+            if not device: self._send_json({"error":"Paired device token required"},401); return
+            job=companion_jobs.get(device["workspace_id"],companion_device_job.group(1))
+            if not job or job["owner_id"]!=device["owner_id"] or job["device_id"]!=device["id"]:
+                self._send_json({"error":"Job not found"},404); return
+            self._send_json({"job":job,"events":companion_jobs.events(device["workspace_id"],job["id"])}); return
+        if path in {"/api/v2/companion/devices", "/api/v2/companion/jobs"} or re.fullmatch(r"/api/v2/companion/jobs/[a-f0-9]{32}",path):
+            user=self._runtime_user()
+            if not user: self._send_json({"error":"Authentication required"},401); return
+            if path=="/api/v2/companion/devices":
+                self._send_json({"devices":companion_pairing.list_devices(user["workspace_id"],user["id"])}); return
+            if path=="/api/v2/companion/jobs":
+                jobs=companion_jobs.list_jobs(user["workspace_id"],100,owner_id=user["id"])
+                self._send_json({"jobs":jobs}); return
+            job=companion_jobs.get(user["workspace_id"],path.rsplit("/",1)[-1])
+            if not job or job["owner_id"]!=user["id"]: self._send_json({"error":"Job not found"},404); return
+            self._send_json({"job":job,"events":companion_jobs.events(user["workspace_id"],job["id"])}); return
         if path == "/api/v2/team":
             user=self._runtime_user()
             if not user: self._send_json({"error":"Authentication required"},401); return
@@ -3299,6 +3375,9 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
     def _do_POST_impl(self):
         if not self._local_request_allowed(): return
         path = self.path.split("?")[0]
+        if path.startswith("/api/v2/companion/") and not COMPANION_API_ENABLED:
+            self._send_json({"error":"Not found"},404); return
+        if path.startswith("/api/v2/companion/"): expire_companion_grants()
         if (path in LEGACY_SIGNING_PATHS and not LOCAL_SIGNING_DEMO) or (path.startswith("/seeds/verify/") and DEPLOYMENT_MODE != "local"):
             self._send_json({"error":"Not found"},404); return
         if path == "/mcp":
@@ -3307,6 +3386,7 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
             self._send_json({"error":"Legacy local API is unavailable in hosted mode; use authenticated /api/v2 routes."},403)
             return
         permission_exempt={"/api/v2/auth/signup","/api/v2/auth/login","/api/v2/integrations/import",
+            "/api/v2/companion/pair/claim",
             "/api/v2/integrations/ping","/api/v2/team/invitations/accept","/api/v2/workspaces/switch","/api/v2/account/delete"}
         if path.startswith("/api/v2/") and path not in permission_exempt:
             permission_user=self._runtime_user()
@@ -3314,6 +3394,8 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
                 self._send_json({"error":"Viewer access is read-only","code":"insufficient_role"},403); return
         content_length = int(self.headers.get("Content-Length", 0))
         content_type = self.headers.get("Content-Type", "")
+        if path.startswith("/api/v2/companion/") and content_length > 32768:
+            self._send_json({"error":"Companion request exceeds 32 KiB"},413); return
         if path == "/api/v2/restore/preview":
             user=self._runtime_user()
             if not user: self._send_json({"error":"Authentication required"},401); return
@@ -3399,6 +3481,231 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
                 except Exception:
                     self._send_json({"error": "Invalid JSON payload"}, 400)
                     return
+
+        companion_claim=re.fullmatch(r"/api/v2/companion/device/jobs/([a-f0-9]{32})/claim",path)
+        if companion_claim:
+            device=companion_pairing.verify(self._bearer_token())
+            if not device: self._send_json({"error":"Paired device token required"},401); return
+            job=companion_jobs.get(device["workspace_id"],companion_claim.group(1))
+            if not job or job["owner_id"]!=device["owner_id"] or job["device_id"]!=device["id"]:
+                self._send_json({"error":"Job not found"},404); return
+            if job["state"]!="queued": self._send_json({"error":"Job already claimed"},409); return
+            try: grant=agent_tokens.create_token(device["workspace_id"],"Local companion job " + job["id"][:12],
+                                                  minutes=15,companion_job_id=job["id"])
+            except ValueError as exc: self._send_json({"error":str(exc)},409); return
+            claimed=None
+            try:
+                claimed=companion_jobs.transition(device["workspace_id"],job["id"],"queued","running",
+                    "claimed",{"device_id":device["id"]},grant_id=grant["id"],
+                    grant_expires_at=grant["expires_at"],expected_generation=job["generation"])
+            finally:
+                if not claimed: agent_tokens.revoke_token(device["workspace_id"],grant["id"])
+            if not claimed:
+                self._send_json({"error":"Job already claimed"},409); return
+            if not companion_pairing.active_device(device["workspace_id"],device["owner_id"],device["id"]):
+                companion_jobs.transition(device["workspace_id"],job["id"],"running","cancelled",
+                    "device_revoked",error="Paired device was revoked")
+                agent_tokens.revoke_token(device["workspace_id"],grant["id"])
+                self._send_json({"error":"Paired device was revoked"},403); return
+            self._send_json({"job":claimed,"source_grant_token":grant["token"],
+                "source_grant_expires_at":grant["expires_at"]},200); return
+
+        companion_cancel=re.fullmatch(r"/api/v2/companion/jobs/([a-f0-9]{32})/cancel",path)
+        if companion_cancel:
+            user=self._runtime_user()
+            if not user: self._send_json({"error":"Authentication required"},401); return
+            ws,owner=user["workspace_id"],user["id"]
+            job=companion_jobs.get(ws,companion_cancel.group(1))
+            if not job or job["owner_id"]!=owner: self._send_json({"error":"Job not found"},404); return
+            if job["state"] not in {"queued","running","needs_input"}:
+                self._send_json({"error":"Job is already finished"},409); return
+            cancelled=None
+            for _ in range(3):
+                if job["grant_id"]: agent_tokens.revoke_token(ws,job["grant_id"])
+                cancelled=companion_jobs.transition(ws,job["id"],job["state"],"cancelled","cancelled_by_user",
+                    error="Cancelled by the workspace user",expected_generation=job["generation"])
+                if cancelled: break
+                job=companion_jobs.get(ws,job["id"])
+                if not job or job["state"] not in {"queued","running","needs_input"}: break
+            if not cancelled: self._send_json({"error":"Job changed while cancelling"},409); return
+            self._send_json({"job":cancelled}); return
+
+        companion_save=re.fullmatch(r"/api/v2/companion/jobs/([a-f0-9]{32})/save-draft",path)
+        if companion_save:
+            if not isinstance(body,dict): self._send_json({"error":"Expected a JSON object"},400); return
+            user=self._runtime_user()
+            if not user: self._send_json({"error":"Authentication required"},401); return
+            ws,owner=user["workspace_id"],user["id"]
+            job=companion_jobs.get(ws,companion_save.group(1))
+            if not job or job["owner_id"]!=owner: self._send_json({"error":"Job not found"},404); return
+            if job["state"]!="completed" or not job["draft_text"]:
+                self._send_json({"error":"No completed draft is ready"},409); return
+            source=(get_archive_conversation(job["conversation_id"]) if ws=="local"
+                    else tenant_get_conversation(ws,job["conversation_id"]))
+            evidence_events=[item for item in companion_jobs.events(ws,job["id"]) if item["kind"]=="result_ready"]
+            quote=evidence_events[-1]["payload"].get("source",{}).get("quote") if evidence_events else None
+            try: evidence=companion_result.verify(source,job["source_message"],quote,job["draft_text"])
+            except ValueError: self._send_json({"error":"The source changed; review the result before saving"},409); return
+            title=body.get("title") or f"Draft from {evidence['title']}"
+            kind=body.get("type") or "plan"
+            if not isinstance(title,str) or not title.strip() or len(title)>160 or kind not in {"plan","brief","report","task_set","note"}:
+                self._send_json({"error":"Choose a valid title and draft type"},400); return
+            workspace=load_workspace(workspace_id=ws)
+            seed=next((item for item in workspace.get("seeds",[]) if (item.get("seed_id") or item.get("id"))==job["seed_id"]),None)
+            now=datetime.now().isoformat(); artifact={"artifact_id":"companion-"+job["id"],"type":kind,
+                "title":title.strip(),"content":job["draft_text"],"status":"draft",
+                "project_id":seed.get("project_id") if seed else None,
+                "conversation_ids":[job["conversation_id"]],"seed_ids":[job["seed_id"]] if seed else [],
+                "source_refs":[evidence],"evidence_status":"quote_matched",
+                "created_by":owner,"origin":"companion_draft","companion_job_id":job["id"],
+                "created_at":now,"updated_at":now,"versions":[]}
+            saved=append_artifact_once(ws,artifact)
+            linked=companion_jobs.link_artifact(ws,job["id"],saved["artifact_id"])
+            if not linked: self._send_json({"error":"Draft was saved, but job linkage needs recovery"},503); return
+            self._send_json({"artifact":saved,"job":linked},201 if saved is artifact else 200); return
+
+        companion_complete=re.fullmatch(r"/api/v2/companion/device/jobs/([a-f0-9]{32})/complete",path)
+        if companion_complete:
+            if not isinstance(body,dict): self._send_json({"error":"Expected a JSON object"},400); return
+            device=companion_pairing.verify(self._bearer_token())
+            if not device: self._send_json({"error":"Paired device token required"},401); return
+            ws=device["workspace_id"]
+            job=companion_jobs.get(ws,companion_complete.group(1))
+            if not job or job["owner_id"]!=device["owner_id"] or job["device_id"]!=device["id"]:
+                self._send_json({"error":"Job not found"},404); return
+            if job["state"]!="running": self._send_json({"error":"Job is not running"},409); return
+            ordinal=body.get("source_message")
+            if not companion_jobs.was_read(ws,job["id"],ordinal):
+                self._send_json({"error":"Cited message was not read by this job"},400); return
+            source=(get_archive_conversation(job["conversation_id"]) if ws=="local"
+                    else tenant_get_conversation(ws,job["conversation_id"]))
+            try: evidence=companion_result.verify(source,ordinal,body.get("source_quote"),body.get("output"))
+            except ValueError as exc: self._send_json({"error":str(exc)},400); return
+            if body.get("source_title") is not None and body["source_title"]!=evidence["title"]:
+                self._send_json({"error":"Draft source title does not match the selected conversation"},400); return
+            done=companion_jobs.transition(ws,job["id"],"running","completed","result_ready",
+                {"source":evidence,"evidence_status":"quote_matched"},draft_text=body["output"],
+                source_message=ordinal,expected_generation=job["generation"])
+            if not done: self._send_json({"error":"Job changed before the result was saved"},409); return
+            if job["grant_id"]: agent_tokens.revoke_token(ws,job["grant_id"])
+            self._send_json({"job":done,"evidence":evidence,"evidence_status":"quote_matched"}); return
+
+        companion_permission=re.fullmatch(r"/api/v2/companion/device/jobs/([a-f0-9]{32})/permission",path)
+        if companion_permission:
+            if not isinstance(body,dict): self._send_json({"error":"Expected a JSON object"},400); return
+            device=companion_pairing.verify(self._bearer_token())
+            if not device: self._send_json({"error":"Paired device token required"},401); return
+            job=companion_jobs.get(device["workspace_id"],companion_permission.group(1))
+            if not job or job["owner_id"]!=device["owner_id"] or job["device_id"]!=device["id"]:
+                self._send_json({"error":"Job not found"},404); return
+            card=body.get("card")
+            if not isinstance(card,dict) or card.get("requestType")!="permission" or not isinstance(card.get("requestId"),str) or \
+                    not re.fullmatch(r"[A-Za-z0-9_-]{16,80}",card["requestId"]) or \
+                    not isinstance(card.get("title"),str) or len(card["title"])>200 or \
+                    not isinstance(card.get("subtitle"),str) or len(card["subtitle"])>1000 or \
+                    card.get("tool_name")!="seedreflections_read_conversation":
+                self._send_json({"error":"Invalid permission card"},400); return
+            try: requested=json.loads(card["subtitle"])
+            except (ValueError,TypeError): requested=None
+            if not isinstance(requested,dict) or requested.get("conversation_id")!=job["conversation_id"] or \
+                    set(requested)-{"conversation_id","start","count"} or \
+                    any(type(requested[key]) is not int or requested[key]<0 or requested[key]>100000
+                        for key in ("start","count") if key in requested):
+                self._send_json({"error":"Permission card does not match the selected source"},400); return
+            paused=companion_jobs.transition(device["workspace_id"],job["id"],"running","needs_input",
+                "permission_requested",{"card":{key:card[key] for key in ("requestId","requestType","title","subtitle","tool_name")}},
+                expected_generation=job["generation"])
+            self._send_json({"job":paused},200) if paused else self._send_json({"error":"Job changed"},409)
+            return
+
+        companion_failed=re.fullmatch(r"/api/v2/companion/device/jobs/([a-f0-9]{32})/failed",path)
+        if companion_failed:
+            if not isinstance(body,dict): self._send_json({"error":"Expected a JSON object"},400); return
+            device=companion_pairing.verify(self._bearer_token())
+            if not device: self._send_json({"error":"Paired device token required"},401); return
+            ws=device["workspace_id"]
+            job=companion_jobs.get(ws,companion_failed.group(1))
+            if not job or job["owner_id"]!=device["owner_id"] or job["device_id"]!=device["id"]:
+                self._send_json({"error":"Job not found"},404); return
+            reason=body.get("reason")
+            if not isinstance(reason,str) or not reason.strip() or len(reason)>200:
+                self._send_json({"error":"A brief failure reason is required"},400); return
+            if job["state"] not in {"running","needs_input"}:
+                self._send_json({"error":"Job is not active"},409); return
+            failed=companion_jobs.transition(ws,job["id"],job["state"],"failed","runner_failed",
+                error=reason,expected_generation=job["generation"])
+            if not failed: self._send_json({"error":"Job changed"},409); return
+            if job["grant_id"]: agent_tokens.revoke_token(ws,job["grant_id"])
+            self._send_json({"job":failed}); return
+
+        companion_respond=re.fullmatch(r"/api/v2/companion/jobs/([a-f0-9]{32})/respond",path)
+        if companion_respond:
+            if not isinstance(body,dict): self._send_json({"error":"Expected a JSON object"},400); return
+            user=self._runtime_user()
+            if not user: self._send_json({"error":"Authentication required"},401); return
+            ws,owner=user["workspace_id"],user["id"]
+            job=companion_jobs.get(ws,companion_respond.group(1))
+            if not job or job["owner_id"]!=owner: self._send_json({"error":"Job not found"},404); return
+            latest=companion_jobs.latest_event(ws,job["id"])
+            card=latest["payload"].get("card") if latest and latest["kind"]=="permission_requested" else None
+            decision=body.get("behavior")
+            if job["state"]!="needs_input" or not card or card["requestId"]!=body.get("request_id") or \
+                    decision not in {"allow","deny"} or type(body.get("generation")) is not int or \
+                    body["generation"]!=job["generation"]:
+                self._send_json({"error":"Permission request is stale or invalid"},409); return
+            resumed=companion_jobs.transition(ws,job["id"],"needs_input","running","permission_decision",
+                {"request_id":card["requestId"],"behavior":decision},expected_generation=job["generation"])
+            self._send_json({"job":resumed},200) if resumed else self._send_json({"error":"Permission changed"},409)
+            return
+
+        if path in {"/api/v2/companion/pair/request", "/api/v2/companion/pair/cancel",
+                    "/api/v2/companion/pair/claim", "/api/v2/companion/devices/revoke",
+                    "/api/v2/companion/jobs"}:
+            if not isinstance(body,dict): self._send_json({"error":"Expected a JSON object"},400); return
+            if path=="/api/v2/companion/pair/claim":
+                if not auth_request_allowed(f"{self._client_ip()}:companion-pair"):
+                    self._send_json({"error":"Too many attempts. Try again later."},429); return
+                device=companion_pairing.claim(body.get("code"),body.get("name"))
+                self._send_json(device,201) if device else self._send_json({"error":"Pairing code unavailable"},400)
+                return
+            user=self._runtime_user()
+            if not user: self._send_json({"error":"Authentication required"},401); return
+            if user.get("role")=="viewer": self._send_json({"error":"Viewer access is read-only"},403); return
+            ws,owner=user["workspace_id"],user["id"]
+            if path=="/api/v2/companion/pair/request":
+                try: self._send_json(companion_pairing.create_request(ws,owner),201)
+                except ValueError as exc: self._send_json({"error":str(exc)},409)
+                return
+            if path=="/api/v2/companion/pair/cancel":
+                ok=companion_pairing.cancel_request(ws,owner,body.get("id"))
+                self._send_json({"cancelled":ok},200 if ok else 404); return
+            if path=="/api/v2/companion/devices/revoke":
+                ok=companion_pairing.revoke(ws,owner,body.get("id"))
+                if ok:
+                    for job in companion_jobs.active_for_device(ws,owner,body.get("id")):
+                        for _ in range(3):
+                            current=companion_jobs.get(ws,job["id"])
+                            if not current or current["state"] not in {"queued","running","needs_input"}: break
+                            if current["grant_id"]: agent_tokens.revoke_token(ws,current["grant_id"])
+                            if companion_jobs.transition(ws,job["id"],current["state"],"cancelled","device_revoked",
+                                    error="Paired device was revoked",expected_generation=current["generation"]): break
+                self._send_json({"revoked":ok},200 if ok else 404); return
+            device=companion_pairing.active_device(ws,owner,body.get("device_id"))
+            if not device: self._send_json({"error":"Paired device not found"},404); return
+            conversation_id=body.get("conversation_id")
+            if not isinstance(conversation_id,str) or not conversation_id or len(conversation_id)>200:
+                self._send_json({"error":"Select one conversation"},400); return
+            source=(get_archive_conversation(conversation_id) if ws=="local"
+                    else tenant_get_conversation(ws,conversation_id))
+            if not source: self._send_json({"error":"Selected conversation not found"},404); return
+            seed_id=body.get("seed_id")
+            if seed_id is not None and not any((item.get("seed_id") or item.get("id"))==seed_id
+                    for item in load_workspace(workspace_id=ws).get("seeds",[])):
+                self._send_json({"error":"Idea not found in this workspace"},404); return
+            try: self._send_json({"job":companion_jobs.create(ws,owner,device["id"],conversation_id,
+                body.get("prompt"),seed_id=seed_id)},201)
+            except ValueError as exc: self._send_json({"error":str(exc)},400)
+            return
 
         if path == "/api/v2/integrations":
             user=self._runtime_user()
@@ -3861,7 +4168,10 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
         if path == "/api/v2/agent-tokens":
             user=self._runtime_user()
             if not user: self._send_json({"error":"Authentication required"},401); return
-            try: self._send_json(agent_tokens.create_token(user["workspace_id"],body.get("name")),201)
+            minutes=body.get("expires_in_minutes") if "expires_in_minutes" in body else None
+            if "expires_in_minutes" in body and (type(minutes) is not int or not 1 <= minutes <= 60):
+                self._send_json({"error":"expires_in_minutes must be an integer from 1 to 60"},400); return
+            try: self._send_json(agent_tokens.create_token(user["workspace_id"],body.get("name"),minutes=minutes),201)
             except ValueError as exc: self._send_json({"error":str(exc)},400)
             return
         if path == "/api/v2/agent-tokens/revoke":

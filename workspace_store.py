@@ -234,6 +234,26 @@ def save_workspace(document, workspace_id="local", reason="application_write"):
         return save_workspace_in_transaction(db,document,workspace_id,reason)
 
 
+def append_artifact_once(workspace_id, artifact, reason="companion_draft_saved"):
+    """Append one artifact from the latest workspace revision, safe on retry."""
+    artifact_id = artifact.get("artifact_id") if isinstance(artifact, dict) else None
+    if not isinstance(artifact_id, str) or not artifact_id:
+        raise ValueError("Artifact ID is required")
+    ensure_migrated(workspace_id=workspace_id)
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT document_json FROM workspace_state WHERE workspace_id=?", (workspace_id,)).fetchone()
+        if not row:
+            raise RuntimeError("Workspace is unavailable")
+        document = _hydrate_entities(db, json.loads(row["document_json"]), workspace_id)
+        existing = next((item for item in document.get("artifacts", []) if item.get("artifact_id") == artifact_id), None)
+        if existing:
+            return existing
+        document.setdefault("artifacts", []).append(artifact)
+        save_workspace_in_transaction(db, document, workspace_id, reason)
+        return artifact
+
+
 def storage_status(workspace_id="local"):
     initialize()
     with _connect() as db:

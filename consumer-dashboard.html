@@ -1485,6 +1485,19 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):
 #brief-needs-you{background:rgba(63,185,80,.07)}#brief-needs-you .brief-label{color:#3fb950}
 #brief-needs-you.is-clear{background:transparent}#brief-needs-you.is-clear .brief-label{color:#8b949e}
 @media(max-width:700px){.brief-row{grid-template-columns:1fr;gap:8px}.brief-row button{justify-self:start}}
+.companion-work{padding:18px 22px;border-bottom:1px solid var(--border);background:var(--bg-deep);display:grid;gap:14px;max-height:70vh;overflow:auto}
+.companion-work[hidden]{display:none}
+.companion-work-head{display:flex;justify-content:space-between;gap:18px;align-items:start}
+.companion-work-head p{color:var(--text-muted);font-size:13px;margin:5px 0 0}
+.companion-fields{display:grid;gap:10px}
+.companion-fields label{display:grid;gap:5px;color:var(--text-secondary);font-size:12px;font-weight:700}
+.companion-fields textarea{resize:vertical;min-height:74px}
+.companion-work .btn{justify-self:start}
+.companion-card{border:1px solid var(--border);background:var(--bg-elevated);border-radius:9px;padding:13px;display:grid;gap:8px;line-height:1.45}
+.companion-card pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:28vh;overflow:auto;font-family:inherit;font-size:13px}
+.companion-actions{display:flex;flex-wrap:wrap;gap:8px}
+.companion-code{font-family:monospace;user-select:all;overflow-wrap:anywhere;color:var(--accent)}
+@media(max-width:700px){.companion-work{padding:15px}.companion-work-head{flex-wrap:wrap}}
 </style>
 <link rel="stylesheet" href="assets/prompt-engine.css">
 </head>
@@ -1792,6 +1805,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):
     <div class="cockpit-panel cockpit-chat" id="cockpit-chat-panel">
       <div class="cockpit-panel-head">
         <span class="cockpit-panel-title">Active work</span>
+        <button type="button" id="companion-open" class="btn btn-ghost btn-sm" onclick="toggleCompanionWork()" hidden>Local agent</button>
         <button class="btn btn-ghost btn-sm" onclick="clearChatStream()">Clear conversation</button>
       </div>
       <div class="idea-header" id="idea-header" hidden>
@@ -1806,6 +1820,19 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):
         </div>
       </div>
       <div class="idea-panel" id="idea-panel" role="tabpanel" tabindex="0" hidden></div>
+      <section id="companion-work" class="companion-work" hidden aria-label="Local agent work">
+        <div class="companion-work-head">
+          <div><strong>Work with a local agent</strong><p>Choose one source conversation. Review every source read and save the result only when it is useful.</p></div>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="toggleCompanionWork()">Close</button>
+        </div>
+        <div id="companion-setup" role="status"></div>
+        <div class="companion-fields">
+          <label>Source conversation<select id="companion-source" class="form-input"></select></label>
+          <label>What should the agent do?<textarea id="companion-prompt" class="form-input" rows="3" maxlength="20000" placeholder="Draft a plan using this conversation..."></textarea></label>
+          <button type="button" id="companion-start" class="btn btn-primary" onclick="startCompanionJob()">Start local agent</button>
+        </div>
+        <div id="companion-job" role="status" aria-live="polite"></div>
+      </section>
       <div class="chat-wrap" style="border:none;">
         <div class="chat-messages" id="chat-messages">
           <div id="chat-welcome-block">
@@ -4947,6 +4974,7 @@ async function loadArchiveThreads(query, append) {
     archiveConversationQuery = query;
     if (!query && ARCHIVE_TOTALS) ARCHIVE_TOTALS.conversations = archiveConversationTotal;
     uploadedConversations = append ? uploadedConversations.concat(data.conversations || []) : (data.conversations || []);
+    if (companionEnabled && !document.getElementById('companion-work').hidden) companionSources();
     renderShelfThreads();
     renderArchiveMap();
     renderHero();
@@ -6901,6 +6929,161 @@ function switchDashTab(tabId) {
   if (tabId === 'tools') loadWorkspaceTools();
 }
 
+/* ── Optional selected-source local companion ─────────────────────── */
+var companionEnabled = false, companionJobId = null, companionPoll = null, companionDeviceId = null;
+var companionSkipHistory = false;
+async function companionCall(path, data) {
+  var response = await productFetch('/companion' + path, data === undefined ? undefined : {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)
+  });
+  var payload = await response.json();
+  if (!response.ok) throw new Error(payload.error || 'Local companion request failed');
+  return payload;
+}
+function companionCard(parent, heading, message) {
+  var card = document.createElement('div'); card.className = 'companion-card';
+  var title = document.createElement('strong'); title.textContent = heading; card.appendChild(title);
+  if (message) { var text = document.createElement('div'); text.textContent = message; card.appendChild(text); }
+  parent.appendChild(card); return card;
+}
+function companionButton(parent, label, action, primary) {
+  var button = document.createElement('button'); button.type = 'button';
+  button.className = 'btn ' + (primary ? 'btn-primary' : 'btn-ghost') + ' btn-sm';
+  button.textContent = label; button.onclick = action; parent.appendChild(button); return button;
+}
+function companionSources() {
+  var source = document.getElementById('companion-source');
+  if (!source) return;
+  var chosen = source.value || (ideaSeed() && ideaSeed().source_conversation_id) || activeWorkingThreadId;
+  source.replaceChildren();
+  var options = uploadedConversations.slice();
+  if (chosen && !options.some(function(c){ return c.id === chosen; }))
+    options.unshift({id:chosen,title:'Selected idea or conversation source'});
+  options.forEach(function(conv){
+    var opt = document.createElement('option'); opt.value = conv.id;
+    opt.textContent = (conv.title || 'Untitled') + (conv.platform ? ' · ' + conv.platform : '');
+    source.appendChild(opt);
+  });
+  if (chosen) source.value = chosen;
+}
+async function toggleCompanionWork() {
+  if (!companionEnabled) return;
+  var panel = document.getElementById('companion-work'); panel.hidden = !panel.hidden;
+  if (panel.hidden) { clearInterval(companionPoll); companionPoll = null; return; }
+  companionSources(); await refreshCompanionWork();
+  if (!companionPoll) companionPoll = setInterval(refreshCompanionWork, 3000);
+}
+async function requestCompanionPair() {
+  try {
+    var data = await companionCall('/pair/request', {});
+    var box = document.getElementById('companion-setup'); box.replaceChildren();
+    var card = companionCard(box, 'Pair this computer',
+      'Start the local companion on your computer and enter this one-time code when it asks. It expires in 10 minutes.');
+    var code = document.createElement('span'); code.className = 'companion-code'; code.textContent = data.code; card.appendChild(code);
+    companionButton(card, 'Cancel code', async function(){
+      await companionCall('/pair/cancel', {id:data.id}); await refreshCompanionWork();
+    });
+  } catch (error) { showToast(error.message); }
+}
+async function refreshCompanionWork() {
+  if (!companionEnabled || document.getElementById('companion-work').hidden) return;
+  try {
+    companionSources();
+    var devices = await companionCall('/devices');
+    var list = devices.devices || [];
+    var setup = document.getElementById('companion-setup');
+    var paired = list.find(function(d){ return !d.revoked_at && (!d.expires_at || Number(d.expires_at) > Date.now()/1000); });
+    companionDeviceId = paired && paired.id;
+    if (paired) {
+      if (!setup.querySelector('[data-paired]')) {
+        setup.replaceChildren(); var card = companionCard(setup, 'Paired computer: ' + paired.name,
+          'The local companion must be running on that computer with an installed local model.');
+        card.dataset.paired = '1';
+        companionButton(card, 'Revoke this computer', async function(){
+          if (!confirm('Revoke this companion and cancel its active work?')) return;
+          await companionCall('/devices/revoke', {id:paired.id}); await refreshCompanionWork();
+        });
+      }
+    } else if (!setup.querySelector('.companion-code')) {
+      setup.replaceChildren(); var empty = companionCard(setup, 'Connect your computer',
+        'Run the local companion with an installed model. A pairing code lets it receive only work you select here.');
+      companionButton(empty, 'Get pairing code', requestCompanionPair, true);
+    }
+    document.getElementById('companion-start').disabled = !paired || !document.getElementById('companion-source').value;
+    if (!companionJobId && !companionSkipHistory) {
+      var jobs = await companionCall('/jobs'); companionJobId = jobs.jobs && jobs.jobs[0] && jobs.jobs[0].id;
+    }
+    if (companionJobId) {
+      var detail = await companionCall('/jobs/' + companionJobId);
+      renderCompanionJob(detail.job, detail.events || []);
+    }
+  } catch (error) { document.getElementById('companion-job').textContent = error.message; }
+}
+async function startCompanionJob() {
+  var conversation = document.getElementById('companion-source').value;
+  var prompt = document.getElementById('companion-prompt').value.trim();
+  if (!companionDeviceId || !conversation || !prompt) { showToast('Choose a source and describe the work.'); return; }
+  var button = document.getElementById('companion-start'); button.disabled = true;
+  try {
+    var created = await companionCall('/jobs', {device_id:companionDeviceId,
+      conversation_id:conversation, seed_id:activeFocusSeedId || undefined, prompt:prompt});
+    companionJobId = created.job.id; companionSkipHistory = false; renderCompanionJob(created.job, []);
+  } catch (error) { showToast(error.message); }
+  finally { button.disabled = false; }
+}
+function renderCompanionJob(job, events) {
+  var target = document.getElementById('companion-job'); target.replaceChildren();
+  if (!job) return;
+  var card = companionCard(target, 'Local agent · ' + job.state.replace('_',' '),
+    job.error || (job.state === 'queued' ? 'Waiting for the paired computer.' :
+      job.state === 'running' ? 'Working with the selected conversation.' : ''));
+  if (job.state === 'needs_input') {
+    var pending = events.findLast(function(e){ return e.kind === 'permission_requested'; });
+    if (pending && pending.payload && pending.payload.card) {
+      var request = pending.payload.card;
+      var explanation = document.createElement('div');
+      explanation.textContent = 'Allow the local agent to read this selected conversation? ' + request.subtitle;
+      card.appendChild(explanation);
+      var actions = document.createElement('div'); actions.className = 'companion-actions'; card.appendChild(actions);
+      ['allow','deny'].forEach(function(decision){ companionButton(actions, decision === 'allow' ? 'Allow once' : 'Deny', async function(){
+        try { await companionCall('/jobs/' + job.id + '/respond', {
+          request_id:request.requestId, generation:job.generation, behavior:decision}); await refreshCompanionWork();
+        } catch (error) { showToast(error.message); }
+      }, decision === 'allow'); });
+    }
+  }
+  if (job.state === 'completed' && job.draft_text) {
+    var evidence = events.findLast(function(e){ return e.kind === 'result_ready'; });
+    var source = evidence && evidence.payload && evidence.payload.source;
+    var note = document.createElement('div');
+    note.textContent = source ? 'Quote matched: ' + source.title + ', message ' + source.message +
+      '. Review the whole draft; other claims were not automatically verified.' : 'Review the draft before saving.';
+    card.appendChild(note);
+    var draft = document.createElement('pre'); draft.textContent = job.draft_text; card.appendChild(draft);
+    if (job.artifact_id) { var saved = document.createElement('div'); saved.textContent = 'Saved to Work artifacts.'; card.appendChild(saved); }
+    else companionButton(card, 'Save as draft', async function(){
+      try { await companionCall('/jobs/' + job.id + '/save-draft', {type:'plan'});
+        await refreshCompanionWork(); if (typeof loadArtifacts === 'function') loadArtifacts();
+      } catch (error) { showToast(error.message); }
+    }, true);
+  }
+  if (['queued','running','needs_input'].indexOf(job.state) >= 0)
+    companionButton(card, 'Cancel work', async function(){
+      try { await companionCall('/jobs/' + job.id + '/cancel', {}); await refreshCompanionWork(); }
+      catch (error) { showToast(error.message); }
+    });
+  if (['completed','cancelled','failed','expired'].indexOf(job.state) >= 0)
+    companionButton(card, 'Start another', function(){ companionJobId = null; companionSkipHistory = true;
+      target.replaceChildren(); document.getElementById('companion-prompt').focus(); });
+}
+async function enableCompanionIfConfigured() {
+  try {
+    var response = await fetch('/api/v2/capabilities'); var caps = await response.json();
+    companionEnabled = !!(response.ok && caps.local_companion);
+    document.getElementById('companion-open').hidden = !companionEnabled;
+  } catch (error) { companionEnabled = false; }
+}
+
 /* ── Auto-resize chat input ────────────────────────────────────────── */
 function setupChatInput() {
   var input = document.getElementById('chat-input');
@@ -6913,6 +7096,7 @@ function setupChatInput() {
 /* ── Init ──────────────────────────────────────────────────────────── */
 document.addEventListener('DOMContentLoaded', function() {
   setupChatInput();
+  enableCompanionIfConfigured();
   restoreRailStates();
   boot();
   loadAccountSettings();

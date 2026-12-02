@@ -1,0 +1,8 @@
+{
+  "name": "seedreflections-openmausbot-spike",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "openmausbot": "0.1.175"
+  }
+}

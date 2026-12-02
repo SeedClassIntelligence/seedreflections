@@ -1,5 +1,7 @@
 # SeedReflections: CTO handoff directive
 
+> Historical handoff note. The prototype described below has since been moved into `experiments/design/workroom-prototype.html` within this repository. The canonical consumer UI remains `consumer-dashboard.html`; see the root `README.md` for the current file map.
+
 - **Owner:** Seed-Class Intelligence
 - **Canonical repository:** https://github.com/SeedClassIntelligence/seedreflections
 - **Working branch:** `main`

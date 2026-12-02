@@ -51,7 +51,7 @@ It backs up first, pulls the latest code from GitHub, rebuilds, checks that the 
 ## 8. Backups and restoring
 - Nightly at 03:15 into `/var/backups/seedreflections` (30 days kept), and before every update. Each is a single `.tar.gz` of the databases and uploaded source files.
 - Those copies sit on the same server. Keep the provider's snapshots on, and occasionally copy one off the server: `scp root@SERVER_IP:/var/backups/seedreflections/<file> .`
-- To restore (try it once on a throwaway copy before you ever need it): `/opt/seedreflections/deploy/restore.sh /var/backups/seedreflections/<file>.tar.gz`. It takes a safety backup, stops the app, **checks the backup first** (nothing outside the data folder, no links, every database passes SQLite's integrity check), moves the current data aside into a `.before-restore-*` folder instead of deleting it, unpacks the backup, starts the app and checks it is healthy.
+- To restore (try it once on a throwaway copy before you ever need it): `/opt/seedreflections/deploy/restore.sh /var/backups/seedreflections/<file>.tar.gz`. It takes a safety backup, stops the app, **checks the backup first** (nothing outside the data folder, no links, every database passes SQLite's integrity check), moves the current data aside into a `.before-restore-*` folder instead of deleting it, unpacks the backup, starts the app and checks it is healthy. Restoring invalidates old sign-in sessions, password-reset links, invitations, API delivery connections, model keys, Drive authorization, MCP grants, and companion device pairing. Users sign in again and reconnect services as needed; this prevents an older snapshot from restoring access that was revoked later.
 
 ## Prove it works, from outside
 From any computer with Python:

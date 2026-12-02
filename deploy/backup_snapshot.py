@@ -10,6 +10,10 @@ import sys
 import tarfile
 import tempfile
 
+# Device and MCP grants are replaceable credentials, never archive content.
+# Older snapshots may still contain them; restore_snapshot.py discards those.
+EPHEMERAL_CREDENTIAL_DBS = {"agent_tokens.db", "companion_pairing.db"}
+
 
 def snapshot(root, out):
     scratch = tempfile.mkdtemp(prefix="seed-backup-")
@@ -18,6 +22,8 @@ def snapshot(root, out):
             dirs[:] = [d for d in dirs if not d.startswith((".before-restore-", ".restore-staging-"))]   # never back up the safety copy a restore leaves behind
             for name in sorted(files):
                 path = os.path.join(folder, name); arc = os.path.relpath(path, root)
+                if name in EPHEMERAL_CREDENTIAL_DBS:
+                    continue
                 if name.endswith(("-wal", "-shm")):
                     continue
                 if name.endswith(".db"):

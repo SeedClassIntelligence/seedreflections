@@ -7,6 +7,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,6 +79,8 @@ class RestoreDrillTests(unittest.TestCase):
         try:
             _, user = first.request("POST", "/api/v2/auth/signup", {"name": "Ann", "email": "ann@example.com", "password": password})
             first.request("POST", "/api/v2/imports", {"filename": "h.json", "data": [{"id": "c1", "title": "Pricing plan", "messages": [{"id": "m", "role": "user", "content": "Launch fortnightly."}]}]}, token=user["access_token"])
+            _, integration = first.request("POST", "/api/v2/integrations", {"name":"old connection", "provider":"other"}, token=user["access_token"])
+            self.assertTrue(integration["token"].startswith("sr_live_"))
             blob = backup_bytes(first.temp.name)                                  # a backup taken while the app is running
         finally:
             first.close()
@@ -87,12 +90,35 @@ class RestoreDrillTests(unittest.TestCase):
             restore_snapshot.restore(str(backup), str(target))
             second = UnifiedRuntime("hosted", {"SEED_REFLECTIONS_DATA_DIR": str(target)})
             try:
+                self.assertEqual(second.request("GET", "/api/v2/conversations", token=user["access_token"])[0], 401)
                 status, login = second.request("POST", "/api/v2/auth/login", {"email": "ann@example.com", "password": password})
                 self.assertEqual(status, 200)
                 _, listing = second.request("GET", "/api/v2/conversations", token=login["access_token"])
                 self.assertEqual([c["title"] for c in listing["conversations"]], ["Pricing plan"])
+                _, connections = second.request("GET", "/api/v2/integrations", token=login["access_token"])
+                self.assertEqual(connections["integrations"][0]["status"], "revoked")
             finally:
                 second.close()
+
+    def test_restore_discards_old_agent_and_device_credentials(self):
+        with tempfile.TemporaryDirectory() as work:
+            source = Path(work) / "source"; source.mkdir(); make_data(source)
+            for name in ("agent_tokens.db", "companion_pairing.db"):
+                with closing(sqlite3.connect(source / name)) as db, db:
+                    db.execute("CREATE TABLE credential(secret TEXT)")
+                    db.execute("INSERT INTO credential VALUES('previously-revoked-secret')")
+            fresh = backup_bytes(source)
+            with tarfile.open(fileobj=io.BytesIO(fresh), mode="r:gz") as tar:
+                self.assertFalse({"agent_tokens.db", "companion_pairing.db"} & set(tar.getnames()))
+            legacy = Path(work) / "legacy.tar.gz"
+            write_tar(legacy, [("archive.db", (source / "archive.db").read_bytes(), "file"),
+                               ("agent_tokens.db", (source / "agent_tokens.db").read_bytes(), "file"),
+                               ("companion_pairing.db", (source / "companion_pairing.db").read_bytes(), "file")])
+            target = Path(work) / "target"; target.mkdir()
+            restore_snapshot.restore(str(legacy), str(target))
+            self.assertTrue((target / "archive.db").exists())
+            self.assertFalse((target / "agent_tokens.db").exists())
+            self.assertFalse((target / "companion_pairing.db").exists())
 
 
 if __name__ == "__main__":
