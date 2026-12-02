@@ -36,6 +36,32 @@ class _UnifiedMcpStores:
         return self._repo.list_candidates(self._ws, status="accepted", limit=limit)
 
 
+def _resource_origin(request: Request, runtime: AppRuntime) -> str:
+    if runtime.public_origin:
+        return runtime.public_origin.rstrip("/")
+    scheme = request.url.scheme or "http"
+    host = request.headers.get("host") or "127.0.0.1:8476"
+    return f"{scheme}://{host}"
+
+
+def _protected_resource_metadata(request: Request, runtime: AppRuntime) -> dict[str, Any]:
+    origin = _resource_origin(request, runtime)
+    return {
+        "resource": f"{origin}/mcp",
+        "authorization_servers": [origin],
+        "scopes_supported": ["archive:read", "artifact:draft"],
+        "bearer_methods_supported": ["header"],
+        "resource_documentation": f"{origin}/comparison.html",
+    }
+
+
+@router.get("/.well-known/oauth-protected-resource")
+@router.get("/.well-known/oauth-protected-resource/mcp")
+def oauth_protected_resource_metadata(request: Request, runtime: AppRuntime = Depends(get_runtime)):
+    """RFC 9728 OAuth 2.1 Protected Resource Metadata discovery for remote MCP clients."""
+    return JSONResponse(status_code=200, content=_protected_resource_metadata(request, runtime))
+
+
 @router.get("/mcp")
 def mcp_get_not_allowed():
     return JSONResponse(status_code=405, content={"error": "Use POST for MCP JSON-RPC requests"})
@@ -51,10 +77,11 @@ async def mcp_post(request: Request, runtime: AppRuntime = Depends(get_runtime))
     auth = request.headers.get("authorization", "")
     grant = agent_tokens.verify(auth[7:].strip()) if auth.lower().startswith("bearer ") else None
     if not grant:
+        meta_url = f"{_resource_origin(request, runtime)}/.well-known/oauth-protected-resource/mcp"
         return JSONResponse(
             status_code=401,
             content={"error": "A valid agent token is required"},
-            headers={"WWW-Authenticate": 'Bearer realm="seedreflections"'},
+            headers={"WWW-Authenticate": f'Bearer realm="seedreflections", resource_metadata="{meta_url}"'},
         )
 
     raw_body = await request.body()

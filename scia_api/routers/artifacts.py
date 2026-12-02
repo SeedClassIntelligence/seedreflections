@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+import seed_signature
 from scia_api.deps import AppRuntime, SessionContext, get_runtime, require_authenticated, require_editor
 
 router = APIRouter(prefix="/api/v2", tags=["artifacts"])
@@ -96,3 +97,31 @@ def attach_signature(
     if not updated:
         raise HTTPException(status_code=404, detail="Artifact not found")
     return {"artifact": updated}
+
+
+@router.post("/artifacts/{artifact_id}/signature/bridge")
+def sign_artifact_via_bridge(
+    artifact_id: str,
+    session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Cryptographically bind the exact server-stored artifact SHA-256 via Seed Signature bridge."""
+    artifact = runtime.repo.get_artifact(session.workspace_id, artifact_id)
+    if not artifact:
+        raise HTTPException(status_code=404, detail="Artifact not found")
+    try:
+        signed = seed_signature.sign_digest_bridge(
+            session.user_id or "owner",
+            artifact["content_sha256"],
+            title=artifact["title"],
+            evidence_manifest=artifact.get("evidence_manifest"),
+        )
+    except seed_signature.SignatureError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+    updated = runtime.repo.record_artifact_signature(
+        session.workspace_id,
+        artifact_id,
+        signed["signature_id"],
+        signed["certificate_url"],
+    )
+    return {"artifact": updated, "signature": signed}

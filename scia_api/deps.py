@@ -50,6 +50,8 @@ class AppRuntime:
         event_bus: WorkspaceEventBus,
         worker: Any,
         gateway: Any,
+        connectors: dict[str, Any] | None = None,
+        oauth_state_store: Any = None,
         companion_enabled: bool = False,
         billing_enabled: bool = False,
         teams_enabled: bool = False,
@@ -61,6 +63,8 @@ class AppRuntime:
         self.event_bus = event_bus
         self.worker = worker
         self.gateway = gateway
+        self.connectors = connectors or {}
+        self.oauth_state_store = oauth_state_store
         self.companion_enabled = companion_enabled
         self.billing_enabled = billing_enabled
         self.teams_enabled = teams_enabled

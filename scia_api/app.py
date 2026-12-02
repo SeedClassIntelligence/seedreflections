@@ -15,8 +15,9 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from scia_api.deps import AppRuntime, is_local_request_allowed
 from scia_api.event_bus import WorkspaceEventBus
 from scia_api.model_gateway_v2 import ModelGatewayV2
-from scia_api.routers import archive, artifacts, companion, mcp, review, system, work
+from scia_api.routers import archive, artifacts, companion, connectors, mcp, review, system, work
 from scia_api.worker import BackgroundJobWorker
+from scia_connectors import OAuthStateStore, default_connectors
 from scia_store import LocalBlobStore, SQLiteDatabase, UnifiedArchiveRepository
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,6 +29,7 @@ def create_app(
     public_origin: str | None = None,
     data_dir: str | Path | None = None,
     gateway: ModelGatewayV2 | None = None,
+    connector_adapters: dict | None = None,
     companion_enabled: bool | None = None,
     billing_enabled: bool | None = None,
     teams_enabled: bool | None = None,
@@ -55,6 +57,9 @@ def create_app(
         monthly_budget_usd=float(os.environ.get("SEED_REFLECTIONS_AI_MONTHLY_BUDGET_USD", "50.0"))
     )
 
+    oauth_state_store = OAuthStateStore(base_dir / "oauth_connectors.db")
+    resolved_connectors = connector_adapters if connector_adapters is not None else default_connectors()
+
     runtime = AppRuntime(
         mode=resolved_mode,
         public_origin=resolved_origin,
@@ -62,6 +67,8 @@ def create_app(
         event_bus=event_bus,
         worker=worker,
         gateway=model_gw,
+        connectors=resolved_connectors,
+        oauth_state_store=oauth_state_store,
         companion_enabled=(
             companion_enabled
             if companion_enabled is not None
@@ -133,6 +140,7 @@ def create_app(
     api.include_router(artifacts.router)
     api.include_router(work.router)
     api.include_router(companion.router)
+    api.include_router(connectors.router)
     api.include_router(mcp.router)
 
     web_dist = (ROOT / "web" / "dist").resolve()
