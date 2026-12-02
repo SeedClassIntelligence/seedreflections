@@ -1830,24 +1830,29 @@ body {
   }
   .nav-right {
     flex-shrink: 0;
+    display: flex !important;
+    align-items: center !important;
     gap: 8px !important;
+    padding-left: 12px;
+    border-left: 1px solid var(--pg-border);
   }
   .navbar #project-filter {
-    min-height: 34px !important;
-    height: 34px !important;
-    padding: 4px 10px !important;
+    min-height: 32px !important;
+    height: 32px !important;
+    max-width: 132px;
+    padding: 0 10px !important;
     margin-right: 0 !important;
     font-size: 12.5px !important;
     background: var(--pg-surface) !important;
     color: var(--pg-text) !important;
-    border: 1px solid var(--pg-border-strong) !important;
+    border: 1px solid var(--pg-border) !important;
     border-radius: 8px !important;
   }
   .navbar .nav-btn {
-    min-width: 34px !important;
-    min-height: 34px !important;
-    width: 34px !important;
-    height: 34px !important;
+    min-width: 32px !important;
+    min-height: 32px !important;
+    width: 32px !important;
+    height: 32px !important;
     padding: 0 !important;
     background: var(--pg-surface) !important;
     color: var(--pg-text-secondary) !important;
@@ -1861,9 +1866,9 @@ body {
     background: var(--pg-surface-hover) !important;
   }
   .navbar .nav-new-btn {
-    height: 34px !important;
-    min-height: 34px !important;
-    padding: 0 12px !important;
+    height: 32px !important;
+    min-height: 32px !important;
+    padding: 0 11px !important;
     border-radius: 8px !important;
     background: var(--pg-green) !important;
     color: var(--pg-green-ink) !important;
@@ -1873,17 +1878,84 @@ body {
     cursor: pointer;
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     white-space: nowrap;
   }
   .navbar .nav-new-btn:hover {
     filter: brightness(1.07);
   }
-  .navbar .nav-avatar {
-    width: 32px !important;
-    height: 32px !important;
-    font-size: 12px !important;
+  .nav-account-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+  .navbar .nav-avatar-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 32px;
+    padding: 2px 6px 2px 2px;
+    border-radius: 999px;
+    border: 1px solid var(--pg-border);
+    background: var(--pg-surface);
+    color: var(--pg-text-secondary);
     cursor: pointer;
+    font-size: 11px;
+  }
+  .navbar .nav-avatar-btn:hover {
+    border-color: var(--pg-border-strong);
+    color: var(--pg-text);
+  }
+  .navbar .nav-avatar {
+    width: 26px !important;
+    height: 26px !important;
+    font-size: 11px !important;
+    cursor: pointer;
+  }
+  .nav-account-menu {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    width: 210px;
+    padding: 6px;
+    border-radius: 11px;
+    border: 1px solid var(--pg-border-strong);
+    background: var(--pg-card);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.42);
+    z-index: 260;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .nav-account-menu[hidden] {
+    display: none;
+  }
+  .nav-account-item {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--pg-text);
+    font-size: 13px;
+    font-weight: 500;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .nav-account-item:hover {
+    background: var(--pg-surface);
+  }
+  .nav-account-item.danger {
+    color: var(--red);
+  }
+  .nav-account-sep {
+    height: 1px;
+    margin: 4px 6px;
+    background: var(--pg-border);
   }
   /* Sleek horizontal Library sub-bar below navbar ONLY when Library is active */
   .library-subnav {
@@ -2023,9 +2095,7 @@ body {
     <button class="app-primary-tab" data-primary="overview" onclick="switchDashTab('overview')"><span class="nav-glyph" aria-hidden="true">⌁</span><span class="nav-label">Overview</span></button>
     <button class="app-primary-tab" data-primary="seedbridge" onclick="openWorkspaceSources('folder')"><span class="nav-glyph" aria-hidden="true">⇄</span><span class="nav-label">SeedBridge</span></button>
     <button class="app-primary-tab" data-primary="tools" onclick="openToolsManager()"><span class="nav-glyph" aria-hidden="true">⌘</span><span class="nav-label">Tools</span></button>
-    <button class="app-primary-tab" data-primary="prompt" onclick="switchDashTab('prompt')"><span class="nav-glyph" aria-hidden="true">#</span><span class="nav-label">Prompt Engine</span></button>
-    <button class="app-primary-tab" data-primary="settings" onclick="switchDashTab('account')"><span class="nav-glyph" aria-hidden="true">⚙</span><span class="nav-label">Settings</span></button>
-    <a class="app-primary-tab" href="/admin" style="text-decoration:none"><span class="nav-glyph" aria-hidden="true">⌂</span><span class="nav-label">Admin</span></a>
+    <button class="app-primary-tab" data-primary="prompt" onclick="switchDashTab('prompt')"><span class="nav-glyph" aria-hidden="true">#</span><span class="nav-label">Prompts</span></button>
     <button class="app-primary-tab app-more-tab" id="app-more-btn" aria-expanded="false" aria-controls="app-more-sheet" onclick="toggleMoreNav()"><span class="nav-glyph" aria-hidden="true">⋯</span><span class="nav-label">More</span></button>
     <div class="nav-divider"></div>
     <div class="nav-caption">Workspace</div>
@@ -2041,10 +2111,24 @@ body {
     <button class="nav-btn" id="theme-toggle-btn" type="button" title="Toggle light / dark mode" aria-label="Toggle light or dark mode" onclick="toggleDashboardTheme()">
       <span id="theme-toggle-icon" aria-hidden="true">☀</span>
     </button>
-    <button class="nav-btn" title="Sign Out" aria-label="Sign out" onclick="handleSignOut()" style="border-color:rgba(248,81,73,0.3);color:var(--red);">
-      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M10 2h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3M6 12l4-4-4-4M10 8H2"/></svg>
-    </button>
-    <div class="nav-avatar" title="Account settings" onclick="switchDashTab('account')">SR</div>
+    <div class="nav-account-wrap">
+      <button class="nav-avatar-btn" id="nav-account-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="nav-account-menu" onclick="toggleAccountMenu()" title="Settings, Admin & Account">
+        <span class="nav-avatar">SR</span>
+        <span aria-hidden="true">▾</span>
+      </button>
+      <div class="nav-account-menu" id="nav-account-menu" role="menu" aria-label="Account menu" hidden>
+        <button class="nav-account-item" role="menuitem" type="button" data-primary="settings" onclick="closeAccountMenu(); switchDashTab('account')">
+          <span aria-hidden="true">⚙</span><span>Settings</span>
+        </button>
+        <a class="nav-account-item" role="menuitem" href="/admin">
+          <span aria-hidden="true">⌂</span><span>Admin Portal</span>
+        </a>
+        <div class="nav-account-sep"></div>
+        <button class="nav-account-item danger" role="menuitem" type="button" onclick="closeAccountMenu(); handleSignOut()">
+          <span aria-hidden="true">⎋</span><span>Sign out</span>
+        </button>
+      </div>
+    </div>
   </div>
 </nav>
 
@@ -7605,6 +7689,27 @@ function toggleDashboardTheme() {
   var current = document.documentElement.getAttribute('data-theme') || 'dark';
   applyDashboardTheme(current === 'light' ? 'dark' : 'light');
 }
+
+function toggleAccountMenu(force) {
+  var menu = document.getElementById('nav-account-menu');
+  var btn = document.getElementById('nav-account-btn');
+  if (!menu) return;
+  var show = typeof force === 'boolean' ? force : menu.hidden;
+  menu.hidden = !show;
+  if (btn) btn.setAttribute('aria-expanded', show ? 'true' : 'false');
+}
+
+function closeAccountMenu() {
+  toggleAccountMenu(false);
+}
+
+document.addEventListener('click', function(e) {
+  var menu = document.getElementById('nav-account-menu');
+  var btn = document.getElementById('nav-account-btn');
+  if (menu && !menu.hidden && !menu.contains(e.target) && (!btn || !btn.contains(e.target))) {
+    closeAccountMenu();
+  }
+});
 
 function toggleProjectMemoryDrawer(force) {
   var shelf = document.getElementById('cockpit-shelf-panel');
