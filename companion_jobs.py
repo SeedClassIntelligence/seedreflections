@@ -11,6 +11,8 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
+from scia_store.runner_registry import validate_runner_and_scope
+
 ROOT = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("SEED_REFLECTIONS_DATA_DIR", ROOT / "data")) / "companion_jobs.db"
 MAX_PROMPT = 20000
@@ -39,7 +41,8 @@ def _connect():
             runner TEXT NOT NULL, state TEXT NOT NULL, grant_id TEXT, artifact_id TEXT,
             grant_expires_at TEXT, draft_text TEXT, source_message INTEGER, error TEXT,
             created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-            generation INTEGER NOT NULL DEFAULT 0);
+            generation INTEGER NOT NULL DEFAULT 0,
+            capability_scope TEXT NOT NULL DEFAULT 'archive_read_draft');
         CREATE INDEX IF NOT EXISTS companion_jobs_workspace
             ON companion_jobs(workspace_id, created_at DESC);
         CREATE TABLE IF NOT EXISTS companion_job_events(
@@ -51,6 +54,9 @@ def _connect():
             message_ordinal INTEGER NOT NULL, read_at TEXT NOT NULL,
             PRIMARY KEY(job_id, message_ordinal));
     """)
+    cols = {row[1] for row in db.execute("PRAGMA table_info(companion_jobs)")}
+    if "capability_scope" not in cols:
+        db.execute("ALTER TABLE companion_jobs ADD COLUMN capability_scope TEXT NOT NULL DEFAULT 'archive_read_draft'")
     return db
 
 
@@ -58,26 +64,33 @@ def _job(row):
     return dict(row) if row is not None else None
 
 
-def create(workspace_id, owner_id, device_id, conversation_id, prompt, *, seed_id=None, runner="openmausbot"):
+def create(workspace_id, owner_id, device_id, conversation_id, prompt, *, seed_id=None, runner="openmausbot", capability_scope="archive_read_draft"):
     if not all(isinstance(value, str) and value.strip() for value in
                (workspace_id, owner_id, device_id, conversation_id, prompt)):
         raise ValueError("Workspace, owner, paired device, selected conversation, and prompt are required")
     if len(prompt) > MAX_PROMPT or any(len(value) > 200 for value in
-                                   (workspace_id, owner_id, device_id, conversation_id)) or runner != "openmausbot":
-        raise ValueError("Unsupported runner or prompt size")
+                                   (workspace_id, owner_id, device_id, conversation_id)):
+        raise ValueError("Unsupported prompt or identifier size")
+    runner_id, validated_scope = validate_runner_and_scope(runner, capability_scope)
     if seed_id is not None and (not isinstance(seed_id, str) or not seed_id.strip() or len(seed_id) > 200):
         raise ValueError("Invalid idea ID")
     now = _now()
     job = {"id": uuid.uuid4().hex, "workspace_id": workspace_id, "owner_id": owner_id,
            "device_id": device_id,
            "seed_id": seed_id, "conversation_id": conversation_id, "prompt": prompt,
-           "runner": runner, "state": "queued", "grant_id": None, "artifact_id": None,
+           "runner": runner_id, "state": "queued", "grant_id": None, "artifact_id": None,
            "grant_expires_at": None, "draft_text": None, "source_message": None,
-           "error": None, "created_at": now, "updated_at": now, "generation": 0}
+           "error": None, "created_at": now, "updated_at": now, "generation": 0,
+           "capability_scope": validated_scope}
     with closing(_connect()) as db, db:
-        db.execute("""INSERT INTO companion_jobs VALUES(:id,:workspace_id,:owner_id,:device_id,:seed_id,
+        db.execute("""INSERT INTO companion_jobs(
+                       id, workspace_id, owner_id, device_id, seed_id, conversation_id,
+                       prompt, runner, state, grant_id, artifact_id, grant_expires_at,
+                       draft_text, source_message, error, created_at, updated_at, generation,
+                       capability_scope
+                   ) VALUES(:id,:workspace_id,:owner_id,:device_id,:seed_id,
                    :conversation_id,:prompt,:runner,:state,:grant_id,:artifact_id,:grant_expires_at,:draft_text,:source_message,:error,
-                   :created_at,:updated_at,:generation)""", job)
+                   :created_at,:updated_at,:generation,:capability_scope)""", job)
         db.execute("INSERT INTO companion_job_events VALUES(?,?,?,?,?)",
                    (job["id"], 1, "queued", "{}", now))
     return job
