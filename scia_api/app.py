@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 from scia_api.deps import AppRuntime, is_local_request_allowed
 from scia_api.event_bus import WorkspaceEventBus
@@ -134,6 +134,41 @@ def create_app(
     api.include_router(work.router)
     api.include_router(companion.router)
     api.include_router(mcp.router)
+
+    web_dist = (ROOT / "web" / "dist").resolve()
+
+    def _safe_web_file(rel_path: str) -> Path | None:
+        if not web_dist.is_dir():
+            return None
+        candidate = (web_dist / rel_path.lstrip("/")).resolve()
+        if not candidate.is_relative_to(web_dist) or not candidate.is_file():
+            return None
+        return candidate
+
+    @api.get("/app")
+    def serve_spa_root():
+        index_file = _safe_web_file("index.html")
+        if not index_file:
+            return JSONResponse(status_code=404, content={"detail": "Frontend bundle not built (run npm run build in web/)"})
+        return FileResponse(index_file, headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
+
+    @api.get("/app/{asset_path:path}")
+    def serve_spa_asset(asset_path: str):
+        target = _safe_web_file(asset_path)
+        if target:
+            headers = {"Cache-Control": "public, max-age=31536000, immutable"} if asset_path.startswith("assets/") else {"Cache-Control": "no-cache"}
+            return FileResponse(target, headers=headers)
+        if "." in Path(asset_path).name:
+            return JSONResponse(status_code=404, content={"detail": "Asset not found"})
+        index_file = _safe_web_file("index.html")
+        if not index_file:
+            return JSONResponse(status_code=404, content={"detail": "Frontend bundle not built"})
+        return FileResponse(index_file, headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
+
+    @api.get("/workspace")
+    def redirect_workspace():
+        return RedirectResponse(url="/app", status_code=302)
+
     return api
 
 

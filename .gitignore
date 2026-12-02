@@ -13,3 +13,5 @@ data/
 scratch/
 *.bak
 SRT-1 for Developers — AI That Understands Your Entire Codebase_files/
+web/node_modules/
+web/dist/
