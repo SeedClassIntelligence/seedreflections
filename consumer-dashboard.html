@@ -1521,28 +1521,252 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):
 .companion-code{font-family:monospace;user-select:all;overflow-wrap:anywhere;color:var(--accent)}
 @media(max-width:700px){.companion-work{padding:15px}.companion-work-head{flex-wrap:wrap}}
 
-/* ── Full-Screen Top-Bar Navigation Layout (reclaims 224px left sidebar) ── */
+/* ── Full-Screen Clean AI Playground Shell + Dark (Default) / Light Toggle ── */
+:root {
+  --pg-bg: #090c12;
+  --pg-card: #111620;
+  --pg-surface: #171d29;
+  --pg-surface-hover: #1e2636;
+  --pg-border: rgba(255, 255, 255, 0.09);
+  --pg-border-strong: rgba(255, 255, 255, 0.16);
+  --pg-text: #f3f6fc;
+  --pg-text-secondary: #9aa4b2;
+  --pg-text-muted: #6b7687;
+  --pg-green: #3fb950;
+  --pg-green-ink: #041108;
+  --pg-green-dim: rgba(63, 185, 80, 0.13);
+  --pg-shadow: 0 2px 14px rgba(0, 0, 0, 0.24);
+}
+:root[data-theme="light"] {
+  --pg-bg: #f8fafc;
+  --pg-card: #ffffff;
+  --pg-surface: #f1f5f9;
+  --pg-surface-hover: #e2e8f0;
+  --pg-border: rgba(15, 23, 42, 0.09);
+  --pg-border-strong: rgba(15, 23, 42, 0.16);
+  --pg-text: #0f172a;
+  --pg-text-secondary: #475569;
+  --pg-text-muted: #64748b;
+  --pg-green: #2da44e;
+  --pg-green-ink: #ffffff;
+  --pg-green-dim: rgba(45, 164, 78, 0.11);
+  --pg-shadow: 0 2px 14px rgba(15, 23, 42, 0.06);
+  --bg-deep: #f8fafc;
+  --bg-card: #ffffff;
+  --bg-elevated: #f1f5f9;
+  --surface: #ffffff;
+  --surface-raised: #f1f5f9;
+  --border: rgba(15, 23, 42, 0.1);
+  --border-bright: rgba(15, 23, 42, 0.18);
+  --text: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+  --text-dim: #64748b;
+}
+
+body {
+  background: var(--pg-bg) !important;
+  background-image: none !important;
+  color: var(--pg-text) !important;
+}
+.telemetry-strip {
+  display: none !important;
+}
+
+/* Unified clean page styling across EVERY dashboard section */
+.section {
+  background: var(--pg-bg) !important;
+  color: var(--pg-text) !important;
+  max-width: 1180px !important;
+  margin: 0 auto !important;
+  padding: 28px 32px 52px !important;
+}
+.section-title,
+.journey-title,
+.tools-manager-head h2 {
+  color: var(--pg-text) !important;
+  font-size: clamp(22px, 2vw, 28px) !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.03em !important;
+  line-height: 1.2 !important;
+}
+.workspace-intro,
+.journey-copy,
+.tools-manager-head p {
+  color: var(--pg-text-secondary) !important;
+  font-size: 14px !important;
+  line-height: 1.6 !important;
+}
+.card,
+.intake-card,
+.review-queue,
+.inbox,
+.archive-detail,
+.import-ledger,
+.platform-card,
+.candidate-card,
+.tool-card,
+.tools-policy > div,
+.overview-brief,
+.overview-summary,
+.archive-map-card,
+.idea-card,
+.decision-card,
+.dec-card,
+.wh-card,
+.wh-row,
+.wh-first,
+.plan-tier-card,
+.privacy-toggle-item,
+.prompt-builder-host .console-card,
+.prompt-builder-host .form-section {
+  background: var(--pg-card) !important;
+  border: 1px solid var(--pg-border) !important;
+  border-radius: 13px !important;
+  color: var(--pg-text) !important;
+  box-shadow: var(--pg-shadow) !important;
+}
+.card-header,
+.review-queue-head,
+.import-ledger-head,
+.archive-detail-head,
+.inbox-toolbar {
+  background: var(--pg-surface) !important;
+  border-color: var(--pg-border) !important;
+}
+.brief-row,
+.inbox-row,
+.inbox-list-pane {
+  border-color: var(--pg-border) !important;
+}
+.brief-row p,
+.inbox-row .t,
+.tool-info b,
+.tools-policy b {
+  color: var(--pg-text) !important;
+}
+.brief-row p strong {
+  color: var(--pg-text) !important;
+}
+.brief-label,
+.inbox-row .s,
+.tool-info p,
+.tools-policy span,
+.tool-state,
+.tools-group-title,
+.inbox-meta,
+.inbox-empty {
+  color: var(--pg-text-secondary) !important;
+}
+.source-method,
+.journey-step,
+.btn-ghost,
+.tool-action,
+#overview-brief .btn:not(.btn-primary),
+.prompt-builder-host .wiz-card,
+.prompt-builder-host .snippet-select-card {
+  background: var(--pg-card) !important;
+  border: 1px solid var(--pg-border) !important;
+  color: var(--pg-text-secondary) !important;
+  border-radius: 9px !important;
+  min-height: 36px !important;
+  box-shadow: none !important;
+}
+.source-method:hover,
+.btn-ghost:hover,
+.tool-action:hover,
+.prompt-builder-host .wiz-card:hover {
+  background: var(--pg-surface) !important;
+  border-color: var(--pg-border-strong) !important;
+  color: var(--pg-text) !important;
+}
+.source-method.active,
+.prompt-builder-host .wiz-card.active,
+.prompt-builder-host .snippet-select-card.active {
+  background: var(--pg-green-dim) !important;
+  border-color: var(--pg-green) !important;
+  color: var(--pg-text) !important;
+}
+.btn-primary {
+  background: var(--pg-green) !important;
+  color: var(--pg-green-ink) !important;
+  border: 1px solid var(--pg-green) !important;
+  border-radius: 9px !important;
+  min-height: 36px !important;
+  font-weight: 600 !important;
+  box-shadow: none !important;
+}
+.btn-primary:hover {
+  filter: brightness(1.06) !important;
+}
+.section input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=hidden]),
+.section select,
+.section textarea {
+  background: var(--pg-surface) !important;
+  color: var(--pg-text) !important;
+  border: 1px solid var(--pg-border-strong) !important;
+  border-radius: 9px !important;
+  min-height: 38px !important;
+}
+.aw-root .aw-textarea {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  min-height: 44px !important;
+}
+.aw-root .aw-pop-input,
+.aw-root .aw-pop-select {
+  min-height: 34px !important;
+}
+.section input::placeholder,
+.section textarea::placeholder {
+  color: var(--pg-text-muted) !important;
+}
+
+/* Light mode polish for modals, drop-zones, and prompt console */
+:root[data-theme="light"] .drop-zone {
+  background: rgba(45, 164, 78, 0.05) !important;
+  border-color: rgba(45, 164, 78, 0.35) !important;
+  color: var(--pg-text) !important;
+}
+:root[data-theme="light"] .modal,
+:root[data-theme="light"] .modal-content {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+}
+:root[data-theme="light"] .nav-brand em {
+  color: #0f172a !important;
+}
+:root[data-theme="light"] .workspace-source-overlay {
+  background: #f8fafc !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+}
+
+/* Desktop full-width top bar + full-screen AI Playground workspace */
 @media (min-width: 721px) {
   body {
     padding-left: 0 !important;
-    padding-top: 58px !important;
+    padding-top: 56px !important;
   }
   .navbar {
     position: fixed !important;
     top: 0;
     left: 0;
     right: 0;
-    height: 58px !important;
-    padding: 0 18px !important;
-    gap: 14px;
-    background: rgba(6, 8, 15, 0.94) !important;
-    border-bottom: 1px solid var(--border) !important;
+    height: 56px !important;
+    padding: 0 16px !important;
+    gap: 10px;
+    background: var(--pg-card) !important;
+    border-bottom: 1px solid var(--pg-border) !important;
+    box-shadow: none !important;
     z-index: 200;
   }
   .nav-brand {
     width: auto !important;
     flex-shrink: 0;
     margin-right: 4px;
+    font-size: 16.5px !important;
   }
   .nav-brand-sub {
     display: none;
@@ -1571,26 +1795,28 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):
   }
   .navbar .app-primary-tab {
     width: auto !important;
-    min-height: 36px !important;
-    padding: 6px 11px !important;
-    gap: 6px !important;
-    border-radius: 7px !important;
+    min-height: 34px !important;
+    height: 34px !important;
+    padding: 0 9px !important;
+    gap: 5px !important;
+    border-radius: 8px !important;
     border: 1px solid transparent !important;
-    font-size: 13px !important;
+    box-shadow: none !important;
+    font-size: 12.5px !important;
     font-weight: 500 !important;
-    color: var(--text-muted) !important;
+    color: var(--pg-text-secondary) !important;
     white-space: nowrap;
     flex-shrink: 0;
     background: transparent !important;
   }
   .navbar .app-primary-tab:hover {
-    color: var(--text) !important;
-    background: rgba(255, 255, 255, 0.05) !important;
+    color: var(--pg-text) !important;
+    background: var(--pg-surface) !important;
   }
   .navbar .app-primary-tab.active {
-    color: var(--green) !important;
-    background: rgba(63, 185, 80, 0.12) !important;
-    border-color: rgba(63, 185, 80, 0.3) !important;
+    color: var(--pg-green) !important;
+    background: var(--pg-green-dim) !important;
+    border-color: rgba(63, 185, 80, 0.28) !important;
     font-weight: 600 !important;
   }
   .navbar .app-primary-tab .nav-glyph {
@@ -1612,6 +1838,10 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):
     padding: 4px 10px !important;
     margin-right: 0 !important;
     font-size: 12.5px !important;
+    background: var(--pg-surface) !important;
+    color: var(--pg-text) !important;
+    border: 1px solid var(--pg-border-strong) !important;
+    border-radius: 8px !important;
   }
   .navbar .nav-btn {
     min-width: 34px !important;
@@ -1619,86 +1849,159 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):
     width: 34px !important;
     height: 34px !important;
     padding: 0 !important;
+    background: var(--pg-surface) !important;
+    color: var(--pg-text-secondary) !important;
+    border: 1px solid var(--pg-border) !important;
+    border-radius: 8px !important;
+  }
+  .navbar .nav-btn:hover,
+  .navbar .nav-btn:focus {
+    color: var(--pg-text) !important;
+    border-color: var(--pg-border-strong) !important;
+    background: var(--pg-surface-hover) !important;
+  }
+  .navbar .nav-new-btn {
+    height: 34px !important;
+    min-height: 34px !important;
+    padding: 0 12px !important;
+    border-radius: 8px !important;
+    background: var(--pg-green) !important;
+    color: var(--pg-green-ink) !important;
+    border: 1px solid var(--pg-green) !important;
+    font-size: 12.5px !important;
+    font-weight: 600 !important;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .navbar .nav-new-btn:hover {
+    filter: brightness(1.07);
   }
   .navbar .nav-avatar {
     width: 32px !important;
     height: 32px !important;
     font-size: 12px !important;
+    cursor: pointer;
   }
   /* Sleek horizontal Library sub-bar below navbar ONLY when Library is active */
   .library-subnav {
     position: sticky !important;
-    top: 58px !important;
+    top: 56px !important;
     left: auto !important;
     width: 100% !important;
     max-width: none !important;
     margin: 0 !important;
-    padding: 8px 24px !important;
-    background: var(--bg-card) !important;
+    padding: 8px 28px !important;
+    background: var(--pg-card) !important;
     border-right: 0 !important;
-    border-bottom: 1px solid var(--border) !important;
+    border-bottom: 1px solid var(--pg-border) !important;
     flex-direction: row !important;
     gap: 6px !important;
     z-index: 150;
   }
   .library-subnav .library-view-tab {
-    min-height: 34px !important;
-    padding: 6px 12px !important;
-    border-radius: 7px !important;
+    min-height: 32px !important;
+    padding: 5px 12px !important;
+    border-radius: 8px !important;
     font-size: 13px !important;
+    background: transparent !important;
+    border: 1px solid transparent !important;
+    color: var(--pg-text-secondary) !important;
+  }
+  .library-subnav .library-view-tab:hover {
+    background: var(--pg-surface) !important;
+    color: var(--pg-text) !important;
   }
   .library-subnav .library-view-tab.active {
-    background: rgba(63, 185, 80, 0.12) !important;
-    color: var(--green) !important;
+    background: var(--pg-green-dim) !important;
+    border-color: rgba(63, 185, 80, 0.3) !important;
+    color: var(--pg-green) !important;
   }
-  /* Full-width spacious workspace */
   .workspace-source-overlay {
-    inset: 68px 20px 20px 20px !important;
+    inset: 68px 24px 24px 24px !important;
   }
+
+  /* Full-Screen AI Playground Workspace: zero competing left rail, 100% canvas */
   #section-workspace {
-    padding: 12px 18px 14px !important;
+    max-width: none !important;
+    width: 100% !important;
+    padding: 10px 14px 12px !important;
+    min-height: calc(100vh - 56px) !important;
+    background: var(--pg-bg) !important;
   }
-  #section-workspace .section-head {
-    margin-bottom: 10px !important;
-    gap: 8px !important;
+  #section-workspace.playground-active .section-head {
+    display: none !important;
   }
-  #section-workspace .section-title {
-    font-size: 20px !important;
-    line-height: 1.2 !important;
+  #section-workspace.playground-active .cockpit-layout {
+    position: relative;
+    gap: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    min-height: calc(100vh - 78px) !important;
   }
-  #section-workspace .workspace-intro {
-    display: none;
+  /* Project memory becomes a clean on-demand slide-over drawer */
+  #section-workspace.playground-active .cockpit-shelf {
+    position: fixed !important;
+    top: 66px !important;
+    left: 14px !important;
+    bottom: 14px !important;
+    width: 310px !important;
+    min-width: 310px !important;
+    max-width: 310px !important;
+    height: auto !important;
+    z-index: 180 !important;
+    background: var(--pg-card) !important;
+    border: 1px solid var(--pg-border-strong) !important;
+    border-radius: 14px !important;
+    box-shadow: 0 22px 60px rgba(0, 0, 0, 0.45) !important;
+    transform: translateX(-340px);
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 0.22s ease, opacity 0.18s ease !important;
   }
-  #section-workspace .workspace-actions .btn {
-    min-height: 34px !important;
-    padding: 5px 11px !important;
-    font-size: 12.5px !important;
+  #section-workspace.playground-active .cockpit-shelf.drawer-open {
+    transform: translateX(0);
+    opacity: 1;
+    pointer-events: auto;
   }
-  .cockpit-layout {
-    gap: 12px !important;
+  #section-workspace.playground-active .cockpit-panel-head {
+    background: var(--pg-surface) !important;
+    border-color: var(--pg-border) !important;
   }
-  .cockpit-shelf {
-    width: 268px !important;
-    min-width: 268px !important;
-    max-width: 268px !important;
-    height: calc(100vh - 134px);
-    min-height: 520px;
+  #section-workspace.playground-active .cockpit-panel-title,
+  #section-workspace.playground-active .shelf-seed-title,
+  #section-workspace.playground-active .shelf-thread-title {
+    color: var(--pg-text) !important;
   }
-  .cockpit-shelf.collapsed {
-    width: 44px !important;
-    min-width: 44px !important;
-    max-width: 44px !important;
+  #section-workspace.playground-active .shelf-mode-tabs,
+  #section-workspace.playground-active .cockpit-shelf-search,
+  #section-workspace.playground-active .shelf-seed-item,
+  #section-workspace.playground-active .shelf-thread-item {
+    background: var(--pg-card) !important;
+    border-color: var(--pg-border) !important;
+    color: var(--pg-text) !important;
   }
   .cockpit-chat.agent-workspace-mounted {
-    height: calc(100vh - 134px) !important;
-    min-height: 520px !important;
+    width: 100% !important;
+    height: calc(100vh - 78px) !important;
+    min-height: 540px !important;
     max-height: none !important;
+    border: 1px solid var(--pg-border) !important;
+    border-radius: 14px !important;
+    background: var(--pg-bg) !important;
+    overflow: hidden;
   }
 }
 @media (max-width: 720px) {
   .navbar .app-primary-nav {
     position: fixed;
     inset: auto 0 0 0;
+  }
+  .navbar .nav-new-btn span {
+    display: none;
   }
 }
 </style>
@@ -1728,10 +2031,16 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):
     <div class="nav-caption">Workspace</div>
   </div>
   <div class="nav-right">
-    <select id="project-filter" onchange="filterByProject()" style="background:var(--bg-elevated);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 8px;font-size:12px;cursor:pointer;outline:none;" aria-label="Filter by project">
+    <select id="project-filter" onchange="filterByProject()" style="background:var(--bg-elevated);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:4px 8px;font-size:12px;cursor:pointer;outline:none;" aria-label="Filter by project">
       <option value="">All Projects</option>
       <option value="default_project">Default Project</option>
     </select>
+    <button class="nav-new-btn" type="button" onclick="openWorkspaceSources('upload')" title="Upload any document, export, or source">
+      <span>＋</span><span>Add</span>
+    </button>
+    <button class="nav-btn" id="theme-toggle-btn" type="button" title="Toggle light / dark mode" aria-label="Toggle light or dark mode" onclick="toggleDashboardTheme()">
+      <span id="theme-toggle-icon" aria-hidden="true">☀</span>
+    </button>
     <button class="nav-btn" title="Sign Out" aria-label="Sign out" onclick="handleSignOut()" style="border-color:rgba(248,81,73,0.3);color:var(--red);">
       <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M10 2h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3M6 12l4-4-4-4M10 8H2"/></svg>
     </button>
@@ -7282,9 +7591,33 @@ function renderCompanionJob(job, events) {
     companionButton(card, 'Start another', function(){ companionJobId = null; companionSkipHistory = true;
       target.replaceChildren(); document.getElementById('companion-prompt').focus(); });
 }
+function applyDashboardTheme(theme) {
+  var next = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  try { localStorage.setItem('seed_dashboard_theme', next); } catch (e) {}
+  var icon = document.getElementById('theme-toggle-icon');
+  if (icon) icon.textContent = next === 'light' ? '☾' : '☀';
+  var btn = document.getElementById('theme-toggle-btn');
+  if (btn) btn.title = next === 'light' ? 'Switch to dark mode' : 'Switch to light mode';
+}
+
+function toggleDashboardTheme() {
+  var current = document.documentElement.getAttribute('data-theme') || 'dark';
+  applyDashboardTheme(current === 'light' ? 'dark' : 'light');
+}
+
+function toggleProjectMemoryDrawer(force) {
+  var shelf = document.getElementById('cockpit-shelf-panel');
+  if (!shelf) return;
+  var willOpen = typeof force === 'boolean' ? force : !shelf.classList.contains('drawer-open');
+  shelf.classList.toggle('drawer-open', willOpen);
+  shelf.classList.remove('collapsed');
+}
+
 async function mountAgentWorkspaceIfAvailable() {
   var host = document.getElementById('workspace-agent-root');
   var panel = document.getElementById('cockpit-chat-panel');
+  var wsSection = document.getElementById('section-workspace');
   if (!host || !panel || host.dataset.mounted === '1') return;
   try {
     if (!document.getElementById('seed-agent-workspace-css')) {
@@ -7306,15 +7639,25 @@ async function mountAgentWorkspaceIfAvailable() {
       host.hidden = false;
       host.dataset.mounted = '1';
       panel.classList.add('agent-workspace-mounted');
+      if (wsSection) wsSection.classList.add('playground-active');
+      var shelfBtn = document.getElementById('shelf-toggle-btn');
+      if (shelfBtn) {
+        shelfBtn.textContent = '×';
+        shelfBtn.title = 'Close Project memory';
+        shelfBtn.onclick = function() { toggleProjectMemoryDrawer(false); };
+      }
       window.SeedAgentWorkspace.mount(host, {
         onOpenSources: function(subtab) { openWorkspaceSources(subtab || 'upload'); },
-        onArtifactSaved: function() { if (typeof loadArtifacts === 'function') loadArtifacts(); }
+        onArtifactSaved: function() { if (typeof loadArtifacts === 'function') loadArtifacts(); },
+        onToggleMemory: function() { toggleProjectMemoryDrawer(); },
+        onOpenTools: function() { openToolsManager(); }
       });
     }
   } catch (err) {
     // Graceful fallback to built-in legacy chat panel if bundle is not present
     host.hidden = true;
     panel.classList.remove('agent-workspace-mounted');
+    if (wsSection) wsSection.classList.remove('playground-active');
   }
 }
 
@@ -7340,6 +7683,7 @@ function setupChatInput() {
 
 /* ── Init ──────────────────────────────────────────────────────────── */
 document.addEventListener('DOMContentLoaded', function() {
+  try { applyDashboardTheme(localStorage.getItem('seed_dashboard_theme') || 'dark'); } catch (e) { applyDashboardTheme('dark'); }
   setupChatInput();
   enableCompanionIfConfigured();
   restoreRailStates();

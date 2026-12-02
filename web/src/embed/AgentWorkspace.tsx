@@ -4,6 +4,8 @@ import { MarkdownView } from "../components/MarkdownView";
 export interface WorkspaceHostCallbacks {
   onOpenSources?: (tab?: string) => void;
   onArtifactSaved?: () => void;
+  onToggleMemory?: () => void;
+  onOpenTools?: () => void;
 }
 
 export interface WorkspaceBridgeHandle {
@@ -26,6 +28,8 @@ interface AttachedConversation {
   conversation_id: string;
   title: string;
   platform?: string;
+  preview?: string;
+  updated_at?: string;
 }
 
 interface StepItem {
@@ -61,6 +65,7 @@ interface ArtifactRecord {
   current_version?: number;
   signature_state?: string;
   certificate_url?: string | null;
+  updated_at?: string;
 }
 
 interface ProposalRecord {
@@ -141,10 +146,11 @@ interface CanvasSourceView {
 
 type PopoverKind = null | "sessions" | "sources" | "runtime" | "model" | "scope";
 type CanvasTab = "preview" | "edit" | "diff" | "source";
+type RecentFilter = "all" | "artifacts" | "sources";
 
 const MODEL_PRESETS: Record<string, { label: string; defaultModel: string; models: string[] }> = {
   ollama: {
-    label: "Ollama (Local)",
+    label: "Ollama",
     defaultModel: "qwen2.5:7b",
     models: ["qwen2.5:7b", "llama3.1:8b", "deepseek-r1:8b", "mistral:7b"],
   },
@@ -165,28 +171,12 @@ const MODEL_PRESETS: Record<string, { label: string; defaultModel: string; model
   },
 };
 
-const STARTERS = [
-  {
-    title: "Surface abandoned ideas",
-    desc: "Search my archive for high-value ideas and unfinished threads I stopped working on.",
-    prompt: "Search my imported archive and highlight promising ideas or unfinished threads I abandoned, citing the original conversations.",
-  },
-  {
-    title: "Draft a structured plan",
-    desc: "Synthesize my recent conversations into a concrete, source-backed action plan artifact.",
-    prompt: "Search my recent conversations and draft a concise, structured execution plan artifact grounded in what I've already explored.",
-  },
-  {
-    title: "Summarize key decisions",
-    desc: "Review decisions across my imported sources and flag contradictions or open questions.",
-    prompt: "Review my imported conversations and list the key decisions made so far along with any unresolved questions or contradictions.",
-  },
-  {
-    title: "Inspect archive & next steps",
-    desc: "Give me a grounded overview of what is in my workspace and recommend the highest-leverage next step.",
-    prompt: "Inspect what conversations and findings are currently in my workspace and suggest the highest-leverage next step.",
-  },
-];
+function timeGreeting(): string {
+  const h = new Date().getHours();
+  if (h < 12) return "Good morning";
+  if (h < 18) return "Good afternoon";
+  return "Good evening";
+}
 
 function authHeaders(): Record<string, string> {
   const token =
@@ -229,6 +219,7 @@ export const AgentWorkspace: React.FC<{
   onRegisterBridge?: (handle: WorkspaceBridgeHandle) => void;
 }> = ({ callbacks, onRegisterBridge }) => {
   // Core conversation state
+  const [userName, setUserName] = useState("");
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [turns, setTurns] = useState<ThreadTurn[]>([]);
@@ -244,8 +235,15 @@ export const AgentWorkspace: React.FC<{
   const [uploadingFile, setUploadingFile] = useState(false);
   const [draggingOver, setDraggingOver] = useState(false);
 
-  // Archive source catalog for @-picker
+  // Inline Paste Note / Idea Modal
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteTitle, setPasteTitle] = useState("");
+  const [pasteText, setPasteText] = useState("");
+
+  // Archive sources & recent artifacts for Recent Work visual gallery
   const [archiveSources, setArchiveSources] = useState<AttachedConversation[]>([]);
+  const [recentArtifacts, setRecentArtifacts] = useState<ArtifactRecord[]>([]);
+  const [recentFilter, setRecentFilter] = useState<RecentFilter>("all");
   const [sourceQuery, setSourceQuery] = useState("");
 
   // Compact composer controls (hidden inside sleek popovers)
@@ -278,22 +276,48 @@ export const AgentWorkspace: React.FC<{
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const rootRef = useRef<HTMLDivElement | null>(null);
 
-  // Load initial catalog: sessions, runners, capabilities, archive conversations
-  const loadSources = useCallback(async () => {
+  const loadSourcesAndArtifacts = useCallback(async () => {
     try {
-      const data = await apiJson<{ conversations?: Array<{ id?: string; conversation_id?: string; title?: string; platform?: string; source_provider?: string }> }>(
-        "/api/v2/conversations?limit=80"
-      );
-      const list = (data.conversations || []).map((c) => ({
-        conversation_id: c.conversation_id || c.id || "",
-        title: c.title || "Untitled conversation",
-        platform: c.platform || c.source_provider || "archive",
-      })).filter((c) => Boolean(c.conversation_id));
-      setArchiveSources(list);
+      const [convData, artData] = await Promise.all([
+        apiJson<{
+          conversations?: Array<{
+            id?: string;
+            conversation_id?: string;
+            title?: string;
+            platform?: string;
+            source_provider?: string;
+            preview?: string;
+            snippet?: string;
+            updated_at?: string;
+          }>;
+        }>("/api/v2/conversations?limit=80"),
+        apiJson<{ artifacts?: ArtifactRecord[] }>("/api/v2/artifacts"),
+      ]);
+      const convList = (convData.conversations || [])
+        .map((c) => ({
+          conversation_id: c.conversation_id || c.id || "",
+          title: c.title || "Untitled conversation",
+          platform: c.platform || c.source_provider || "archive",
+          preview: c.preview || c.snippet || "",
+          updated_at: c.updated_at || "",
+        }))
+        .filter((c) => Boolean(c.conversation_id));
+      setArchiveSources(convList);
+
+      // Deduplicate identical titles in the visual gallery while preserving order
+      const seenTitles = new Set<string>();
+      const uniqueArts: ArtifactRecord[] = [];
+      for (const a of artData.artifacts || []) {
+        const key = `${a.title || ""}::${a.kind || a.type || ""}`.toLowerCase();
+        if (!seenTitles.has(key)) {
+          seenTitles.add(key);
+          uniqueArts.push(a);
+        }
+      }
+      setRecentArtifacts(uniqueArts.slice(0, 12));
     } catch {
-      // Ignore if unauthenticated yet
+      // ignore if unauthenticated
     }
   }, []);
 
@@ -320,18 +344,26 @@ export const AgentWorkspace: React.FC<{
         setCompanionJobs(jobsResp.jobs || []);
       }
     } catch {
-      // companion disabled or unauthenticated
+      // ignore
     }
   }, []);
 
   useEffect(() => {
-    loadSources();
-    loadSessions();
-    loadCompanionState();
+    void loadSourcesAndArtifacts();
+    void loadSessions();
+    void loadCompanionState();
     apiJson<{ runners?: RunnerSpec[] }>("/api/v2/runners")
       .then((d) => setRunners(d.runners || []))
       .catch(() => {});
-  }, [loadSources, loadSessions, loadCompanionState]);
+    apiJson<{ user_name?: string }>("/api/v2/settings")
+      .then((s) => {
+        const n = (s.user_name || "").trim();
+        if (n && n.toLowerCase() !== "seed user" && n.toLowerCase() !== "local owner") {
+          setUserName(n.split(/\s+/)[0]);
+        }
+      })
+      .catch(() => {});
+  }, [loadSourcesAndArtifacts, loadSessions, loadCompanionState]);
 
   // SSE live events subscription
   useEffect(() => {
@@ -341,12 +373,13 @@ export const AgentWorkspace: React.FC<{
       es.addEventListener("connected", () => setSseConnected(true));
       es.addEventListener("proposal.resolved", () => {
         setCanvasConflict(null);
+        void loadSourcesAndArtifacts();
       });
       es.addEventListener("companion.permission_requested", () => {
-        loadCompanionState();
+        void loadCompanionState();
       });
       es.addEventListener("companion.job_completed", () => {
-        loadCompanionState();
+        void loadCompanionState();
       });
       es.onerror = () => setSseConnected(false);
     } catch {
@@ -355,7 +388,7 @@ export const AgentWorkspace: React.FC<{
     return () => {
       es?.close();
     };
-  }, [loadCompanionState]);
+  }, [loadCompanionState, loadSourcesAndArtifacts]);
 
   // Close popovers on outside click
   useEffect(() => {
@@ -370,15 +403,13 @@ export const AgentWorkspace: React.FC<{
     return () => document.removeEventListener("mousedown", onDocClick);
   }, [openPopover]);
 
-  // Auto-scroll on turn updates
+  // Auto-scroll when in active thread
   useEffect(() => {
-    const el = scrollRef.current;
-    if (el) {
-      el.scrollTop = el.scrollHeight;
+    if (turns.length > 0 && scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [turns, companionJobs]);
 
-  // Open an artifact in the Right Canvas
   const openArtifactInCanvas = useCallback(async (artOrId: ArtifactRecord | string, tab: CanvasTab = "preview") => {
     setCanvasNotice(null);
     setCanvasConflict(null);
@@ -413,7 +444,7 @@ export const AgentWorkspace: React.FC<{
         setCanvasArtifact(resp.artifact);
         setCanvasEditDraft(resp.artifact.content_md || resp.artifact.content || "");
       } catch {
-        // ignore if artifact missing
+        // ignore
       }
     }
   }, []);
@@ -498,7 +529,6 @@ export const AgentWorkspace: React.FC<{
     setOpenPopover(null);
   }, []);
 
-  // Register imperative bridge for consumer-dashboard.html
   useEffect(() => {
     onRegisterBridge?.({
       setFocusSeed: (seed) => setFocusSeed(seed),
@@ -512,14 +542,13 @@ export const AgentWorkspace: React.FC<{
       },
       clearSession: () => startNewSession(),
       reloadSources: () => {
-        void loadSources();
+        void loadSourcesAndArtifacts();
       },
     });
-  }, [onRegisterBridge, openArtifactInCanvas, startNewSession, loadSources]);
+  }, [onRegisterBridge, openArtifactInCanvas, startNewSession, loadSourcesAndArtifacts]);
 
-  // File drop / + upload handler
   const handleFilesSelected = async (files: FileList | File[]) => {
-    const arr = Array.from(files).slice(0, 4);
+    const arr = Array.from(files).slice(0, 6);
     if (!arr.length) return;
     setUploadingFile(true);
     try {
@@ -532,6 +561,7 @@ export const AgentWorkspace: React.FC<{
         });
         setAttachedFiles((prev) => [...prev, extracted]);
       }
+      textareaRef.current?.focus();
     } catch (err) {
       setTurns((prev) => [
         ...prev,
@@ -547,7 +577,26 @@ export const AgentWorkspace: React.FC<{
     }
   };
 
-  // Dispatch to Local Companion (OpenCode / Goose) OR Built-in SSE Stream
+  const attachPastedNote = () => {
+    const cleaned = pasteText.trim();
+    if (!cleaned) return;
+    const fname = (pasteTitle.trim() || "Pasted notes") + ".md";
+    setAttachedFiles((prev) => [
+      ...prev,
+      {
+        filename: fname,
+        kind: "note",
+        bytes: cleaned.length,
+        preview: cleaned.slice(0, 220),
+        text: cleaned.slice(0, 16000),
+      },
+    ]);
+    setPasteTitle("");
+    setPasteText("");
+    setPasteOpen(false);
+    textareaRef.current?.focus();
+  };
+
   const sendMessage = async (overridePrompt?: string) => {
     const text = (overridePrompt ?? prompt).trim();
     if (!text || streaming) return;
@@ -570,7 +619,6 @@ export const AgentWorkspace: React.FC<{
       attachedFiles: currentFiles,
     };
 
-    // If OpenCode or Goose selected, dispatch via Companion Job API when paired
     if (runnerId !== "builtin") {
       if (!companionEnabled || !companionDevices.length) {
         setTurns((prev) => [
@@ -581,7 +629,7 @@ export const AgentWorkspace: React.FC<{
             role: "assistant",
             content:
               `### ${runnerId === "opencode" ? "OpenCode (MIT)" : "Goose (Apache-2.0)"} local companion is not paired yet\n\n` +
-              `Click the **${runnerId === "opencode" ? "OpenCode" : "Goose"}** pill below to generate a one-time pairing code and connect your local machine, or switch back to **Built-in** to stream immediately.`,
+              `Click **${runnerId === "opencode" ? "OpenCode" : "Goose"}** in the composer bar to generate a one-time pairing code and connect your machine, or switch back to **Built-in** to stream immediately.`,
           },
         ]);
         return;
@@ -713,6 +761,7 @@ export const AgentWorkspace: React.FC<{
         } else if (eventName === "draft_created" && payload.artifact) {
           const art = payload.artifact as ArtifactRecord;
           patchAssistant((t) => ({ ...t, drafts: [...(t.drafts || []), art] }));
+          void loadSourcesAndArtifacts();
           callbacks?.onArtifactSaved?.();
         } else if (eventName === "proposal_created" && payload.proposal) {
           const prop = payload.proposal as ProposalRecord;
@@ -769,7 +818,6 @@ export const AgentWorkspace: React.FC<{
     }
   };
 
-  // Resolve diff / decision proposal with 409 conflict handling
   const resolveProposal = async (proposalId: string, action: "accept" | "dismiss") => {
     setCanvasConflict(null);
     setCanvasNotice(null);
@@ -784,12 +832,11 @@ export const AgentWorkspace: React.FC<{
           proposals: (t.proposals || []).map((p) => (p.id === proposalId ? resp.proposal : p)),
         }))
       );
-      if (canvasProposal?.id === proposalId) {
-        setCanvasProposal(resp.proposal);
-      }
+      if (canvasProposal?.id === proposalId) setCanvasProposal(resp.proposal);
       if (resp.artifact) {
         setCanvasArtifact(resp.artifact);
         setCanvasEditDraft(resp.artifact.content_md || resp.artifact.content || "");
+        void loadSourcesAndArtifacts();
         callbacks?.onArtifactSaved?.();
       }
       setCanvasNotice(action === "accept" ? "Proposal applied." : "Proposal dismissed.");
@@ -797,7 +844,7 @@ export const AgentWorkspace: React.FC<{
       const e = err as Error & { status?: number };
       if (e.status === 409) {
         setCanvasConflict(
-          "Conflict (409): This artifact was edited after the proposal was created. Inspect the current version in Preview/Edit before applying."
+          "Conflict (409): This artifact was edited after the proposal was created. Inspect the current version before applying."
         );
       } else {
         setCanvasNotice(e.message);
@@ -805,7 +852,6 @@ export const AgentWorkspace: React.FC<{
     }
   };
 
-  // Save edits from Right Canvas
   const saveCanvasArtifact = async () => {
     if (!canvasArtifact) return;
     const aid = canvasArtifact.artifact_id || canvasArtifact.id || "";
@@ -815,14 +861,12 @@ export const AgentWorkspace: React.FC<{
     try {
       const resp = await apiJson<{ artifact: ArtifactRecord }>(`/api/v2/artifacts/${encodeURIComponent(aid)}`, {
         method: "PUT",
-        body: JSON.stringify({
-          title: canvasArtifact.title,
-          content_md: canvasEditDraft,
-        }),
+        body: JSON.stringify({ title: canvasArtifact.title, content_md: canvasEditDraft }),
       });
       setCanvasArtifact(resp.artifact);
       setCanvasTab("preview");
       setCanvasNotice(`Saved version ${resp.artifact.current_version || 1}.`);
+      void loadSourcesAndArtifacts();
       callbacks?.onArtifactSaved?.();
     } catch (err) {
       setCanvasNotice((err as Error).message);
@@ -831,7 +875,6 @@ export const AgentWorkspace: React.FC<{
     }
   };
 
-  // Export Markdown from Right Canvas
   const exportCanvasMarkdown = () => {
     if (!canvasArtifact) return;
     const md = `# ${canvasArtifact.title}\n\n${canvasArtifact.content_md || canvasArtifact.content || ""}\n`;
@@ -844,7 +887,6 @@ export const AgentWorkspace: React.FC<{
     URL.revokeObjectURL(url);
   };
 
-  // Sign artifact via Phase 5 Seed Signature server-side digest bridge
   const signCanvasArtifact = async () => {
     if (!canvasArtifact) return;
     const aid = canvasArtifact.artifact_id || canvasArtifact.id || "";
@@ -862,7 +904,6 @@ export const AgentWorkspace: React.FC<{
     }
   };
 
-  // Request one-time companion pairing code
   const requestCompanionPair = async () => {
     setPairNotice(null);
     try {
@@ -876,7 +917,6 @@ export const AgentWorkspace: React.FC<{
     }
   };
 
-  // Approve / deny companion permission card
   const decideCompanionPermission = async (jobId: string, permissionId: string, decision: "allow" | "deny") => {
     try {
       await apiJson(`/api/v2/companion/jobs/${encodeURIComponent(jobId)}/permission`, {
@@ -897,23 +937,434 @@ export const AgentWorkspace: React.FC<{
       .slice(0, 30);
   }, [archiveSources, sourceQuery]);
 
+  // Build clean visual Recent Work & Sources cards (up to 6)
+  const recentCards = useMemo(() => {
+    const items: Array<{
+      id: string;
+      kind: "artifact" | "source";
+      badge: string;
+      badgeClass: string;
+      title: string;
+      subtitle: string;
+      snippet: string;
+      artifact?: ArtifactRecord;
+      source?: AttachedConversation;
+    }> = [];
+
+    if (recentFilter === "all" || recentFilter === "artifacts") {
+      for (const art of recentArtifacts.slice(0, 6)) {
+        const k = (art.kind || art.type || "note").replace("_", " ");
+        items.push({
+          id: `art-${art.artifact_id || art.id}`,
+          kind: "artifact",
+          badge: k === "plan" ? "P" : k === "brief" ? "B" : k === "report" ? "R" : "N",
+          badgeClass: k === "plan" ? "aw-dot-green" : k === "brief" ? "aw-dot-blue" : "aw-dot-purple",
+          title: art.title || "Untitled artifact",
+          subtitle: `${k.charAt(0).toUpperCase() + k.slice(1)} · ${art.status || art.state || "draft"}`,
+          snippet: (art.content_md || art.content || "").replace(/[#*`]/g, "").trim().slice(0, 140),
+          artifact: art,
+        });
+      }
+    }
+
+    if (recentFilter === "all" || recentFilter === "sources") {
+      for (const conv of archiveSources.slice(0, 6)) {
+        items.push({
+          id: `src-${conv.conversation_id}`,
+          kind: "source",
+          badge: "S",
+          badgeClass: "aw-dot-cyan",
+          title: conv.title,
+          subtitle: `${conv.platform || "archive"} · imported source`,
+          snippet: (conv.preview || "Imported conversation ready to cite or synthesize.").slice(0, 140),
+          source: conv,
+        });
+      }
+    }
+
+    return items.slice(0, 6);
+  }, [recentArtifacts, archiveSources, recentFilter]);
+
   const hasCanvasContent = Boolean(canvasArtifact || canvasProposal || canvasSource);
   const pendingPermissionJobs = companionJobs.filter((j) => Boolean(j.pending_permission));
+  const isHomeState = turns.length === 0 && pendingPermissionJobs.length === 0;
 
-  const runtimeLabel =
-    runnerId === "builtin" ? "Built-in" : runnerId === "opencode" ? "OpenCode" : "Goose";
+  const runtimeLabel = runnerId === "builtin" ? "Built-in" : runnerId === "opencode" ? "OpenCode" : "Goose";
   const scopeLabel =
-    scope === "read_only"
-      ? "Read-only"
-      : scope === "draft_and_propose"
-        ? "Draft & Propose"
-        : "Project Sandbox";
-  const shortModelLabel = `${MODEL_PRESETS[provider]?.label.split(" ")[0] || provider} · ${model}`;
+    scope === "read_only" ? "Read-only" : scope === "draft_and_propose" ? "Draft & Propose" : "Project Sandbox";
+  const shortModelLabel = `${MODEL_PRESETS[provider]?.label || provider} · ${model}`;
+
+  // Reusable clean composer (rendered centered in Hero state, pinned at bottom during active thread)
+  const renderComposer = (isHero: boolean) => (
+    <div className={`aw-composer ${isHero ? "hero" : ""} ${draggingOver ? "dragging" : ""}`}>
+      {(attachedConvs.length > 0 || attachedFiles.length > 0) && (
+        <div className="aw-attached-row">
+          {attachedConvs.map((c) => (
+            <span key={c.conversation_id} className="aw-attached-chip">
+              <span>@{c.title}</span>
+              <button
+                type="button"
+                aria-label={`Remove ${c.title}`}
+                onClick={() =>
+                  setAttachedConvs((prev) => prev.filter((x) => x.conversation_id !== c.conversation_id))
+                }
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          {attachedFiles.map((f, idx) => (
+            <span key={`${f.filename}-${idx}`} className="aw-attached-chip">
+              <span>📎 {f.filename}</span>
+              <button
+                type="button"
+                aria-label={`Remove ${f.filename}`}
+                onClick={() => setAttachedFiles((prev) => prev.filter((_, i) => i !== idx))}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      <textarea
+        ref={textareaRef}
+        className="aw-textarea"
+        rows={isHero ? 2 : 1}
+        value={prompt}
+        placeholder={
+          draggingOver
+            ? "Drop any file (PDF, DOCX, XLSX, JSON, Markdown, TXT, images) to attach…"
+            : "What should we work on? Ask, @ cite a source, or drop any document…"
+        }
+        aria-label="Workspace prompt"
+        onChange={(e) => {
+          setPrompt(e.target.value);
+          e.target.style.height = "auto";
+          e.target.style.height = `${Math.min(e.target.scrollHeight, 180)}px`;
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            void sendMessage();
+          }
+        }}
+      />
+
+      <div className="aw-composer-foot">
+        <div className="aw-composer-left">
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept=".json,.pdf,.docx,.xlsx,.xlsm,.html,.htm,.txt,.md,.rtf,.csv,.tsv,.zip,.xml,.log,.png,.jpg,.jpeg,.webp"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              if (e.target.files?.length) {
+                void handleFilesSelected(e.target.files);
+                e.target.value = "";
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="aw-icon-btn"
+            title="Upload any document, export, or image"
+            disabled={uploadingFile}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            {uploadingFile ? "…" : "+"}
+          </button>
+
+          <button
+            type="button"
+            className={`aw-icon-btn ${openPopover === "sources" ? "open" : ""}`}
+            title="Mention an imported conversation or SeedBridge source"
+            data-aw-pop-trigger="sources"
+            onClick={() => {
+              void loadSourcesAndArtifacts();
+              setOpenPopover((p) => (p === "sources" ? null : "sources"));
+            }}
+          >
+            @
+          </button>
+
+          <button
+            type="button"
+            className="aw-icon-btn"
+            title="Paste notes, transcript, or external idea"
+            onClick={() => setPasteOpen(true)}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M5.5 2.5h5a1 1 0 0 1 1 1v1h-7v-1a1 1 0 0 1 1-1Z" />
+              <path d="M4.5 3.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1h-1" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            className={`aw-ctrl-pill ${openPopover === "scope" ? "open" : ""}`}
+            data-aw-pop-trigger="scope"
+            onClick={() => setOpenPopover((p) => (p === "scope" ? null : "scope"))}
+          >
+            <span>{scopeLabel}</span>
+            <span style={{ opacity: 0.55 }}>▾</span>
+          </button>
+
+          {/* @-Source Picker Popover */}
+          {openPopover === "sources" && (
+            <div className="aw-popover">
+              <div className="aw-popover-title">Attach source from archive / SeedBridge</div>
+              <input
+                type="text"
+                className="aw-pop-input"
+                placeholder="Filter conversations…"
+                value={sourceQuery}
+                onChange={(e) => setSourceQuery(e.target.value)}
+                autoFocus
+              />
+              <div className="aw-source-list">
+                {filteredSources.map((src) => {
+                  const already = attachedConvs.some((c) => c.conversation_id === src.conversation_id);
+                  return (
+                    <button
+                      key={src.conversation_id}
+                      type="button"
+                      className={`aw-pop-option ${already ? "selected" : ""}`}
+                      onClick={() => {
+                        if (!already) setAttachedConvs((prev) => [...prev, src]);
+                        setOpenPopover(null);
+                      }}
+                    >
+                      <strong>{src.title}</strong>
+                      <small>{src.platform || "archive"}</small>
+                    </button>
+                  );
+                })}
+                {!filteredSources.length && (
+                  <div style={{ padding: "8px 6px", fontSize: 12, color: "var(--aw-text-muted)" }}>
+                    No imported conversations yet. Use SeedBridge, Upload Doc, or Paste below to bring in material.
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Scope Popover */}
+          {openPopover === "scope" && (
+            <div className="aw-popover">
+              <div className="aw-popover-title">Capability scope</div>
+              {[
+                {
+                  id: "read_only" as const,
+                  name: "Read-only",
+                  desc: "Search & read archive passages only. No drafts or proposals.",
+                },
+                {
+                  id: "draft_and_propose" as const,
+                  name: "Draft & Propose",
+                  desc: "Draft artifacts and propose line diffs or decisions for your review.",
+                },
+                {
+                  id: "project_sandbox" as const,
+                  name: "Project Sandbox (Local Companion)",
+                  desc: "Allow OpenCode / Goose to work in an authorized folder with permission cards.",
+                },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`aw-pop-option ${scope === opt.id ? "selected" : ""}`}
+                  onClick={() => {
+                    setScope(opt.id);
+                    setOpenPopover(null);
+                  }}
+                >
+                  <strong>{opt.name}</strong>
+                  <small>{opt.desc}</small>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="aw-composer-right">
+          <button
+            type="button"
+            className={`aw-ctrl-pill ${openPopover === "runtime" ? "open" : ""}`}
+            data-aw-pop-trigger="runtime"
+            onClick={() => setOpenPopover((p) => (p === "runtime" ? null : "runtime"))}
+          >
+            <span>{runtimeLabel}</span>
+            <span style={{ opacity: 0.55 }}>▾</span>
+          </button>
+
+          <button
+            type="button"
+            className={`aw-ctrl-pill ${openPopover === "model" ? "open" : ""}`}
+            data-aw-pop-trigger="model"
+            onClick={() => setOpenPopover((p) => (p === "model" ? null : "model"))}
+          >
+            <span>{shortModelLabel}</span>
+            <span style={{ opacity: 0.55 }}>▾</span>
+          </button>
+
+          {/* Runtime Popover */}
+          {openPopover === "runtime" && (
+            <div className="aw-popover aw-popover-right">
+              <div className="aw-popover-title">Execution runtime</div>
+              {[
+                {
+                  id: "builtin" as const,
+                  name: "Built-in Streaming Agent",
+                  desc: "Direct workspace archive tools, diff proposals, and SSE streaming.",
+                },
+                {
+                  id: "opencode" as const,
+                  name: "OpenCode (MIT · Local Companion)",
+                  desc: "Local coding agent with explicit permission cards and project sandbox.",
+                },
+                {
+                  id: "goose" as const,
+                  name: "Goose (Apache-2.0 · Local Companion)",
+                  desc: "Local MCP & automation agent with explicit approval gates.",
+                },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`aw-pop-option ${runnerId === opt.id ? "selected" : ""}`}
+                  onClick={() => setRunnerId(opt.id)}
+                >
+                  <strong>{opt.name}</strong>
+                  <small>{opt.desc}</small>
+                </button>
+              ))}
+
+              {runnerId !== "builtin" && (
+                <div style={{ borderTop: "1px solid var(--aw-border-subtle)", paddingTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div style={{ fontSize: 12, color: "var(--aw-text-secondary)" }}>
+                    {companionDevices.length
+                      ? `Paired device: ${companionDevices[0].name}`
+                      : companionEnabled
+                        ? "No local companion paired yet."
+                        : "Start server with SEED_REFLECTIONS_COMPANION_ENABLED=1 to enable local pairing."}
+                  </div>
+                  {scope === "project_sandbox" && (
+                    <div className="aw-pop-field">
+                      <label>Authorized project folder</label>
+                      <input
+                        type="text"
+                        className="aw-pop-input"
+                        placeholder="e.g. C:\Projects\my-app"
+                        value={workspacePath}
+                        onChange={(e) => setWorkspacePath(e.target.value)}
+                      />
+                    </div>
+                  )}
+                  {companionEnabled && (
+                    <button type="button" className="aw-btn-ghost" onClick={() => void requestCompanionPair()}>
+                      Generate pairing code
+                    </button>
+                  )}
+                  {pairCode && (
+                    <div className="aw-tool-detail">
+                      {`Pair code: ${pairCode}\npython -m scia_runtime.worker_cli --runner ${runnerId} --pair-code ${pairCode}`}
+                    </div>
+                  )}
+                  {pairNotice && <div className="aw-alert">{pairNotice}</div>}
+                </div>
+              )}
+              {runners.length > 0 && (
+                <div style={{ fontSize: 11, color: "var(--aw-text-muted)", paddingTop: 2 }}>
+                  {runners.length} registered runtimes available
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Model Popover */}
+          {openPopover === "model" && (
+            <div className="aw-popover aw-popover-right">
+              <div className="aw-popover-title">Model & key mode</div>
+              <div className="aw-pop-field">
+                <label>Provider</label>
+                <select
+                  className="aw-pop-select"
+                  value={provider}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setProvider(next);
+                    setModel(MODEL_PRESETS[next]?.defaultModel || "");
+                  }}
+                >
+                  {Object.entries(MODEL_PRESETS).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="aw-pop-field">
+                <label>Model ID</label>
+                <input
+                  type="text"
+                  className="aw-pop-input"
+                  value={model}
+                  list="aw-model-datalist"
+                  onChange={(e) => setModel(e.target.value)}
+                />
+                <datalist id="aw-model-datalist">
+                  {(MODEL_PRESETS[provider]?.models || []).map((m) => (
+                    <option key={m} value={m} />
+                  ))}
+                </datalist>
+              </div>
+              <div className="aw-pop-field">
+                <label>Key mode</label>
+                <select
+                  className="aw-pop-select"
+                  value={billed}
+                  onChange={(e) => setBilled(e.target.value as "platform" | "own_key")}
+                >
+                  <option value="platform">Managed / Local</option>
+                  <option value="own_key">Own API Key (encrypted)</option>
+                </select>
+              </div>
+            </div>
+          )}
+
+          {streaming ? (
+            <button
+              type="button"
+              className="aw-send-btn stop"
+              title="Stop generating"
+              aria-label="Stop generating"
+              onClick={() => abortRef.current?.abort()}
+            >
+              ■
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="aw-send-btn"
+              title="Send message"
+              aria-label="Send message"
+              disabled={!prompt.trim()}
+              onClick={() => void sendMessage()}
+            >
+              ↑
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <div
       className="aw-root"
-      ref={rootRef}
       onDragOver={(e) => {
         e.preventDefault();
         setDraggingOver(true);
@@ -927,9 +1378,19 @@ export const AgentWorkspace: React.FC<{
         }
       }}
     >
-      {/* Minimal Single Top Bar */}
+      {/* Whisper-quiet top bar */}
       <div className="aw-topbar">
         <div className="aw-topbar-left">
+          {callbacks?.onToggleMemory && (
+            <button
+              type="button"
+              className="aw-pill-btn aw-subtle"
+              onClick={() => callbacks.onToggleMemory?.()}
+            >
+              <span>☰</span>
+              <span>Project memory</span>
+            </button>
+          )}
           <div className="aw-session-wrap">
             <button
               type="button"
@@ -938,14 +1399,14 @@ export const AgentWorkspace: React.FC<{
               onClick={() => setOpenPopover((p) => (p === "sessions" ? null : "sessions"))}
             >
               <span>{sessionId ? `Session ${sessionId.slice(0, 6)}` : "New session"}</span>
-              <span style={{ opacity: 0.6 }}>▾</span>
+              <span style={{ opacity: 0.55 }}>▾</span>
             </button>
             {openPopover === "sessions" && (
               <div className="aw-popover aw-popover-down">
                 <div className="aw-popover-title">Workspace sessions</div>
                 <button type="button" className="aw-pop-option" onClick={startNewSession}>
                   <strong>+ Start fresh session</strong>
-                  <small>Begin a clean thread without clearing saved artifacts</small>
+                  <small>Return to the playground home without clearing saved artifacts</small>
                 </button>
                 {sessions.length > 0 && <div className="aw-popover-title">Recent</div>}
                 <div className="aw-source-list">
@@ -1002,53 +1463,277 @@ export const AgentWorkspace: React.FC<{
         </div>
       </div>
 
-      {/* Main Split: Spacious Full-Height Thread + Slide-Open Right Canvas */}
+      {/* Main Split: Centered AI Playground OR Active Thread + Slide-Open Right Canvas */}
       <div className="aw-body">
         <div className="aw-stage">
           <div className="aw-thread-scroll" ref={scrollRef}>
-            {turns.length === 0 && pendingPermissionJobs.length === 0 ? (
-              <div className="aw-empty">
-                <div className="aw-empty-mark">SR</div>
-                <h2 className="aw-empty-title">Work with your archive.</h2>
-                <p className="aw-empty-sub">
-                  Ask across imported conversations, attach files or <code>@</code> sources, draft deliverables with diff review, or dispatch OpenCode / Goose locally.
-                </p>
-                <div className="aw-starter-grid">
-                  {STARTERS.map((item) => (
-                    <button
-                      key={item.title}
-                      type="button"
-                      className="aw-starter-card"
-                      onClick={() => void sendMessage(item.prompt)}
-                    >
-                      <span className="aw-starter-title">{item.title}</span>
-                      <span className="aw-starter-desc">{item.desc}</span>
-                    </button>
-                  ))}
+            {isHomeState ? (
+              <div className="aw-playground-home">
+                <div className="aw-hero-greeting">
+                  <h2 className="aw-hero-title">
+                    {timeGreeting()}
+                    {userName ? `, ${userName}!` : "!"}
+                  </h2>
+                  <p className="aw-hero-sub">How can I help you today?</p>
                 </div>
-                <div className="aw-quick-links">
+
+                {/* Centered Generous Prompt Card */}
+                <div className="aw-hero-composer-wrap">{renderComposer(true)}</div>
+
+                {/* Clean Horizontal Row of Colorful Source & Action Pills */}
+                <div className="aw-action-pills" role="group" aria-label="Bring in material or start work">
                   <button
                     type="button"
-                    className="aw-quick-link"
-                    onClick={() => callbacks?.onOpenSources?.("upload")}
+                    className="aw-action-pill"
+                    onClick={() => fileInputRef.current?.click()}
                   >
-                    Upload export
+                    <span className="aw-pill-dot aw-dot-blue">↑</span>
+                    <span>Upload Doc</span>
                   </button>
                   <button
                     type="button"
-                    className="aw-quick-link"
-                    onClick={() => callbacks?.onOpenSources?.("connectors")}
+                    className="aw-action-pill"
+                    onClick={() => callbacks?.onOpenSources?.("folder")}
                   >
-                    Connect local history (SeedBridge)
+                    <span className="aw-pill-dot aw-dot-green">⇄</span>
+                    <span>SeedBridge</span>
                   </button>
                   <button
                     type="button"
-                    className="aw-quick-link"
+                    className="aw-action-pill"
+                    onClick={() => setPasteOpen(true)}
+                  >
+                    <span className="aw-pill-dot aw-dot-amber">≡</span>
+                    <span>Paste Notes</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="aw-action-pill"
                     onClick={() => callbacks?.onOpenSources?.("web")}
                   >
-                    Add web page
+                    <span className="aw-pill-dot aw-dot-cyan">◎</span>
+                    <span>Web Page</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="aw-action-pill"
+                    onClick={() => callbacks?.onOpenSources?.("drive")}
+                  >
+                    <span className="aw-pill-dot aw-dot-teal">▲</span>
+                    <span>Drive</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="aw-action-pill"
+                    onClick={() => {
+                      setPrompt("Draft a structured action plan grounded in my workspace archive and attached documents.");
+                      textareaRef.current?.focus();
+                    }}
+                  >
+                    <span className="aw-pill-dot aw-dot-purple">✦</span>
+                    <span>Draft Plan</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="aw-action-pill"
+                    data-aw-pop-trigger="runtime"
+                    onClick={() => {
+                      setRunnerId("opencode");
+                      setOpenPopover("runtime");
+                    }}
+                  >
+                    <span className="aw-pill-dot aw-dot-pink">⌘</span>
+                    <span>OpenCode / Goose</span>
                   </button>
                 </div>
+
+                {/* Visual 3-Column Recent Work & Sources Gallery */}
+                <section className="aw-recent-section" aria-label="Recent work and sources">
+                  <div className="aw-recent-head">
+                    <span className="aw-recent-title">Recent Work & Sources</span>
+                    <div className="aw-recent-tabs">
+                      {(["all", "artifacts", "sources"] as RecentFilter[]).map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          className={`aw-recent-tab ${recentFilter === f ? "active" : ""}`}
+                          onClick={() => setRecentFilter(f)}
+                        >
+                          {f === "all" ? "All" : f === "artifacts" ? "Documents" : "Sources"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {recentCards.length > 0 ? (
+                    <div className="aw-recent-grid">
+                      {recentCards.map((card) => (
+                        <button
+                          key={card.id}
+                          type="button"
+                          className="aw-doc-card"
+                          onClick={() => {
+                            if (card.kind === "artifact" && card.artifact) {
+                              void openArtifactInCanvas(card.artifact, "preview");
+                            } else if (card.kind === "source" && card.source) {
+                              setAttachedConvs((prev) =>
+                                prev.some((c) => c.conversation_id === card.source!.conversation_id)
+                                  ? prev
+                                  : [...prev, card.source!]
+                              );
+                              void openSourceInCanvas({
+                                conversation_id: card.source.conversation_id,
+                                title: card.source.title,
+                                messages: [],
+                              });
+                            }
+                          }}
+                        >
+                          <div className="aw-doc-preview">
+                            <div className="aw-doc-sheet-back">
+                              <div className="aw-skel-bar short" />
+                              <div className="aw-skel-bar long" />
+                              <div className="aw-skel-bar mid" />
+                            </div>
+                            <div className="aw-doc-sheet-front">
+                              <div className="aw-doc-snippet">{card.snippet || "Open to preview, edit, or cite."}</div>
+                            </div>
+                          </div>
+                          <div className="aw-doc-meta">
+                            <span className={`aw-doc-badge ${card.badgeClass}`}>{card.badge}</span>
+                            <div className="aw-doc-info">
+                              <div className="aw-doc-name">{card.title}</div>
+                              <div className="aw-doc-sub">{card.subtitle}</div>
+                            </div>
+                          </div>
+                        </button>
+                      ))}
+                      {recentCards.length < 3 && (
+                        <button
+                          type="button"
+                          className="aw-doc-card"
+                          onClick={() => fileInputRef.current?.click()}
+                        >
+                          <div className="aw-doc-preview">
+                            <div className="aw-doc-sheet-back">
+                              <div className="aw-skel-bar short" />
+                              <div className="aw-skel-bar long" />
+                            </div>
+                            <div className="aw-doc-sheet-front">
+                              <div className="aw-doc-snippet">Drop PDF, DOCX, XLSX, TXT, MD, JSON, or ZIP directly into the playground.</div>
+                            </div>
+                          </div>
+                          <div className="aw-doc-meta">
+                            <span className="aw-doc-badge aw-dot-blue">↑</span>
+                            <div className="aw-doc-info">
+                              <div className="aw-doc-name">Upload any document</div>
+                              <div className="aw-doc-sub">PDF, Word, Excel, Markdown, JSON exports</div>
+                            </div>
+                          </div>
+                        </button>
+                      )}
+                      {recentCards.length < 2 && (
+                        <button
+                          type="button"
+                          className="aw-doc-card"
+                          onClick={() => callbacks?.onOpenSources?.("folder")}
+                        >
+                          <div className="aw-doc-preview">
+                            <div className="aw-doc-sheet-back">
+                              <div className="aw-skel-bar mid" />
+                              <div className="aw-skel-bar long" />
+                            </div>
+                            <div className="aw-doc-sheet-front">
+                              <div className="aw-doc-snippet">Connect Codex, Claude Code, Claude Cowork, Cursor, or any folder read-only.</div>
+                            </div>
+                          </div>
+                          <div className="aw-doc-meta">
+                            <span className="aw-doc-badge aw-dot-green">⇄</span>
+                            <div className="aw-doc-info">
+                              <div className="aw-doc-name">Sync with SeedBridge</div>
+                              <div className="aw-doc-sub">Local consented read-only history sync</div>
+                            </div>
+                          </div>
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="aw-recent-grid">
+                      <button
+                        type="button"
+                        className="aw-doc-card"
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        <div className="aw-doc-preview">
+                          <div className="aw-doc-sheet-back">
+                            <div className="aw-skel-bar short" />
+                            <div className="aw-skel-bar long" />
+                          </div>
+                          <div className="aw-doc-sheet-front">
+                            <div className="aw-doc-snippet">Drop PDF, DOCX, XLSX, TXT, MD, JSON, or ZIP directly into the playground.</div>
+                          </div>
+                        </div>
+                        <div className="aw-doc-meta">
+                          <span className="aw-doc-badge aw-dot-blue">↑</span>
+                          <div className="aw-doc-info">
+                            <div className="aw-doc-name">Upload any document</div>
+                            <div className="aw-doc-sub">PDF, Word, Excel, Markdown, JSON exports</div>
+                          </div>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="aw-doc-card"
+                        onClick={() => callbacks?.onOpenSources?.("folder")}
+                      >
+                        <div className="aw-doc-preview">
+                          <div className="aw-doc-sheet-back">
+                            <div className="aw-skel-bar mid" />
+                            <div className="aw-skel-bar long" />
+                          </div>
+                          <div className="aw-doc-sheet-front">
+                            <div className="aw-doc-snippet">Connect Codex, Claude Code, Claude Cowork, Cursor, or any folder read-only.</div>
+                          </div>
+                        </div>
+                        <div className="aw-doc-meta">
+                          <span className="aw-doc-badge aw-dot-green">⇄</span>
+                          <div className="aw-doc-info">
+                            <div className="aw-doc-name">Sync with SeedBridge</div>
+                            <div className="aw-doc-sub">Local consented read-only history sync</div>
+                          </div>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="aw-doc-card"
+                        onClick={() =>
+                          void sendMessage(
+                            "Search my workspace archive and summarize my top ideas, abandoned threads, and recommended next steps."
+                          )
+                        }
+                      >
+                        <div className="aw-doc-preview">
+                          <div className="aw-doc-sheet-back">
+                            <div className="aw-skel-bar short" />
+                            <div className="aw-skel-bar long" />
+                          </div>
+                          <div className="aw-doc-sheet-front">
+                            <div className="aw-doc-snippet">Recover forgotten ideas, compare decisions, and draft versioned plans with diffs.</div>
+                          </div>
+                        </div>
+                        <div className="aw-doc-meta">
+                          <span className="aw-doc-badge aw-dot-purple">✦</span>
+                          <div className="aw-doc-info">
+                            <div className="aw-doc-name">Explore & synthesize</div>
+                            <div className="aw-doc-sub">Ask across ideas, drafts, and conversations</div>
+                          </div>
+                        </div>
+                      </button>
+                    </div>
+                  )}
+                </section>
               </div>
             ) : (
               <div className="aw-thread-inner">
@@ -1125,10 +1810,8 @@ export const AgentWorkspace: React.FC<{
                       )}
 
                       {turn.content && <MarkdownView content={turn.content} />}
-
                       {turn.error && <div className="aw-alert">{turn.error}</div>}
 
-                      {/* Clickable Draft Artifact Cards */}
                       {turn.drafts && turn.drafts.length > 0 && (
                         <div className="aw-card-row">
                           {turn.drafts.map((art) => (
@@ -1153,7 +1836,6 @@ export const AgentWorkspace: React.FC<{
                         </div>
                       )}
 
-                      {/* Clickable Diff & Decision Proposal Cards */}
                       {turn.proposals && turn.proposals.length > 0 && (
                         <div className="aw-card-row">
                           {turn.proposals.map((prop) => (
@@ -1200,7 +1882,6 @@ export const AgentWorkspace: React.FC<{
                         </div>
                       )}
 
-                      {/* Cited Source Evidence Chips */}
                       {turn.sources && turn.sources.length > 0 && (
                         <div className="aw-sources-bar">
                           {turn.sources.map((src) => (
@@ -1229,7 +1910,6 @@ export const AgentWorkspace: React.FC<{
                   )
                 )}
 
-                {/* Live Companion Permission Cards */}
                 {pendingPermissionJobs.map((job) => (
                   <div key={job.id} className="aw-permission-card">
                     <div className="aw-deliverable-kicker" style={{ color: "var(--aw-amber)" }}>
@@ -1274,370 +1954,11 @@ export const AgentWorkspace: React.FC<{
             )}
           </div>
 
-          {/* Sleek Single Bottom Composer */}
-          <div className="aw-composer-shell">
-            <div className={`aw-composer ${draggingOver ? "dragging" : ""}`}>
-              {(attachedConvs.length > 0 || attachedFiles.length > 0) && (
-                <div className="aw-attached-row">
-                  {attachedConvs.map((c) => (
-                    <span key={c.conversation_id} className="aw-attached-chip">
-                      <span>@{c.title}</span>
-                      <button
-                        type="button"
-                        aria-label={`Remove ${c.title}`}
-                        onClick={() =>
-                          setAttachedConvs((prev) =>
-                            prev.filter((x) => x.conversation_id !== c.conversation_id)
-                          )
-                        }
-                      >
-                        ×
-                      </button>
-                    </span>
-                  ))}
-                  {attachedFiles.map((f, idx) => (
-                    <span key={`${f.filename}-${idx}`} className="aw-attached-chip">
-                      <span>📎 {f.filename}</span>
-                      <button
-                        type="button"
-                        aria-label={`Remove ${f.filename}`}
-                        onClick={() => setAttachedFiles((prev) => prev.filter((_, i) => i !== idx))}
-                      >
-                        ×
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              <textarea
-                ref={textareaRef}
-                className="aw-textarea"
-                rows={1}
-                value={prompt}
-                placeholder={
-                  draggingOver
-                    ? "Drop files here to attach to this turn…"
-                    : "Ask anything across your archive, use @ to cite a source, or drop a file…"
-                }
-                aria-label="Workspace prompt"
-                onChange={(e) => {
-                  setPrompt(e.target.value);
-                  e.target.style.height = "auto";
-                  e.target.style.height = `${Math.min(e.target.scrollHeight, 180)}px`;
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    void sendMessage();
-                  }
-                }}
-              />
-
-              <div className="aw-composer-foot">
-                <div className="aw-composer-controls">
-                  {/* + Attach File */}
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    multiple
-                    accept=".json,.pdf,.docx,.xlsx,.html,.txt,.md,.rtf,.csv,.zip,.png,.jpg,.jpeg,.webp"
-                    style={{ display: "none" }}
-                    onChange={(e) => {
-                      if (e.target.files?.length) {
-                        void handleFilesSelected(e.target.files);
-                        e.target.value = "";
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="aw-icon-btn"
-                    title="Attach files (JSON, PDF, DOCX, TXT, MD, images)"
-                    disabled={uploadingFile}
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    {uploadingFile ? "…" : "+"}
-                  </button>
-
-                  {/* @ Mention Archive / SeedBridge Source */}
-                  <button
-                    type="button"
-                    className={`aw-icon-btn ${openPopover === "sources" ? "open" : ""}`}
-                    title="Attach an imported conversation or SeedBridge source"
-                    data-aw-pop-trigger="sources"
-                    onClick={() => {
-                      void loadSources();
-                      setOpenPopover((p) => (p === "sources" ? null : "sources"));
-                    }}
-                  >
-                    @
-                  </button>
-
-                  {/* Runtime Pill (Built-in / OpenCode / Goose) */}
-                  <button
-                    type="button"
-                    className={`aw-ctrl-pill ${openPopover === "runtime" ? "open" : ""}`}
-                    data-aw-pop-trigger="runtime"
-                    onClick={() => setOpenPopover((p) => (p === "runtime" ? null : "runtime"))}
-                  >
-                    <span>{runtimeLabel}</span>
-                    <span style={{ opacity: 0.6 }}>▾</span>
-                  </button>
-
-                  {/* Model Pill */}
-                  <button
-                    type="button"
-                    className={`aw-ctrl-pill ${openPopover === "model" ? "open" : ""}`}
-                    data-aw-pop-trigger="model"
-                    onClick={() => setOpenPopover((p) => (p === "model" ? null : "model"))}
-                  >
-                    <span>{shortModelLabel}</span>
-                    <span style={{ opacity: 0.6 }}>▾</span>
-                  </button>
-
-                  {/* Scope Pill */}
-                  <button
-                    type="button"
-                    className={`aw-ctrl-pill ${openPopover === "scope" ? "open" : ""}`}
-                    data-aw-pop-trigger="scope"
-                    onClick={() => setOpenPopover((p) => (p === "scope" ? null : "scope"))}
-                  >
-                    <span>{scopeLabel}</span>
-                    <span style={{ opacity: 0.6 }}>▾</span>
-                  </button>
-
-                  {/* @-Source Picker Popover */}
-                  {openPopover === "sources" && (
-                    <div className="aw-popover">
-                      <div className="aw-popover-title">Attach source from archive / SeedBridge</div>
-                      <input
-                        type="text"
-                        className="aw-pop-input"
-                        placeholder="Filter conversations…"
-                        value={sourceQuery}
-                        onChange={(e) => setSourceQuery(e.target.value)}
-                        autoFocus
-                      />
-                      <div className="aw-source-list">
-                        {filteredSources.map((src) => {
-                          const already = attachedConvs.some((c) => c.conversation_id === src.conversation_id);
-                          return (
-                            <button
-                              key={src.conversation_id}
-                              type="button"
-                              className={`aw-pop-option ${already ? "selected" : ""}`}
-                              onClick={() => {
-                                if (!already) setAttachedConvs((prev) => [...prev, src]);
-                                setOpenPopover(null);
-                              }}
-                            >
-                              <strong>{src.title}</strong>
-                              <small>{src.platform || "archive"}</small>
-                            </button>
-                          );
-                        })}
-                        {!filteredSources.length && (
-                          <div style={{ padding: "8px 6px", fontSize: 12, color: "var(--aw-text-muted)" }}>
-                            No imported conversations yet. Use SeedBridge or Upload export to bring in history.
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Runtime Popover (Built-in / OpenCode / Goose) */}
-                  {openPopover === "runtime" && (
-                    <div className="aw-popover">
-                      <div className="aw-popover-title">Execution runtime</div>
-                      {[
-                        {
-                          id: "builtin" as const,
-                          name: "Built-in Streaming Agent",
-                          desc: "Direct workspace archive tools, diff proposals, and SSE streaming.",
-                        },
-                        {
-                          id: "opencode" as const,
-                          name: "OpenCode (MIT · Local Companion)",
-                          desc: "Pluggable local coding agent with permission cards and project sandbox.",
-                        },
-                        {
-                          id: "goose" as const,
-                          name: "Goose (Apache-2.0 · Local Companion)",
-                          desc: "Pluggable local automation & MCP agent with explicit approval gates.",
-                        },
-                      ].map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          className={`aw-pop-option ${runnerId === opt.id ? "selected" : ""}`}
-                          onClick={() => setRunnerId(opt.id)}
-                        >
-                          <strong>{opt.name}</strong>
-                          <small>{opt.desc}</small>
-                        </button>
-                      ))}
-
-                      {runnerId !== "builtin" && (
-                        <div style={{ borderTop: "1px solid var(--aw-border-subtle)", paddingTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>
-                          <div style={{ fontSize: 12, color: "var(--aw-text-secondary)" }}>
-                            {companionDevices.length
-                              ? `Paired device: ${companionDevices[0].name}`
-                              : companionEnabled
-                                ? "No local companion paired yet."
-                                : "Start server with SEED_REFLECTIONS_COMPANION_ENABLED=1 to enable local pairing."}
-                          </div>
-                          {scope === "project_sandbox" && (
-                            <div className="aw-pop-field">
-                              <label>Authorized project folder</label>
-                              <input
-                                type="text"
-                                className="aw-pop-input"
-                                placeholder="e.g. C:\Projects\my-app"
-                                value={workspacePath}
-                                onChange={(e) => setWorkspacePath(e.target.value)}
-                              />
-                            </div>
-                          )}
-                          {companionEnabled && (
-                            <button type="button" className="aw-btn-ghost" onClick={() => void requestCompanionPair()}>
-                              Generate pairing code
-                            </button>
-                          )}
-                          {pairCode && (
-                            <div className="aw-tool-detail">
-                              {`Pair code: ${pairCode}\npython -m scia_runtime.worker_cli --runner ${runnerId} --pair-code ${pairCode}`}
-                            </div>
-                          )}
-                          {pairNotice && <div className="aw-alert">{pairNotice}</div>}
-                        </div>
-                      )}
-                      {runners.length > 0 && (
-                        <div style={{ fontSize: 11, color: "var(--aw-text-muted)", paddingTop: 2 }}>
-                          {runners.length} server-registered runtimes available
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Model Popover */}
-                  {openPopover === "model" && (
-                    <div className="aw-popover">
-                      <div className="aw-popover-title">Model & billing</div>
-                      <div className="aw-pop-field">
-                        <label>Provider</label>
-                        <select
-                          className="aw-pop-select"
-                          value={provider}
-                          onChange={(e) => {
-                            const next = e.target.value;
-                            setProvider(next);
-                            setModel(MODEL_PRESETS[next]?.defaultModel || "");
-                          }}
-                        >
-                          {Object.entries(MODEL_PRESETS).map(([k, v]) => (
-                            <option key={k} value={k}>
-                              {v.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="aw-pop-field">
-                        <label>Model ID</label>
-                        <input
-                          type="text"
-                          className="aw-pop-input"
-                          value={model}
-                          list="aw-model-datalist"
-                          onChange={(e) => setModel(e.target.value)}
-                        />
-                        <datalist id="aw-model-datalist">
-                          {(MODEL_PRESETS[provider]?.models || []).map((m) => (
-                            <option key={m} value={m} />
-                          ))}
-                        </datalist>
-                      </div>
-                      <div className="aw-pop-field">
-                        <label>Key mode</label>
-                        <select
-                          className="aw-pop-select"
-                          value={billed}
-                          onChange={(e) => setBilled(e.target.value as "platform" | "own_key")}
-                        >
-                          <option value="platform">Managed / Local</option>
-                          <option value="own_key">Own API Key (encrypted)</option>
-                        </select>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Scope Popover */}
-                  {openPopover === "scope" && (
-                    <div className="aw-popover">
-                      <div className="aw-popover-title">Capability scope</div>
-                      {[
-                        {
-                          id: "read_only" as const,
-                          name: "Read-only",
-                          desc: "Search & read archive passages only. No drafts or proposals.",
-                        },
-                        {
-                          id: "draft_and_propose" as const,
-                          name: "Draft & Propose",
-                          desc: "Draft new artifacts and propose line diffs or decisions for your review.",
-                        },
-                        {
-                          id: "project_sandbox" as const,
-                          name: "Project Sandbox (Local Companion)",
-                          desc: "Allow OpenCode / Goose to work in an authorized local folder with permission cards.",
-                        },
-                      ].map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          className={`aw-pop-option ${scope === opt.id ? "selected" : ""}`}
-                          onClick={() => {
-                            setScope(opt.id);
-                            setOpenPopover(null);
-                          }}
-                        >
-                          <strong>{opt.name}</strong>
-                          <small>{opt.desc}</small>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Send / Stop button */}
-                {streaming ? (
-                  <button
-                    type="button"
-                    className="aw-send-btn stop"
-                    title="Stop generating"
-                    aria-label="Stop generating"
-                    onClick={() => abortRef.current?.abort()}
-                  >
-                    ■
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="aw-send-btn"
-                    title="Send message"
-                    aria-label="Send message"
-                    disabled={!prompt.trim()}
-                    onClick={() => void sendMessage()}
-                  >
-                    ↑
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
+          {/* Bottom Composer (only shown once conversation starts; Home state uses centered Hero Composer) */}
+          {!isHomeState && <div className="aw-composer-shell">{renderComposer(false)}</div>}
         </div>
 
-        {/* Slide-Open Right Canvas (CLOSED by default; opens on Artifact / Diff / Source click) */}
+        {/* Slide-Open Right Canvas (CLOSED by default) */}
         {canvasOpen && (
           <aside className="aw-canvas" aria-label="Deliverable and source canvas">
             <div className="aw-canvas-head">
@@ -1667,13 +1988,7 @@ export const AgentWorkspace: React.FC<{
                   className={`aw-canvas-tab ${canvasTab === tab ? "active" : ""}`}
                   onClick={() => setCanvasTab(tab)}
                 >
-                  {tab === "preview"
-                    ? "Preview"
-                    : tab === "edit"
-                      ? "Edit"
-                      : tab === "diff"
-                        ? "Diff"
-                        : "Source"}
+                  {tab === "preview" ? "Preview" : tab === "edit" ? "Edit" : tab === "diff" ? "Diff" : "Source"}
                 </button>
               ))}
             </div>
@@ -1682,18 +1997,17 @@ export const AgentWorkspace: React.FC<{
               {canvasConflict && <div className="aw-alert" style={{ marginBottom: 10 }}>{canvasConflict}</div>}
               {canvasNotice && <div className="aw-alert info" style={{ marginBottom: 10 }}>{canvasNotice}</div>}
 
-              {canvasTab === "preview" && (
-                canvasArtifact ? (
+              {canvasTab === "preview" &&
+                (canvasArtifact ? (
                   <MarkdownView content={canvasArtifact.content_md || canvasArtifact.content || ""} />
                 ) : (
                   <div style={{ color: "var(--aw-text-muted)", fontSize: 13 }}>
-                    Click any draft or artifact card in the thread to preview it here.
+                    Click any document card or draft to preview it here.
                   </div>
-                )
-              )}
+                ))}
 
-              {canvasTab === "edit" && (
-                canvasArtifact ? (
+              {canvasTab === "edit" &&
+                (canvasArtifact ? (
                   <textarea
                     className="aw-canvas-editor"
                     value={canvasEditDraft}
@@ -1701,23 +2015,21 @@ export const AgentWorkspace: React.FC<{
                     aria-label="Edit artifact markdown"
                   />
                 ) : (
-                  <div style={{ color: "var(--aw-text-muted)", fontSize: 13 }}>
-                    No artifact loaded to edit yet.
-                  </div>
-                )
-              )}
+                  <div style={{ color: "var(--aw-text-muted)", fontSize: 13 }}>No document loaded to edit yet.</div>
+                ))}
 
-              {canvasTab === "diff" && (
-                canvasProposal?.diff_text ? (
+              {canvasTab === "diff" &&
+                (canvasProposal?.diff_text ? (
                   <div className="aw-diff">
                     {canvasProposal.diff_text.split("\n").map((line, i) => {
-                      const cls = line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@")
-                        ? "hunk"
-                        : line.startsWith("+")
-                          ? "add"
-                          : line.startsWith("-")
-                            ? "del"
-                            : "";
+                      const cls =
+                        line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@")
+                          ? "hunk"
+                          : line.startsWith("+")
+                            ? "add"
+                            : line.startsWith("-")
+                              ? "del"
+                              : "";
                       return (
                         <div key={i} className={`aw-diff-line ${cls}`}>
                           {line || " "}
@@ -1729,11 +2041,10 @@ export const AgentWorkspace: React.FC<{
                   <div style={{ color: "var(--aw-text-muted)", fontSize: 13 }}>
                     Select a revision proposal to inspect its unified line-by-line diff.
                   </div>
-                )
-              )}
+                ))}
 
-              {canvasTab === "source" && (
-                canvasSource ? (
+              {canvasTab === "source" &&
+                (canvasSource ? (
                   canvasSource.loading ? (
                     <div style={{ color: "var(--aw-text-muted)", fontSize: 13 }}>Loading original conversation…</div>
                   ) : canvasSource.messages.length ? (
@@ -1758,13 +2069,11 @@ export const AgentWorkspace: React.FC<{
                   )
                 ) : (
                   <div style={{ color: "var(--aw-text-muted)", fontSize: 13 }}>
-                    Click any source citation chip in the thread to inspect the verbatim archived conversation here.
+                    Click any cited source chip or imported conversation to inspect verbatim messages here.
                   </div>
-                )
-              )}
+                ))}
             </div>
 
-            {/* Contextual Canvas Footer */}
             {(canvasArtifact || (canvasTab === "diff" && canvasProposal?.status === "pending")) && (
               <div className="aw-canvas-foot">
                 {canvasTab === "edit" && canvasArtifact ? (
@@ -1825,6 +2134,54 @@ export const AgentWorkspace: React.FC<{
           </aside>
         )}
       </div>
+
+      {/* Inline Paste Notes / Idea Modal */}
+      {pasteOpen && (
+        <div className="aw-modal-backdrop" onClick={() => setPasteOpen(false)}>
+          <div className="aw-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="aw-modal-head">
+              <h3>Paste notes, transcript, or external idea</h3>
+              <button type="button" className="aw-icon-btn" onClick={() => setPasteOpen(false)}>
+                ×
+              </button>
+            </div>
+            <div className="aw-pop-field">
+              <label>Title (optional)</label>
+              <input
+                type="text"
+                className="aw-pop-input"
+                placeholder="e.g. Product strategy notes from Claude"
+                value={pasteTitle}
+                onChange={(e) => setPasteTitle(e.target.value)}
+              />
+            </div>
+            <div className="aw-pop-field">
+              <label>Content</label>
+              <textarea
+                className="aw-canvas-editor"
+                style={{ minHeight: 170 }}
+                placeholder="Paste any conversation, rough idea, document excerpt, or specification…"
+                value={pasteText}
+                onChange={(e) => setPasteText(e.target.value)}
+                autoFocus
+              />
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button type="button" className="aw-btn-ghost" onClick={() => setPasteOpen(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="aw-btn-primary"
+                disabled={!pasteText.trim()}
+                onClick={attachPastedNote}
+              >
+                Attach to prompt
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
