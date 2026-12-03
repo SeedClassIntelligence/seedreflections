@@ -180,8 +180,9 @@ def server_group() -> None:
 @click.option("--host", default="127.0.0.1", show_default=True, help="Bind host.")
 @click.option("--port", default=8476, show_default=True, type=int, help="Bind port.")
 @click.option("--companion/--no-companion", default=True, show_default=True, help="Enable local OpenCode/Goose companion pairing.")
+@click.option("-d", "--background", is_flag=True, help="Start server in the background and return to your prompt.")
 @click.pass_context
-def server_start(ctx: click.Context, host: str, port: int, companion: bool) -> None:
+def server_start(ctx: click.Context, host: str, port: int, companion: bool, background: bool) -> None:
     """Launch the unified SeedReflections server cleanly from any folder."""
     obj: CLIContext = ctx.obj
     repo = find_repo_root()
@@ -206,10 +207,27 @@ def server_start(ctx: click.Context, host: str, port: int, companion: bool) -> N
         "--port",
         str(port),
     ]
+    url = f"http://{host}:{port}"
+    if background:
+        creation_flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+        proc = subprocess.Popen(
+            cmd,
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=creation_flags if os.name == "nt" else 0,
+            start_new_session=(os.name != "nt"),
+        )
+        if obj.as_json:
+            _emit_json({"started": True, "background": True, "pid": proc.pid, "url": url, "companion": companion})
+        else:
+            obj.skin.success(f"SeedReflections started in background (PID {proc.pid}) at {url}")
+            obj.skin.info("Wait ~2s, then run `status`, `models`, or open http://127.0.0.1:8476/consumer")
+        return
     if obj.as_json:
-        _emit_json({"starting": True, "url": f"http://{host}:{port}", "repo_root": str(repo), "companion": companion})
+        _emit_json({"starting": True, "url": url, "repo_root": str(repo), "companion": companion})
     else:
-        obj.skin.info(f"Starting SeedReflections at http://{host}:{port} (companion={'on' if companion else 'off'})")
+        obj.skin.info(f"Starting SeedReflections at {url} (companion={'on' if companion else 'off'})")
     raise SystemExit(subprocess.call(cmd, env=env))
 
 
@@ -949,7 +967,11 @@ def repl(ctx: click.Context) -> None:
             obj.skin.error(f"Invalid syntax: {exc}")
             continue
 
-        if tokens and tokens[0] == "repl":
+        if tokens and tokens[0].lower() in {"seedreflections", "cli-anything-seedreflections"}:
+            tokens = tokens[1:]
+        if not tokens:
+            continue
+        if tokens[0] == "repl":
             obj.skin.warning("Already inside interactive REPL.")
             continue
 
