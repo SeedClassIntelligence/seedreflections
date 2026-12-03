@@ -1,0 +1,97 @@
+/* SeedReflections Design System — "The Dark Console" (DESIGN.md)
+ * Tonal layering with clean cascade specificity, WCAG AA contrast, and The One Green Rule.
+ */
+:root {
+  --bg-ground: #06080f;
+  --bg-card: #0d1117;
+  --bg-surface: #161b22;
+  --bg-raised: #1c2128;
+
+  --border: #21262d;
+  --border-strong: #30363d;
+  --border-field: #6e7681;
+
+  --text: #f0f6fc;
+  --text-secondary: #c9d1d9;
+  --text-muted: #8b949e;
+  --text-dim: #7d8590;
+
+  /* The One Green Rule: primary action + selected state only; text on green is always #000000 */
+  --green: #3fb950;
+  --green-hover: #4ade80;
+  --green-tint: rgba(63, 185, 80, 0.12);
+  --green-border: rgba(63, 185, 80, 0.35);
+
+  --link-blue: #58a6ff;
+  --cyan: #39d0d8;
+  --teal: #2dd4bf;
+  --amber: #d29922;
+  --amber-tint: rgba(210, 153, 34, 0.12);
+  --danger: #f85149;
+  --danger-fill: #da3633;
+  --danger-tint: rgba(248, 81, 73, 0.12);
+  --purple: #bc8cff;
+  --purple-tint: rgba(188, 140, 255, 0.12);
+
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 9px;
+  --radius-xl: 12px;
+  --radius-card: 16px;
+  --radius-pill: 999px;
+
+  --rail-width: 232px;
+  --header-height: 54px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: var(--bg-ground);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--link-blue);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+code,
+pre,
+.mono {
+  font-family: var(--font-mono);
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--text);
+}
+
+:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}

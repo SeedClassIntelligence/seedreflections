@@ -52,6 +52,40 @@ class KitTests(unittest.TestCase):
         result = subprocess.run(["bash", str(ROOT / "deploy/setup-server.sh"), "not a domain"], capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
 
+    def test_dockerfile_builds_web_installs_cli_and_boots_unified_runtime(self):
+        dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("AS web-builder", dockerfile)
+        self.assertIn("npm run build", dockerfile)
+        self.assertIn("/web/dist /app/web/dist", dockerfile)
+        self.assertIn("/web/dist-embed /app/web/dist-embed", dockerfile)
+        self.assertIn("pip install --no-cache-dir ./cli", dockerfile)
+        self.assertIn('CMD ["python", "-m", "scia_api"]', dockerfile)
+        self.assertNotIn('CMD ["python", "server.py"]', dockerfile)
+
+        dockerignore = set((ROOT / ".dockerignore").read_text(encoding="utf-8").split())
+        self.assertIn(".env", dockerignore)
+        self.assertIn("web/node_modules/", dockerignore)
+
+        sys.path.insert(0, str(ROOT))
+        from scia_api.__main__ import build_uvicorn_kwargs
+
+        prev = os.environ.get("SEED_REFLECTIONS_TRUST_PROXY")
+        try:
+            os.environ["SEED_REFLECTIONS_TRUST_PROXY"] = "0"
+            cfg_off = build_uvicorn_kwargs()
+            self.assertFalse(cfg_off["proxy_headers"])
+            self.assertEqual(cfg_off["forwarded_allow_ips"], "127.0.0.1")
+
+            os.environ["SEED_REFLECTIONS_TRUST_PROXY"] = "1"
+            cfg_on = build_uvicorn_kwargs()
+            self.assertTrue(cfg_on["proxy_headers"])
+            self.assertEqual(cfg_on["forwarded_allow_ips"], "*")
+        finally:
+            if prev is None:
+                os.environ.pop("SEED_REFLECTIONS_TRUST_PROXY", None)
+            else:
+                os.environ["SEED_REFLECTIONS_TRUST_PROXY"] = prev
+
 
 if __name__ == "__main__":
     unittest.main()

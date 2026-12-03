@@ -1,0 +1,487 @@
+"""Streaming, native-tool-calling Model Gateway v2 for SeedReflections.
+
+Unifies OpenAI/OpenAI-compatible, Anthropic, Google Gemini, and Ollama behind
+one provider-agnostic interface while enforcing:
+  - Fail-closed spend_ledger.py reserve-before-send + settle/hold on managed calls
+  - Zero budget blocking/billing on workspace BYOK calls (via secret_store.py)
+  - Emergency AI kill-switch enforcement
+  - Never exposing API keys in URLs, error strings, or response payloads
+"""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field
+from typing import Any, Callable, Iterator
+
+import httpx
+
+import secret_store
+import spend_ledger
+from model_invoke import ModelCallError
+
+# Conservative fallback rates ($ per 1M tokens) when provider pricing is unknown.
+DEFAULT_RATES_PER_M = {
+    "ollama": (0.0, 0.0),
+    "openai": (2.5, 10.0),
+    "anthropic": (3.0, 15.0),
+    "gemini": (1.25, 5.0),
+    "google": (1.25, 5.0),
+}
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    id: str
+    name: str
+    arguments: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class GatewayEvent:
+    kind: str  # "delta" | "tool_call" | "done"
+    text: str = ""
+    tool_call: ToolCall | None = None
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cost_usd: float = 0.0
+    call_id: str = ""
+
+
+@dataclass(frozen=True)
+class ModelRoute:
+    provider: str
+    model: str
+    api_url: str = ""
+    api_key: str = ""
+    billed: str = "platform"  # "platform" | "own_key"
+    max_tokens: int = 2048
+    timeout: float = 90.0
+
+
+def estimate_cost_usd(provider: str, prompt_tokens: int, completion_tokens: int) -> float:
+    p = (provider or "ollama").lower()
+    in_rate, out_rate = DEFAULT_RATES_PER_M.get(p, (2.5, 10.0))
+    return round((prompt_tokens * in_rate + completion_tokens * out_rate) / 1_000_000.0, 6)
+
+
+def estimate_reservation_usd(route: ModelRoute, messages: list[dict[str, Any]]) -> float:
+    if route.billed != "platform" or route.provider.lower() == "ollama":
+        return 0.0
+    approx_prompt_tokens = max(64, sum(len(str(m.get("content") or "")) for m in messages) // 3)
+    return max(0.0005, estimate_cost_usd(route.provider, approx_prompt_tokens, route.max_tokens))
+
+
+def _openai_endpoint(api_url: str) -> str:
+    base = (api_url or "https://api.openai.com").rstrip("/")
+    if base.endswith("/chat/completions"):
+        return base
+    return base + "/chat/completions" if base.endswith("/v1") else base + "/v1/chat/completions"
+
+
+def build_provider_request(
+    route: ModelRoute,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None = None,
+    *,
+    stream: bool = True,
+) -> tuple[str, dict[str, str], dict[str, Any]]:
+    """Build exact (url, headers, json_payload) for any supported provider with native tools."""
+    provider = (route.provider or "ollama").lower()
+    tools = tools or []
+
+    if provider == "ollama":
+        base = (route.api_url or "http://127.0.0.1:11434").rstrip("/")
+        payload: dict[str, Any] = {
+            "model": route.model,
+            "messages": messages,
+            "stream": stream,
+        }
+        if tools:
+            payload["tools"] = [
+                {"type": "function", "function": {"name": t["name"], "description": t.get("description", ""), "parameters": t.get("inputSchema", {"type": "object", "properties": {}})}}
+                for t in tools
+            ]
+        return f"{base}/api/chat", {"Content-Type": "application/json"}, payload
+
+    if not route.api_key:
+        raise ModelCallError("No API key is configured for this provider.")
+
+    if provider == "anthropic":
+        system = "\n\n".join(str(m.get("content") or "") for m in messages if m.get("role") == "system")
+        turns = [{"role": m["role"], "content": m["content"]} for m in messages if m.get("role") != "system"]
+        base = (route.api_url or "https://api.anthropic.com").rstrip("/")
+        payload = {
+            "model": route.model,
+            "max_tokens": route.max_tokens,
+            "messages": turns,
+            "stream": stream,
+        }
+        if system:
+            payload["system"] = system
+        if tools:
+            payload["tools"] = [
+                {"name": t["name"], "description": t.get("description", ""), "input_schema": t.get("inputSchema", {"type": "object", "properties": {}})}
+                for t in tools
+            ]
+        headers = {
+            "Content-Type": "application/json",
+            "x-api-key": route.api_key,
+            "anthropic-version": "2023-06-01",
+        }
+        return f"{base}/v1/messages", headers, payload
+
+    if provider in {"gemini", "google"}:
+        system = "\n\n".join(str(m.get("content") or "") for m in messages if m.get("role") == "system")
+        contents = [
+            {"role": "model" if m.get("role") == "assistant" else "user", "parts": [{"text": str(m.get("content") or "")}]}
+            for m in messages if m.get("role") != "system"
+        ]
+        base = (route.api_url or "https://generativelanguage.googleapis.com").rstrip("/")
+        action = "streamGenerateContent?alt=sse" if stream else "generateContent"
+        payload = {
+            "contents": contents,
+            "generationConfig": {"maxOutputTokens": route.max_tokens},
+        }
+        if system:
+            payload["system_instruction"] = {"parts": [{"text": system}]}
+        if tools:
+            payload["tools"] = [{
+                "functionDeclarations": [
+                    {"name": t["name"], "description": t.get("description", ""), "parameters": t.get("inputSchema", {"type": "object", "properties": {}})}
+                    for t in tools
+                ]
+            }]
+        # API key stays strictly in header, never in URL.
+        headers = {"Content-Type": "application/json", "x-goog-api-key": route.api_key}
+        return f"{base}/v1beta/models/{route.model}:{action}", headers, payload
+
+    # Default: OpenAI / OpenAI-compatible
+    payload = {
+        "model": route.model,
+        "messages": messages,
+        "max_tokens": route.max_tokens,
+        "stream": stream,
+    }
+    if stream:
+        payload["stream_options"] = {"include_usage": True}
+    if tools:
+        payload["tools"] = [
+            {"type": "function", "function": {"name": t["name"], "description": t.get("description", ""), "parameters": t.get("inputSchema", {"type": "object", "properties": {}})}}
+            for t in tools
+        ]
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {route.api_key}"}
+    return _openai_endpoint(route.api_url), headers, payload
+
+
+class ModelGatewayV2:
+    """Governed streaming & native-tool-calling gateway."""
+
+    def __init__(
+        self,
+        *,
+        monthly_budget_usd: float = 50.0,
+        kill_switch_fn: Callable[[], bool] | None = None,
+        transport_fn: Callable[[ModelRoute, list[dict[str, Any]], list[dict[str, Any]] | None], Iterator[GatewayEvent]] | None = None,
+    ):
+        self.monthly_budget_usd = float(monthly_budget_usd)
+        self._kill_switch_fn = kill_switch_fn or (lambda: os.environ.get("SEED_REFLECTIONS_AI_KILL_SWITCH", "0") == "1")
+        self._transport_fn = transport_fn
+
+    def resolve_workspace_key(self, workspace_id: str, provider: str) -> str:
+        """Resolve ONLY the user's encrypted workspace key (never falls back to platform keys)."""
+        return secret_store.get_credential(workspace_id, provider)
+
+    def resolve_platform_key(self, provider: str) -> str:
+        """Resolve SeedReflections' server-configured platform API key (never reads user keys)."""
+        p = (provider or "ollama").strip().lower()
+        if p == "ollama":
+            return ""
+        env_map = {
+            "gemini": ("SEED_REFLECTIONS_GEMINI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"),
+            "google": ("SEED_REFLECTIONS_GEMINI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"),
+            "anthropic": ("SEED_REFLECTIONS_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"),
+            "openai": ("SEED_REFLECTIONS_OPENAI_API_KEY", "OPENAI_API_KEY"),
+        }
+        for name in env_map.get(p, ()):
+            val = (os.environ.get(name) or "").strip()
+            if val:
+                return val
+        managed_provider = (os.environ.get("SEED_REFLECTIONS_MANAGED_PROVIDER") or "").strip().lower()
+        managed_key = (os.environ.get("SEED_REFLECTIONS_MANAGED_API_KEY") or "").strip()
+        if managed_key and managed_provider in {p, "google" if p == "gemini" else p}:
+            return managed_key
+        return ""
+
+    def catalog_status(self, workspace_id: str, *, mode: str = "local") -> dict[str, Any]:
+        """Return honest availability for both 'Use SeedReflections AI' and 'Use my own model account'."""
+        presets = [
+            ("gemini", "Gemini", ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]),
+            ("anthropic", "Claude", ["claude-sonnet-4-20250514", "claude-3-5-haiku-20241022"]),
+            ("openai", "OpenAI", ["gpt-4o-mini", "gpt-4o", "o3-mini"]),
+            ("ollama", "Ollama (Local)", ["qwen2.5:7b", "llama3.1:8b", "deepseek-r1:8b", "mistral:7b"]),
+        ]
+        platform_providers: list[dict[str, Any]] = []
+        own_key_providers: list[dict[str, Any]] = []
+        default_provider = "ollama"
+        default_model = "qwen2.5:7b"
+
+        for pid, label, models in presets:
+            if pid == "ollama":
+                ollama_ready = mode == "local" or bool((os.environ.get("OLLAMA_HOST") or "").strip())
+                platform_providers.append(
+                    {
+                        "provider": pid,
+                        "label": label,
+                        "available": ollama_ready,
+                        "models": models,
+                        "note": "Local model runtime on this machine" if ollama_ready else "Not configured",
+                    }
+                )
+            else:
+                has_platform = bool(self.resolve_platform_key(pid))
+                platform_providers.append(
+                    {
+                        "provider": pid,
+                        "label": label,
+                        "available": has_platform,
+                        "models": models,
+                        "note": "Ready via SeedReflections AI" if has_platform else "Not configured on server",
+                    }
+                )
+                has_user_key = bool(self.resolve_workspace_key(workspace_id, pid))
+                own_key_providers.append(
+                    {
+                        "provider": pid,
+                        "label": label,
+                        "connected": has_user_key,
+                        "models": models,
+                    }
+                )
+
+        # Prefer first configured platform cloud provider when present; otherwise local Ollama.
+        for item in platform_providers:
+            if item["provider"] != "ollama" and item["available"]:
+                default_provider = item["provider"]
+                default_model = item["models"][0]
+                break
+
+        any_platform_cloud = any(p["provider"] != "ollama" and p["available"] for p in platform_providers)
+        return {
+            "platform_ai": {
+                "label": "Use SeedReflections AI",
+                "available": any_platform_cloud or (mode == "local"),
+                "cloud_configured": any_platform_cloud,
+                "default_provider": default_provider,
+                "default_model": default_model,
+                "providers": platform_providers,
+            },
+            "own_key": {
+                "label": "Use my own model account",
+                "providers": own_key_providers,
+                "any_connected": any(p["connected"] for p in own_key_providers),
+            },
+            "connection_note": (
+                "A model key runs new tasks inside SeedReflections; it does not import past chats "
+                "from that provider. Use SeedBridge or Upload Doc to bring in history."
+            ),
+        }
+
+    def _enforce_budget_and_reserve(self, route: ModelRoute, messages: list[dict[str, Any]], caller: str) -> tuple[str, float]:
+        if self._kill_switch_fn():
+            raise ModelCallError("Outbound AI calls are paused by the emergency kill switch.")
+        call_id = spend_ledger.new_call_id()
+        if route.billed != "platform":
+            return call_id, 0.0
+
+        # Fail closed if prior spend could not be recorded or unresolved pending charges remain.
+        if spend_ledger.has_unrecorded():
+            if not spend_ledger.flush_held():
+                raise ModelCallError("Platform AI spending ledger has unrecorded charges; managed calls are paused.")
+        if spend_ledger.pending_calls():
+            raise ModelCallError("Platform AI spending ledger has unsettled pending calls; managed calls are paused.")
+
+        try:
+            current = spend_ledger.month_total("platform")
+        except Exception:
+            raise ModelCallError("Platform AI spending ledger is unreadable; managed calls are paused.") from None
+
+        reserved = estimate_reservation_usd(route, messages)
+        if self.monthly_budget_usd > 0 and (current["cost_usd"] + reserved) > self.monthly_budget_usd:
+            raise ModelCallError("Monthly platform AI budget cap reached. Switch to own-key or local Ollama to continue.")
+
+        try:
+            spend_ledger.reserve(call_id, route.provider, route.model, caller, reserved)
+        except Exception:
+            raise ModelCallError("Could not reserve platform AI spend; call was not sent.") from None
+        return call_id, reserved
+
+    def _settle_spend(self, route: ModelRoute, call_id: str, caller: str, prompt_tokens: int, completion_tokens: int) -> float:
+        cost = estimate_cost_usd(route.provider, prompt_tokens, completion_tokens)
+        try:
+            spend_ledger.settle(
+                call_id, prompt_tokens, completion_tokens, cost,
+                provider=route.provider, model=route.model, billed=route.billed, caller=caller,
+            )
+        except Exception:
+            if route.billed == "platform":
+                spend_ledger.hold(route.provider, route.model, prompt_tokens, completion_tokens, cost, route.billed, caller, call_id=call_id)
+        return cost
+
+    def stream_chat(
+        self,
+        route: ModelRoute,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        *,
+        caller: str = "workspace_stream",
+    ) -> Iterator[GatewayEvent]:
+        """Yield GatewayEvents (delta / tool_call / done) with spend governance."""
+        if not route.model:
+            raise ModelCallError("No model is selected.")
+        call_id, _reserved = self._enforce_budget_and_reserve(route, messages, caller)
+
+        prompt_tokens = 0
+        completion_tokens = 0
+        try:
+            stream = self._transport_fn(route, messages, tools) if self._transport_fn else self._http_stream(route, messages, tools)
+            for event in stream:
+                if event.kind == "done":
+                    prompt_tokens = event.prompt_tokens
+                    completion_tokens = event.completion_tokens
+                    continue
+                yield event
+        except ModelCallError as exc:
+            if route.billed == "platform" and not exc.charge_unknown:
+                # Request never reached provider or failed cleanly: settle at $0.
+                self._settle_spend(route, call_id, caller, 0, 0)
+            raise
+        except Exception:
+            raise ModelCallError("The model provider connection failed unexpectedly.", charge_unknown=True) from None
+
+        final_cost = self._settle_spend(route, call_id, caller, prompt_tokens, completion_tokens)
+        yield GatewayEvent(
+            kind="done",
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            cost_usd=final_cost,
+            call_id=call_id,
+        )
+
+    def _http_stream(
+        self,
+        route: ModelRoute,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+    ) -> Iterator[GatewayEvent]:
+        url, headers, payload = build_provider_request(route, messages, tools, stream=True)
+        provider = (route.provider or "ollama").lower()
+        prompt_tokens = 0
+        completion_tokens = 0
+        pending_tool_calls: dict[int, dict[str, str]] = {}
+
+        try:
+            with httpx.Client(timeout=route.timeout) as client:
+                with client.stream("POST", url, headers=headers, json=payload) as resp:
+                    if resp.status_code >= 400:
+                        raise ModelCallError(f"The model provider returned HTTP {resp.status_code}.", charge_unknown=False)
+                    for raw_line in resp.iter_lines():
+                        line = (raw_line or "").strip()
+                        if not line:
+                            continue
+                        if provider == "ollama":
+                            chunk = json.loads(line)
+                            msg = chunk.get("message") or {}
+                            if msg.get("content"):
+                                yield GatewayEvent(kind="delta", text=str(msg["content"]))
+                            for tc in msg.get("tool_calls") or []:
+                                fn = tc.get("function") or {}
+                                args = fn.get("arguments")
+                                if isinstance(args, str):
+                                    args = json.loads(args) if args.strip() else {}
+                                yield GatewayEvent(kind="tool_call", tool_call=ToolCall(id=tc.get("id") or "tc", name=str(fn.get("name") or ""), arguments=args if isinstance(args, dict) else {}))
+                            if chunk.get("done"):
+                                prompt_tokens = int(chunk.get("prompt_eval_count") or 0)
+                                completion_tokens = int(chunk.get("eval_count") or 0)
+                            continue
+
+                        if not line.startswith("data:"):
+                            continue
+                        data_str = line[5:].strip()
+                        if data_str == "[DONE]":
+                            break
+                        chunk = json.loads(data_str)
+
+                        if provider == "anthropic":
+                            ctype = chunk.get("type")
+                            if ctype == "message_start":
+                                usage = (chunk.get("message") or {}).get("usage") or {}
+                                prompt_tokens = int(usage.get("input_tokens") or 0)
+                            elif ctype == "content_block_start":
+                                block = chunk.get("content_block") or {}
+                                if block.get("type") == "tool_use":
+                                    idx = int(chunk.get("index", 0))
+                                    pending_tool_calls[idx] = {"id": str(block.get("id") or f"tc_{idx}"), "name": str(block.get("name") or ""), "args": ""}
+                            elif ctype == "content_block_delta":
+                                delta = chunk.get("delta") or {}
+                                if delta.get("type") == "text_delta" and delta.get("text"):
+                                    yield GatewayEvent(kind="delta", text=str(delta["text"]))
+                                elif delta.get("type") == "input_json_delta":
+                                    idx = int(chunk.get("index", 0))
+                                    if idx in pending_tool_calls:
+                                        pending_tool_calls[idx]["args"] += str(delta.get("partial_json") or "")
+                            elif ctype == "message_delta":
+                                usage = chunk.get("usage") or {}
+                                completion_tokens = int(usage.get("output_tokens") or completion_tokens)
+                        elif provider in {"gemini", "google"}:
+                            for cand in chunk.get("candidates") or []:
+                                for part in (cand.get("content") or {}).get("parts") or []:
+                                    if part.get("text"):
+                                        yield GatewayEvent(kind="delta", text=str(part["text"]))
+                                    if part.get("functionCall"):
+                                        fc = part["functionCall"]
+                                        yield GatewayEvent(kind="tool_call", tool_call=ToolCall(id=f"gem_{fc.get('name', 'call')}", name=str(fc.get("name") or ""), arguments=dict(fc.get("args") or {})))
+                            usage = chunk.get("usageMetadata") or {}
+                            if usage:
+                                prompt_tokens = int(usage.get("promptTokenCount") or prompt_tokens)
+                                completion_tokens = int(usage.get("candidatesTokenCount") or completion_tokens)
+                        else:
+                            # OpenAI / OpenAI-compatible
+                            for choice in chunk.get("choices") or []:
+                                delta = choice.get("delta") or {}
+                                if delta.get("content"):
+                                    yield GatewayEvent(kind="delta", text=str(delta["content"]))
+                                for tc in delta.get("tool_calls") or []:
+                                    idx = int(tc.get("index", 0))
+                                    slot = pending_tool_calls.setdefault(idx, {"id": f"tc_{idx}", "name": "", "args": ""})
+                                    if tc.get("id"):
+                                        slot["id"] = str(tc["id"])
+                                    fn = tc.get("function") or {}
+                                    if fn.get("name"):
+                                        slot["name"] += str(fn["name"])
+                                    if fn.get("arguments"):
+                                        slot["args"] += str(fn["arguments"])
+                            usage = chunk.get("usage") or {}
+                            if usage:
+                                prompt_tokens = int(usage.get("prompt_tokens") or prompt_tokens)
+                                completion_tokens = int(usage.get("completion_tokens") or completion_tokens)
+        except ModelCallError:
+            raise
+        except httpx.ConnectError:
+            raise ModelCallError("The model provider could not be reached.", charge_unknown=False) from None
+        except httpx.TimeoutException:
+            raise ModelCallError("The model provider did not answer in time.", charge_unknown=True) from None
+        except Exception:
+            raise ModelCallError("The model provider returned an unreadable stream.", charge_unknown=True) from None
+
+        for idx in sorted(pending_tool_calls):
+            slot = pending_tool_calls[idx]
+            try:
+                parsed = json.loads(slot["args"]) if slot["args"].strip() else {}
+            except ValueError:
+                parsed = {}
+            yield GatewayEvent(
+                kind="tool_call",
+                tool_call=ToolCall(id=slot["id"], name=slot["name"], arguments=parsed if isinstance(parsed, dict) else {}),
+            )
+        yield GatewayEvent(kind="done", prompt_tokens=prompt_tokens, completion_tokens=completion_tokens)

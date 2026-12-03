@@ -90,3 +90,47 @@ def validate_result(signature_id, certificate_url):
 
 def content_digest(text):
     return hashlib.sha256(str(text or "").encode("utf-8")).hexdigest()
+
+
+def sign_digest_bridge(external_user_id, content_sha256, title="", evidence_manifest=None):
+    """Server-to-server bridge signing of an exact artifact SHA-256 digest and provenance manifest.
+
+    Closes the manual-upload gap by signing the exact stored artifact digest rather than
+    relying on a file the user separately uploads in the browser widget.
+    """
+    if not configured():
+        raise SignatureError("Seed Signature is not connected on this deployment.")
+    digest = str(content_sha256 or "").strip().lower()
+    if not re.fullmatch(r"[a-f0-9]{64}", digest):
+        raise SignatureError("A valid 64-character SHA-256 content digest is required.")
+    origin = authority_origin()
+    payload = {
+        "external_user_id": str(external_user_id),
+        "content_sha256": digest,
+        "title": str(title or "")[:200],
+        "evidence_manifest": evidence_manifest if isinstance(evidence_manifest, list) else [],
+    }
+    request = urllib.request.Request(
+        _setting_url() + "/api/v1/bridge/sign",
+        data=json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8"),
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "X-Platform-API-Key": _key(),
+            "User-Agent": "SeedReflections-Partner/1.0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=12) as response:
+            data = json.loads(response.read(65536))
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise SignatureError("Seed Signature did not accept this platform's key.") from None
+        raise SignatureError(f"Seed Signature bridge returned an error ({exc.code}).") from None
+    except (urllib.error.URLError, OSError, ValueError):
+        raise SignatureError("Seed Signature could not be reached.") from None
+
+    sig_id, cert_url = validate_result(data.get("signatureId"), data.get("certificateUrl"))
+    if not cert_url or origin_of(cert_url) != origin:
+        raise SignatureError("Seed Signature bridge returned an invalid certificate address.")
+    return {"signature_id": sig_id, "certificate_url": cert_url, "signed_sha256": digest}

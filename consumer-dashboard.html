@@ -191,6 +191,28 @@ a{color:var(--accent);text-decoration:none}
   min-width: 0;
   transition: all 0.25s ease;
 }
+.cockpit-chat.agent-workspace-mounted {
+  padding: 0;
+  background: transparent;
+  border-color: var(--border);
+  height: calc(100vh - 188px);
+  min-height: 500px;
+  max-height: 760px;
+}
+.cockpit-chat.agent-workspace-mounted > .cockpit-panel-head,
+.cockpit-chat.agent-workspace-mounted > .chat-wrap {
+  display: none;
+}
+#workspace-agent-root {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+#workspace-agent-root[hidden] {
+  display: none;
+}
 
 .cockpit-inspector {
   position:fixed;
@@ -1498,37 +1520,623 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):
 .companion-actions{display:flex;flex-wrap:wrap;gap:8px}
 .companion-code{font-family:monospace;user-select:all;overflow-wrap:anywhere;color:var(--accent)}
 @media(max-width:700px){.companion-work{padding:15px}.companion-work-head{flex-wrap:wrap}}
+
+/* ── Full-Screen Clean AI Playground Shell + Dark (Default) / Light Toggle ── */
+:root {
+  --pg-bg: #090c12;
+  --pg-card: #111620;
+  --pg-surface: #171d29;
+  --pg-surface-hover: #1e2636;
+  --pg-border: rgba(255, 255, 255, 0.09);
+  --pg-border-strong: rgba(255, 255, 255, 0.16);
+  --pg-text: #f3f6fc;
+  --pg-text-secondary: #9aa4b2;
+  --pg-text-muted: #6b7687;
+  --pg-green: #3fb950;
+  --pg-green-ink: #041108;
+  --pg-green-dim: rgba(63, 185, 80, 0.13);
+  --pg-shadow: 0 2px 14px rgba(0, 0, 0, 0.24);
+}
+:root[data-theme="light"] {
+  --pg-bg: #f8fafc;
+  --pg-card: #ffffff;
+  --pg-surface: #f1f5f9;
+  --pg-surface-hover: #e2e8f0;
+  --pg-border: rgba(15, 23, 42, 0.09);
+  --pg-border-strong: rgba(15, 23, 42, 0.16);
+  --pg-text: #0f172a;
+  --pg-text-secondary: #475569;
+  --pg-text-muted: #64748b;
+  --pg-green: #2da44e;
+  --pg-green-ink: #ffffff;
+  --pg-green-dim: rgba(45, 164, 78, 0.11);
+  --pg-shadow: 0 2px 14px rgba(15, 23, 42, 0.06);
+  --bg-deep: #f8fafc;
+  --bg-card: #ffffff;
+  --bg-elevated: #f1f5f9;
+  --surface: #ffffff;
+  --surface-raised: #f1f5f9;
+  --border: rgba(15, 23, 42, 0.1);
+  --border-bright: rgba(15, 23, 42, 0.18);
+  --text: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+  --text-dim: #64748b;
+}
+
+body {
+  background: var(--pg-bg) !important;
+  background-image: none !important;
+  color: var(--pg-text) !important;
+}
+.telemetry-strip {
+  display: none !important;
+}
+
+/* Unified clean page styling across EVERY dashboard section */
+.section {
+  background: var(--pg-bg) !important;
+  color: var(--pg-text) !important;
+  max-width: 1180px !important;
+  margin: 0 auto !important;
+  padding: 28px 32px 52px !important;
+}
+.section-title,
+.journey-title,
+.tools-manager-head h2 {
+  color: var(--pg-text) !important;
+  font-size: clamp(22px, 2vw, 28px) !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.03em !important;
+  line-height: 1.2 !important;
+}
+.workspace-intro,
+.journey-copy,
+.tools-manager-head p {
+  color: var(--pg-text-secondary) !important;
+  font-size: 14px !important;
+  line-height: 1.6 !important;
+}
+.card,
+.intake-card,
+.review-queue,
+.inbox,
+.archive-detail,
+.import-ledger,
+.platform-card,
+.candidate-card,
+.tool-card,
+.tools-policy > div,
+.overview-brief,
+.overview-summary,
+.archive-map-card,
+.idea-card,
+.decision-card,
+.dec-card,
+.wh-card,
+.wh-row,
+.wh-first,
+.plan-tier-card,
+.privacy-toggle-item,
+.prompt-builder-host .console-card,
+.prompt-builder-host .form-section {
+  background: var(--pg-card) !important;
+  border: 1px solid var(--pg-border) !important;
+  border-radius: 13px !important;
+  color: var(--pg-text) !important;
+  box-shadow: var(--pg-shadow) !important;
+}
+.card-header,
+.review-queue-head,
+.import-ledger-head,
+.archive-detail-head,
+.inbox-toolbar {
+  background: var(--pg-surface) !important;
+  border-color: var(--pg-border) !important;
+}
+.brief-row,
+.inbox-row,
+.inbox-list-pane {
+  border-color: var(--pg-border) !important;
+}
+.brief-row p,
+.inbox-row .t,
+.tool-info b,
+.tools-policy b {
+  color: var(--pg-text) !important;
+}
+.brief-row p strong {
+  color: var(--pg-text) !important;
+}
+.brief-label,
+.inbox-row .s,
+.tool-info p,
+.tools-policy span,
+.tool-state,
+.tools-group-title,
+.inbox-meta,
+.inbox-empty {
+  color: var(--pg-text-secondary) !important;
+}
+.source-method,
+.journey-step,
+.btn-ghost,
+.tool-action,
+#overview-brief .btn:not(.btn-primary),
+.prompt-builder-host .wiz-card,
+.prompt-builder-host .snippet-select-card {
+  background: var(--pg-card) !important;
+  border: 1px solid var(--pg-border) !important;
+  color: var(--pg-text-secondary) !important;
+  border-radius: 9px !important;
+  min-height: 36px !important;
+  box-shadow: none !important;
+}
+.source-method:hover,
+.btn-ghost:hover,
+.tool-action:hover,
+.prompt-builder-host .wiz-card:hover {
+  background: var(--pg-surface) !important;
+  border-color: var(--pg-border-strong) !important;
+  color: var(--pg-text) !important;
+}
+.source-method.active,
+.prompt-builder-host .wiz-card.active,
+.prompt-builder-host .snippet-select-card.active {
+  background: var(--pg-green-dim) !important;
+  border-color: var(--pg-green) !important;
+  color: var(--pg-text) !important;
+}
+.btn-primary {
+  background: var(--pg-green) !important;
+  color: var(--pg-green-ink) !important;
+  border: 1px solid var(--pg-green) !important;
+  border-radius: 9px !important;
+  min-height: 36px !important;
+  font-weight: 600 !important;
+  box-shadow: none !important;
+}
+.btn-primary:hover {
+  filter: brightness(1.06) !important;
+}
+.section input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=hidden]),
+.section select,
+.section textarea {
+  background: var(--pg-surface) !important;
+  color: var(--pg-text) !important;
+  border: 1px solid var(--pg-border-strong) !important;
+  border-radius: 9px !important;
+  min-height: 38px !important;
+}
+.aw-root .aw-textarea {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  min-height: 44px !important;
+}
+.aw-root .aw-pop-input,
+.aw-root .aw-pop-select {
+  min-height: 34px !important;
+}
+.section input::placeholder,
+.section textarea::placeholder {
+  color: var(--pg-text-muted) !important;
+}
+
+/* Light mode polish for modals, drop-zones, and prompt console */
+:root[data-theme="light"] .drop-zone {
+  background: rgba(45, 164, 78, 0.05) !important;
+  border-color: rgba(45, 164, 78, 0.35) !important;
+  color: var(--pg-text) !important;
+}
+:root[data-theme="light"] .modal,
+:root[data-theme="light"] .modal-content {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+}
+:root[data-theme="light"] .nav-brand em {
+  color: #0f172a !important;
+}
+:root[data-theme="light"] .workspace-source-overlay {
+  background: #f8fafc !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+}
+
+/* Desktop full-width top bar + full-screen AI Playground workspace */
+@media (min-width: 721px) {
+  body {
+    padding-left: 0 !important;
+    padding-top: 56px !important;
+  }
+  .navbar {
+    position: fixed !important;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 56px !important;
+    padding: 0 16px !important;
+    gap: 10px;
+    background: var(--pg-card) !important;
+    border-bottom: 1px solid var(--pg-border) !important;
+    box-shadow: none !important;
+    z-index: 200;
+  }
+  .nav-brand {
+    width: auto !important;
+    flex-shrink: 0;
+    margin-right: 4px;
+    font-size: 16.5px !important;
+  }
+  .nav-brand-sub {
+    display: none;
+  }
+  .navbar .app-primary-nav {
+    position: static !important;
+    inset: auto !important;
+    width: auto !important;
+    height: auto !important;
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: transparent !important;
+    border: 0 !important;
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: flex-start;
+    gap: 2px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .navbar .app-primary-nav::-webkit-scrollbar {
+    display: none;
+  }
+  .navbar .app-primary-tab {
+    width: auto !important;
+    min-height: 34px !important;
+    height: 34px !important;
+    padding: 0 9px !important;
+    gap: 5px !important;
+    border-radius: 8px !important;
+    border: 1px solid transparent !important;
+    box-shadow: none !important;
+    font-size: 12.5px !important;
+    font-weight: 500 !important;
+    color: var(--pg-text-secondary) !important;
+    white-space: nowrap;
+    flex-shrink: 0;
+    background: transparent !important;
+  }
+  .navbar .app-primary-tab:hover {
+    color: var(--pg-text) !important;
+    background: var(--pg-surface) !important;
+  }
+  .navbar .app-primary-tab.active {
+    color: var(--pg-green) !important;
+    background: var(--pg-green-dim) !important;
+    border-color: rgba(63, 185, 80, 0.28) !important;
+    font-weight: 600 !important;
+  }
+  .navbar .app-primary-tab .nav-glyph {
+    font-size: 13px;
+    opacity: 0.85;
+  }
+  .navbar .app-primary-nav .nav-divider,
+  .navbar .app-primary-nav .nav-caption,
+  .navbar .app-primary-nav .app-more-tab {
+    display: none !important;
+  }
+  .nav-right {
+    flex-shrink: 0;
+    display: flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    padding-left: 12px;
+    border-left: 1px solid var(--pg-border);
+  }
+  .navbar #project-filter {
+    min-height: 32px !important;
+    height: 32px !important;
+    max-width: 132px;
+    padding: 0 10px !important;
+    margin-right: 0 !important;
+    font-size: 12.5px !important;
+    background: var(--pg-surface) !important;
+    color: var(--pg-text) !important;
+    border: 1px solid var(--pg-border) !important;
+    border-radius: 8px !important;
+  }
+  .navbar .nav-btn {
+    min-width: 32px !important;
+    min-height: 32px !important;
+    width: 32px !important;
+    height: 32px !important;
+    padding: 0 !important;
+    background: var(--pg-surface) !important;
+    color: var(--pg-text-secondary) !important;
+    border: 1px solid var(--pg-border) !important;
+    border-radius: 8px !important;
+  }
+  .navbar .nav-btn:hover,
+  .navbar .nav-btn:focus {
+    color: var(--pg-text) !important;
+    border-color: var(--pg-border-strong) !important;
+    background: var(--pg-surface-hover) !important;
+  }
+  .navbar .nav-new-btn {
+    height: 32px !important;
+    min-height: 32px !important;
+    padding: 0 11px !important;
+    border-radius: 8px !important;
+    background: var(--pg-green) !important;
+    color: var(--pg-green-ink) !important;
+    border: 1px solid var(--pg-green) !important;
+    font-size: 12.5px !important;
+    font-weight: 600 !important;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+  .navbar .nav-new-btn:hover {
+    filter: brightness(1.07);
+  }
+  .nav-account-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+  .navbar .nav-avatar-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 32px;
+    padding: 2px 6px 2px 2px;
+    border-radius: 999px;
+    border: 1px solid var(--pg-border);
+    background: var(--pg-surface);
+    color: var(--pg-text-secondary);
+    cursor: pointer;
+    font-size: 11px;
+  }
+  .navbar .nav-avatar-btn:hover {
+    border-color: var(--pg-border-strong);
+    color: var(--pg-text);
+  }
+  .navbar .nav-avatar {
+    width: 26px !important;
+    height: 26px !important;
+    font-size: 11px !important;
+    cursor: pointer;
+  }
+  .nav-account-menu {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    width: 210px;
+    padding: 6px;
+    border-radius: 11px;
+    border: 1px solid var(--pg-border-strong);
+    background: var(--pg-card);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.42);
+    z-index: 260;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .nav-account-menu[hidden] {
+    display: none;
+  }
+  .nav-account-item {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--pg-text);
+    font-size: 13px;
+    font-weight: 500;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .nav-account-item:hover {
+    background: var(--pg-surface);
+  }
+  .nav-account-item.danger {
+    color: var(--red);
+  }
+  .nav-account-sep {
+    height: 1px;
+    margin: 4px 6px;
+    background: var(--pg-border);
+  }
+  /* Sleek horizontal Library sub-bar below navbar ONLY when Library is active */
+  .library-subnav {
+    position: sticky !important;
+    top: 56px !important;
+    left: auto !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 8px 28px !important;
+    background: var(--pg-card) !important;
+    border-right: 0 !important;
+    border-bottom: 1px solid var(--pg-border) !important;
+    flex-direction: row !important;
+    gap: 6px !important;
+    z-index: 150;
+  }
+  .library-subnav .library-view-tab {
+    min-height: 32px !important;
+    padding: 5px 12px !important;
+    border-radius: 8px !important;
+    font-size: 13px !important;
+    background: transparent !important;
+    border: 1px solid transparent !important;
+    color: var(--pg-text-secondary) !important;
+  }
+  .library-subnav .library-view-tab:hover {
+    background: var(--pg-surface) !important;
+    color: var(--pg-text) !important;
+  }
+  .library-subnav .library-view-tab.active {
+    background: var(--pg-green-dim) !important;
+    border-color: rgba(63, 185, 80, 0.3) !important;
+    color: var(--pg-green) !important;
+  }
+  .workspace-source-overlay {
+    inset: 68px 24px 24px 24px !important;
+  }
+
+  /* Full-Screen AI Playground Workspace: zero competing left rail, 100% canvas */
+  #section-workspace {
+    max-width: none !important;
+    width: 100% !important;
+    padding: 10px 14px 12px !important;
+    min-height: calc(100vh - 56px) !important;
+    background: var(--pg-bg) !important;
+  }
+  #section-workspace.playground-active .section-head {
+    display: none !important;
+  }
+  #section-workspace.playground-active .cockpit-layout {
+    position: relative;
+    gap: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    min-height: calc(100vh - 78px) !important;
+  }
+  /* Project memory becomes a clean on-demand slide-over drawer */
+  #section-workspace.playground-active .cockpit-shelf {
+    position: fixed !important;
+    top: 66px !important;
+    left: 14px !important;
+    bottom: 14px !important;
+    width: 310px !important;
+    min-width: 310px !important;
+    max-width: 310px !important;
+    height: auto !important;
+    z-index: 180 !important;
+    background: var(--pg-card) !important;
+    border: 1px solid var(--pg-border-strong) !important;
+    border-radius: 14px !important;
+    box-shadow: 0 22px 60px rgba(0, 0, 0, 0.45) !important;
+    transform: translateX(-340px);
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 0.22s ease, opacity 0.18s ease !important;
+  }
+  #section-workspace.playground-active .cockpit-shelf.drawer-open {
+    transform: translateX(0);
+    opacity: 1;
+    pointer-events: auto;
+  }
+  #section-workspace.playground-active .cockpit-panel-head {
+    background: var(--pg-surface) !important;
+    border-color: var(--pg-border) !important;
+  }
+  #section-workspace.playground-active .cockpit-panel-title,
+  #section-workspace.playground-active .shelf-seed-title,
+  #section-workspace.playground-active .shelf-thread-title {
+    color: var(--pg-text) !important;
+  }
+  #section-workspace.playground-active .shelf-mode-tabs,
+  #section-workspace.playground-active .cockpit-shelf-search,
+  #section-workspace.playground-active .shelf-seed-item,
+  #section-workspace.playground-active .shelf-thread-item {
+    background: var(--pg-card) !important;
+    border-color: var(--pg-border) !important;
+    color: var(--pg-text) !important;
+  }
+  .cockpit-chat.agent-workspace-mounted {
+    width: 100% !important;
+    height: calc(100vh - 78px) !important;
+    min-height: 540px !important;
+    max-height: none !important;
+    border: 1px solid var(--pg-border) !important;
+    border-radius: 14px !important;
+    background: var(--pg-bg) !important;
+    overflow: hidden;
+  }
+}
+@media (max-width: 720px) {
+  .navbar .app-primary-nav {
+    position: fixed;
+    inset: auto 0 0 0;
+  }
+  .navbar .nav-new-btn span {
+    display: none;
+  }
+}
 </style>
 <link rel="stylesheet" href="assets/prompt-engine.css">
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to content</a>
 
-<!-- ── Navbar ──────────────────────────────────────────────────────── -->
+<!-- ── Navbar (Unified Full-Width Top Navigation) ─────────────────── -->
 <nav class="navbar">
   <a href="index.html" class="nav-brand">
     Seed<em>Reflections</em>
     <span class="nav-brand-sub">Idea Intelligence</span>
   </a>
+  <div class="app-primary-nav" role="navigation" aria-label="Primary navigation">
+    <button class="app-primary-tab active" aria-current="page" data-primary="workspace" onclick="switchDashTab('workspace')"><span class="nav-glyph" aria-hidden="true">◫</span><span class="nav-label">Workspace</span></button>
+    <button class="app-primary-tab" data-primary="review" onclick="switchDashTab('review')"><span class="nav-glyph" aria-hidden="true">✓</span><span class="nav-label">Review</span></button>
+    <button class="app-primary-tab" data-primary="library" onclick="switchDashTab('map')"><span class="nav-glyph" aria-hidden="true">≡</span><span class="nav-label">Library</span></button>
+    <button class="app-primary-tab" data-primary="overview" onclick="switchDashTab('overview')"><span class="nav-glyph" aria-hidden="true">⌁</span><span class="nav-label">Overview</span></button>
+    <button class="app-primary-tab" data-primary="tools" onclick="openToolsManager()"><span class="nav-glyph" aria-hidden="true">⌘</span><span class="nav-label">Tools</span></button>
+    <button class="app-primary-tab" data-primary="prompt" onclick="switchDashTab('prompt')"><span class="nav-glyph" aria-hidden="true">#</span><span class="nav-label">Prompts</span></button>
+    <button class="app-primary-tab app-more-tab" id="app-more-btn" aria-expanded="false" aria-controls="app-more-sheet" onclick="toggleMoreNav()"><span class="nav-glyph" aria-hidden="true">⋯</span><span class="nav-label">More</span></button>
+    <div class="nav-divider"></div>
+    <div class="nav-caption">Workspace</div>
+  </div>
   <div class="nav-right">
-    <select id="project-filter" onchange="filterByProject()" style="background:var(--bg-elevated);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 8px;font-size:12px;cursor:pointer;outline:none;margin-right:12px;" aria-label="Filter by project">
+    <select id="project-filter" onchange="filterByProject()" style="background:var(--bg-elevated);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:4px 8px;font-size:12px;cursor:pointer;outline:none;" aria-label="Filter by project">
       <option value="">All Projects</option>
       <option value="default_project">Default Project</option>
     </select>
-    <button class="nav-btn nav-btn-labeled" aria-label="Open prompt tools" onclick="switchDashTab('prompt')">
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M5 1v14M11 1v14M1 5h14M1 11h14"/></svg>
-      <span>Prompt tools</span>
+    <button class="nav-new-btn" type="button" onclick="openWorkspaceSources('upload')" title="Upload any document, export, or source">
+      <span>＋</span><span>Add</span>
     </button>
-    <button class="nav-btn nav-btn-labeled" title="Settings" aria-label="Open settings" onclick="switchDashTab('account')">
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.5"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M2.9 2.9l1.5 1.5M11.6 11.6l1.5 1.5M13.1 2.9l-1.5 1.5M4.4 11.6l-1.5 1.5"/></svg>
-      <span>Settings</span>
+    <button class="nav-btn" id="theme-toggle-btn" type="button" title="Toggle light / dark mode" aria-label="Toggle light or dark mode" onclick="toggleDashboardTheme()">
+      <span id="theme-toggle-icon" aria-hidden="true">☀</span>
     </button>
-    <button class="nav-btn" title="Sign Out" onclick="handleSignOut()" style="border-color:rgba(248,81,73,0.3);color:var(--red);">
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M10 2h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3M6 12l4-4-4-4M10 8H2"/></svg>
-    </button>
-    <div class="nav-avatar">SR</div>
+    <div class="nav-account-wrap">
+      <button class="nav-avatar-btn" id="nav-account-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="nav-account-menu" onclick="toggleAccountMenu()" title="Settings, Admin & Account">
+        <span class="nav-avatar">SR</span>
+        <span aria-hidden="true">▾</span>
+      </button>
+      <div class="nav-account-menu" id="nav-account-menu" role="menu" aria-label="Account menu" hidden>
+        <button class="nav-account-item" role="menuitem" type="button" data-primary="settings" onclick="closeAccountMenu(); switchDashTab('account')">
+          <span aria-hidden="true">⚙</span><span>Settings</span>
+        </button>
+        <a class="nav-account-item" role="menuitem" href="/admin">
+          <span aria-hidden="true">⌂</span><span>Admin Portal</span>
+        </a>
+        <div class="nav-account-sep"></div>
+        <button class="nav-account-item danger" role="menuitem" type="button" onclick="closeAccountMenu(); handleSignOut()">
+          <span aria-hidden="true">⎋</span><span>Sign out</span>
+        </button>
+      </div>
+    </div>
   </div>
 </nav>
+
+<div class="library-subnav" id="library-subnav" aria-label="Library views">
+  <button class="library-view-tab" data-library="map" onclick="switchDashTab('map')">Conversations</button>
+  <button class="library-view-tab" data-library="browser" onclick="switchDashTab('browser')">Ideas & decisions</button>
+  <button class="library-view-tab" data-library="intake" onclick="switchDashTab('intake')">Sources</button>
+  <button class="library-view-tab" data-library="artifacts" onclick="switchDashTab('artifacts')">Work artifacts</button>
+</div>
 
 <!-- ── Compact Telemetry Status Strip (Immediate Viewport Access) ── -->
 <div class="telemetry-strip">
@@ -1557,28 +2165,6 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):
   <div style="display:flex; align-items:center; gap:12px; color:var(--text-dim); font-size:12px;">
     <span>Synced: <span id="last-sync" style="color:var(--text-muted)">just now</span></span>
   </div>
-</div>
-
-<!-- ── Persistent product navigation ── -->
-<div class="app-primary-nav" role="navigation" aria-label="Primary navigation">
-  <button class="app-primary-tab active" aria-current="page" data-primary="workspace" onclick="switchDashTab('workspace')"><span class="nav-glyph" aria-hidden="true">◫</span><span class="nav-label">Workspace</span></button>
-  <button class="app-primary-tab" data-primary="review" onclick="switchDashTab('review')"><span class="nav-glyph" aria-hidden="true">✓</span><span class="nav-label">Review</span></button>
-  <button class="app-primary-tab" data-primary="library" onclick="switchDashTab('map')"><span class="nav-glyph" aria-hidden="true">≡</span><span class="nav-label">Library</span></button>
-  <div class="library-subnav" id="library-subnav" aria-label="Library views">
-  <button class="library-view-tab" data-library="map" onclick="switchDashTab('map')">Conversations</button>
-  <button class="library-view-tab" data-library="browser" onclick="switchDashTab('browser')">Ideas & decisions</button>
-  <button class="library-view-tab" data-library="intake" onclick="switchDashTab('intake')">Sources</button>
-  <button class="library-view-tab" data-library="artifacts" onclick="switchDashTab('artifacts')">Work artifacts</button>
-</div>
-  <button class="app-primary-tab" data-primary="overview" onclick="switchDashTab('overview')"><span class="nav-glyph" aria-hidden="true">⌁</span><span class="nav-label">Overview</span></button>
-  <button class="app-primary-tab" data-primary="seedbridge" onclick="openWorkspaceSources('folder')"><span class="nav-glyph" aria-hidden="true">⇄</span><span class="nav-label">SeedBridge</span></button>
-  <button class="app-primary-tab" data-primary="tools" onclick="openToolsManager()"><span class="nav-glyph" aria-hidden="true">⌘</span><span class="nav-label">Tools</span></button>
-  <button class="app-primary-tab" data-primary="prompt" onclick="switchDashTab('prompt')"><span class="nav-glyph" aria-hidden="true">#</span><span class="nav-label">Prompt Engine</span></button>
-  <button class="app-primary-tab" data-primary="settings" onclick="switchDashTab('account')"><span class="nav-glyph" aria-hidden="true">⚙</span><span class="nav-label">Settings</span></button>
-  <a class="app-primary-tab" href="/admin" style="text-decoration:none"><span class="nav-glyph" aria-hidden="true">⌂</span><span class="nav-label">Admin Portal</span></a>
-  <button class="app-primary-tab app-more-tab" id="app-more-btn" aria-expanded="false" aria-controls="app-more-sheet" onclick="toggleMoreNav()"><span class="nav-glyph" aria-hidden="true">⋯</span><span class="nav-label">More</span></button>
-  <div class="nav-divider"></div>
-<div class="nav-caption">Workspace</div>
 </div>
 
 <div id="app-more-sheet" class="app-more-sheet" role="menu" aria-label="More destinations" hidden>
@@ -1820,6 +2406,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):
         </div>
       </div>
       <div class="idea-panel" id="idea-panel" role="tabpanel" tabindex="0" hidden></div>
+      <div id="workspace-agent-root" hidden aria-label="Agentic workspace"></div>
       <section id="companion-work" class="companion-work" hidden aria-label="Local agent work">
         <div class="companion-work-head">
           <div><strong>Work with a local agent</strong><p>Choose one source conversation. Review every source read and save the result only when it is useful.</p></div>
@@ -2742,7 +3329,7 @@ async function loadConnectedSources() {
         '<details style="margin-top:8px"'+(found.length ? '' : ' open')+'><summary style="cursor:pointer">Where SeedBridge looked on this computer</summary><div style="margin-top:6px">'+looked.join('')+
         '<div style="margin-top:6px">If you keep a project somewhere else, paste its folder path below. Windows folders such as <code>.claude</code> and <code>.codex</code> are hidden; paste <code>%USERPROFILE%\\.claude\\projects</code> into File Explorer\u2019s address bar to open one.</div></div></details>';
     }
-    var connectors=data.connectors || [];
+    var connectors=Array.isArray(data.seedbridge_connectors) ? data.seedbridge_connectors : (data.connectors || []);
     if (!connectors.length) { list.innerHTML='<div style="font-size:12px;color:var(--text-muted)">No AI applications connected yet.</div>'; return; }
     list.innerHTML=connectors.map(function(item){
       var state=item.status==='synced' ? '✓ Synced' : item.status==='attention' ? 'Needs attention' : 'Connected';
@@ -4478,6 +5065,9 @@ function selectSeedForCockpit(seedId) {
 
   // Populate active working card directly inside Center Workspace Chat
   renderActiveCardInChat(seed);
+  if (window.SeedAgentWorkspace && seed) {
+    window.SeedAgentWorkspace.setFocusSeed({ seed_id: seed.seed_id, title: (seed.content || '').substring(0, 80) });
+  }
   loadWorkSession(seedId);
   showIdeaView(seedId);
 
@@ -4561,6 +5151,10 @@ function clearActiveSeedFocus() {
   var welcomeBlock = document.getElementById('chat-welcome-block');
   if (welcomeBlock) welcomeBlock.style.display = 'block';
   hideIdeaView();
+  if (window.SeedAgentWorkspace) {
+    window.SeedAgentWorkspace.setFocusSeed(null);
+    window.SeedAgentWorkspace.clearSession();
+  }
   renderWorkHome();
   var badge = document.getElementById('cockpit-scope-badge');
   if (badge) badge.textContent = 'All Ideas';
@@ -4587,6 +5181,10 @@ function clearChatStream() {
   activeFocusSeedId = null;
   activeWorkingThreadId = null;
   hideIdeaView();
+  if (window.SeedAgentWorkspace) {
+    window.SeedAgentWorkspace.setFocusSeed(null);
+    window.SeedAgentWorkspace.clearSession();
+  }
   renderWorkHome();
   var badge = document.getElementById('cockpit-scope-badge');
   if (badge) badge.textContent = 'All Ideas';
@@ -7076,11 +7674,106 @@ function renderCompanionJob(job, events) {
     companionButton(card, 'Start another', function(){ companionJobId = null; companionSkipHistory = true;
       target.replaceChildren(); document.getElementById('companion-prompt').focus(); });
 }
+function applyDashboardTheme(theme) {
+  var next = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  try { localStorage.setItem('seed_dashboard_theme', next); } catch (e) {}
+  var icon = document.getElementById('theme-toggle-icon');
+  if (icon) icon.textContent = next === 'light' ? '☾' : '☀';
+  var btn = document.getElementById('theme-toggle-btn');
+  if (btn) btn.title = next === 'light' ? 'Switch to dark mode' : 'Switch to light mode';
+}
+
+function toggleDashboardTheme() {
+  var current = document.documentElement.getAttribute('data-theme') || 'dark';
+  applyDashboardTheme(current === 'light' ? 'dark' : 'light');
+}
+
+function toggleAccountMenu(force) {
+  var menu = document.getElementById('nav-account-menu');
+  var btn = document.getElementById('nav-account-btn');
+  if (!menu) return;
+  var show = typeof force === 'boolean' ? force : menu.hidden;
+  menu.hidden = !show;
+  if (btn) btn.setAttribute('aria-expanded', show ? 'true' : 'false');
+}
+
+function closeAccountMenu() {
+  toggleAccountMenu(false);
+}
+
+document.addEventListener('click', function(e) {
+  var menu = document.getElementById('nav-account-menu');
+  var btn = document.getElementById('nav-account-btn');
+  if (menu && !menu.hidden && !menu.contains(e.target) && (!btn || !btn.contains(e.target))) {
+    closeAccountMenu();
+  }
+});
+
+function toggleProjectMemoryDrawer(force) {
+  var shelf = document.getElementById('cockpit-shelf-panel');
+  if (!shelf) return;
+  var willOpen = typeof force === 'boolean' ? force : !shelf.classList.contains('drawer-open');
+  shelf.classList.toggle('drawer-open', willOpen);
+  shelf.classList.remove('collapsed');
+}
+
+async function mountAgentWorkspaceIfAvailable() {
+  var host = document.getElementById('workspace-agent-root');
+  var panel = document.getElementById('cockpit-chat-panel');
+  var wsSection = document.getElementById('section-workspace');
+  if (!host || !panel || host.dataset.mounted === '1') return;
+  try {
+    if (!document.getElementById('seed-agent-workspace-css')) {
+      var link = document.createElement('link');
+      link.id = 'seed-agent-workspace-css';
+      link.rel = 'stylesheet';
+      link.href = '/assets/agent-workspace.css';
+      document.head.appendChild(link);
+    }
+    await new Promise(function(resolve, reject) {
+      if (window.SeedAgentWorkspace) { resolve(); return; }
+      var script = document.createElement('script');
+      script.src = '/assets/agent-workspace.js';
+      script.onload = resolve;
+      script.onerror = reject;
+      document.body.appendChild(script);
+    });
+    if (window.SeedAgentWorkspace) {
+      host.hidden = false;
+      host.dataset.mounted = '1';
+      panel.classList.add('agent-workspace-mounted');
+      if (wsSection) wsSection.classList.add('playground-active');
+      var shelfBtn = document.getElementById('shelf-toggle-btn');
+      if (shelfBtn) {
+        shelfBtn.textContent = '×';
+        shelfBtn.title = 'Close Project memory';
+        shelfBtn.onclick = function() { toggleProjectMemoryDrawer(false); };
+      }
+      window.SeedAgentWorkspace.mount(host, {
+        onOpenSources: function(subtab) { openWorkspaceSources(subtab || 'upload'); },
+        onArtifactSaved: function() { if (typeof loadArtifacts === 'function') loadArtifacts(); },
+        onToggleMemory: function() { toggleProjectMemoryDrawer(); },
+        onOpenTools: function() { openToolsManager(); },
+        onOpenSettings: function() { switchDashTab('account'); }
+      });
+    }
+  } catch (err) {
+    // Graceful fallback to built-in legacy chat panel if bundle is not present
+    host.hidden = true;
+    panel.classList.remove('agent-workspace-mounted');
+    if (wsSection) wsSection.classList.remove('playground-active');
+  }
+}
+
 async function enableCompanionIfConfigured() {
   try {
     var response = await fetch('/api/v2/capabilities'); var caps = await response.json();
     companionEnabled = !!(response.ok && caps.local_companion);
     document.getElementById('companion-open').hidden = !companionEnabled;
+    if (response.ok && caps.agent_workspace) {
+      mountAgentWorkspaceIfAvailable();
+    }
   } catch (error) { companionEnabled = false; }
 }
 
@@ -7095,6 +7788,7 @@ function setupChatInput() {
 
 /* ── Init ──────────────────────────────────────────────────────────── */
 document.addEventListener('DOMContentLoaded', function() {
+  try { applyDashboardTheme(localStorage.getItem('seed_dashboard_theme') || 'dark'); } catch (e) { applyDashboardTheme('dark'); }
   setupChatInput();
   enableCompanionIfConfigured();
   restoreRailStates();

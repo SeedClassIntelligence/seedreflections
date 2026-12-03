@@ -135,13 +135,36 @@ DATA_FILE = "seeds.json"
 DEFAULT_DATA_FILE = os.path.abspath(DATA_FILE)
 SIGNATURE_SESSIONS = {}
 ADMIN_SESSIONS = {}
-ENV_FILE = ".env"
-CONFIG_FILE = "config.json"
+APP_ROOT = Path(__file__).resolve().parent
+ENV_FILE = str(APP_ROOT / ".env")
+CONFIG_FILE = str(APP_ROOT / "config.json")
 TRANSCRIPTS_DIR = "transcripts"
 
 import hashlib
 import hmac
 import base64
+import secrets
+
+
+def _configured_admin_password():
+    """Return the configured admin password, or None when unset or unsafe.
+
+    Never defaults to 'changeme'. Hosted/enterprise deployments also require at
+    least 12 characters so admin login fails closed until properly configured.
+    """
+    value = str(CONFIG.get("ADMIN_PASSWORD") or os.environ.get("ADMIN_PASSWORD") or "").strip()
+    if not value or value == "changeme":
+        return None
+    if DEPLOYMENT_MODE != "local" and len(value) < 12:
+        return None
+    return value
+
+
+def _verify_admin_password(candidate):
+    expected = _configured_admin_password()
+    if not expected or not isinstance(candidate, str) or not candidate:
+        return False
+    return hmac.compare_digest(candidate.encode("utf-8"), expected.encode("utf-8"))
 
 
 def validate_runtime_config():
@@ -197,8 +220,7 @@ def production_readiness():
         except Exception as exc: check("teams",False,"membership storage unavailable: "+str(exc))
     else: check("teams",True,"disabled")
     check("upload_boundary",MAX_UPLOAD_BYTES>0 and HOSTED_STORAGE_BYTES>0,"positive upload and storage limits")
-    admin_password=CONFIG.get("ADMIN_PASSWORD") or os.environ.get("ADMIN_PASSWORD","changeme")
-    admin_ok=DEPLOYMENT_MODE=="local" or (admin_password!="changeme" and len(admin_password)>=12)
+    admin_ok=DEPLOYMENT_MODE=="local" or (_configured_admin_password() is not None)
     check("admin_password",admin_ok,"local runtime" if DEPLOYMENT_MODE=="local" else
           ("admin password configured" if admin_ok else "ADMIN_PASSWORD is unset, default, or shorter than 12 characters"))
     check("password_reset_email",DEPLOYMENT_MODE=="local" or mailer.configured(),"local runtime" if DEPLOYMENT_MODE=="local" else
@@ -1426,7 +1448,7 @@ def static_file_path(relative, internal=False):
     Allows only whitelisted extensions, only top-level pages or the public asset
     directories, no dotfiles, and verifies containment with real paths.
     """
-    root = Path(os.getcwd()).resolve()
+    root = APP_ROOT
     parts = [part for part in str(relative).replace("\\", "/").split("/") if part not in ("", ".")]
     if not parts or any(part == ".." or part.startswith(".") or "\x00" in part for part in parts):
         return None
@@ -3325,12 +3347,14 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
                 if token in ADMIN_SESSIONS:
                     has_valid_session = True
 
-            # 3. Check Basic Auth fallback
-            if not has_valid_session:
-                admin_password = CONFIG.get("ADMIN_PASSWORD") or os.environ.get("ADMIN_PASSWORD", "changeme")
-                import base64
-                expected = base64.b64encode(f"admin:{admin_password}".encode()).decode()
-                if auth_header.startswith("Basic ") and auth_header[6:] == expected:
+            # 3. Check Basic Auth fallback (constant-time, no default password)
+            if not has_valid_session and auth_header.startswith("Basic "):
+                try:
+                    decoded = base64.b64decode(auth_header[6:].strip()).decode("utf-8")
+                    basic_user, basic_pass = decoded.split(":", 1)
+                except Exception:
+                    basic_user, basic_pass = "", ""
+                if hmac.compare_digest(basic_user, "admin") and _verify_admin_password(basic_pass):
                     has_valid_session = True
 
             if not has_valid_session:
@@ -4645,14 +4669,13 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
 
             email = (body.get("email") or "").strip().lower()
             password = body.get("password") or ""
-            admin_password = CONFIG.get("ADMIN_PASSWORD") or os.environ.get("ADMIN_PASSWORD", "changeme")
             admin_email = (CONFIG.get("ADMIN_EMAIL") or os.environ.get("ADMIN_EMAIL", "admin@seedreflections.internal")).strip().lower()
 
             # Check if this is an admin login attempt
             is_admin_attempt = email == admin_email or email == "admin"
             if is_admin_attempt:
-                if password == admin_password:
-                    token = f"admin_session_{int(time.time())}_{hashlib.sha256(password.encode()).hexdigest()[:12]}"
+                if _verify_admin_password(password):
+                    token = f"admin_session_{secrets.token_urlsafe(32)}"
                     ADMIN_SESSIONS[token] = {
                         "email": email,
                         "name": "Administrator",
@@ -4662,7 +4685,7 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
                     # Send response with Set-Cookie for seamless browser navigation to /admin
                     response_data = json.dumps({
                         "access_token": token,
-                        "refresh_token": f"refresh_{token}",
+                        "refresh_token": f"refresh_{secrets.token_urlsafe(24)}",
                         "role": "admin",
                         "user": {
                             "name": "Administrator",
@@ -4673,7 +4696,8 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(response_data)))
-                    self.send_header("Set-Cookie", f"admin_session={token}; Path=/; HttpOnly; SameSite=Lax")
+                    cookie_flags = "Path=/; HttpOnly; SameSite=Lax" + ("; Secure" if DEPLOYMENT_MODE != "local" else "")
+                    self.send_header("Set-Cookie", f"admin_session={token}; {cookie_flags}")
                     self._send_cors_headers()
                     self.end_headers()
                     self.wfile.write(response_data)

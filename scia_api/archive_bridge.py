@@ -1,0 +1,292 @@
+"""Unified data bridge between Phase 1-5 `UnifiedArchiveRepository` and legacy SeedReflections stores.
+
+Ensures conversations imported via SeedBridge, Library Sources (Upload/Paste/Web/API),
+or `/api/v2/imports/json` are immediately searchable, readable, and `@`-mentionable inside
+the Agentic Workspace, and artifacts drafted in Workspace appear in Library -> Work artifacts.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+import archive_store
+import seed_signature
+import tenant_archive_store
+import workspace_store
+from scia_api.deps import AppRuntime
+
+
+def _normalize_legacy_conversation(raw: dict[str, Any]) -> dict[str, Any]:
+    cid = raw.get("conversation_id") or raw.get("id") or ""
+    messages_in = raw.get("messages") or []
+    messages: list[dict[str, Any]] = []
+    for idx, msg in enumerate(messages_in):
+        if isinstance(msg, dict):
+            messages.append(
+                {
+                    "ordinal": msg.get("ordinal", msg.get("position", idx)),
+                    "role": msg.get("role", "user"),
+                    "content": msg.get("content", msg.get("text", "")),
+                    "created_at": msg.get("created_at") or msg.get("timestamp") or "",
+                }
+            )
+    return {
+        "conversation_id": cid,
+        "id": cid,
+        "title": raw.get("title") or "Untitled conversation",
+        "source_provider": raw.get("source_provider") or raw.get("platform") or raw.get("provider") or "archive",
+        "platform": raw.get("platform") or raw.get("source_provider") or "archive",
+        "message_count": int(raw.get("message_count") or len(messages) or 0),
+        "created_at": raw.get("created_at") or raw.get("updated_at") or "",
+        "updated_at": raw.get("updated_at") or raw.get("created_at") or "",
+        "preview": raw.get("preview") or raw.get("snippet") or "",
+        "messages": messages,
+    }
+
+
+def list_conversations(
+    runtime: AppRuntime,
+    workspace_id: str,
+    *,
+    query: str = "",
+    limit: int = 250,
+    offset: int = 0,
+) -> tuple[list[dict[str, Any]], int]:
+    """List conversations across `UnifiedArchiveRepository` and (when bridged) legacy archive stores."""
+    primary = runtime.repo.list_conversations(workspace_id, query=query, limit=limit, offset=offset)
+    primary_total = runtime.repo.count_conversations(workspace_id, query=query)
+    if not runtime.legacy_data_bridge:
+        return primary, primary_total
+
+    # Merge legacy conversations imported via SeedBridge, Upload export, Paste, or Web fetch.
+    try:
+        if workspace_id == "local":
+            legacy_items = archive_store.list_conversations(query, limit=max(limit + offset, 500), offset=0)
+            legacy_total = archive_store.count_conversations(query)
+        else:
+            legacy_items = tenant_archive_store.list_conversations(
+                workspace_id, query, limit=max(limit + offset, 500), offset=0
+            )
+            legacy_total = tenant_archive_store.count_conversations(workspace_id, query)
+    except Exception:
+        return primary, primary_total
+
+    by_id: dict[str, dict[str, Any]] = {}
+    ordered: list[dict[str, Any]] = []
+    for item in primary:
+        cid = item.get("conversation_id") or item.get("id")
+        if cid and cid not in by_id:
+            norm = dict(item)
+            norm.setdefault("id", cid)
+            norm.setdefault("platform", norm.get("source_provider") or "archive")
+            by_id[cid] = norm
+            ordered.append(norm)
+    extra_legacy = 0
+    for raw in legacy_items:
+        cid = raw.get("conversation_id") or raw.get("id")
+        if cid and cid not in by_id:
+            extra_legacy += 1
+            norm = _normalize_legacy_conversation(raw)
+            norm.pop("messages", None)
+            by_id[cid] = norm
+            ordered.append(norm)
+
+    total = max(len(ordered), primary_total + max(0, legacy_total - (len(legacy_items) - extra_legacy)))
+    return ordered[offset : offset + limit], total
+
+
+def get_conversation(
+    runtime: AppRuntime,
+    workspace_id: str,
+    conversation_id: str,
+) -> dict[str, Any] | None:
+    found = runtime.repo.get_conversation(workspace_id, conversation_id)
+    if found:
+        return found
+    if not runtime.legacy_data_bridge:
+        return None
+    try:
+        raw = (
+            archive_store.get_conversation(conversation_id)
+            if workspace_id == "local"
+            else tenant_archive_store.get_conversation(workspace_id, conversation_id)
+        )
+    except Exception:
+        return None
+    if not raw:
+        return None
+    if isinstance(raw.get("conversation"), dict):
+        merged = {**raw["conversation"], "messages": raw.get("messages") or []}
+        norm = _normalize_legacy_conversation(merged)
+        return {"conversation": {k: v for k, v in norm.items() if k != "messages"}, "messages": norm["messages"], **norm}
+    return _normalize_legacy_conversation(raw)
+
+
+def normalize_artifact(art: dict[str, Any]) -> dict[str, Any]:
+    """Ensure every artifact carries both v2 (`kind`, `content_md`) and dashboard (`type`, `content`) keys."""
+    out = dict(art)
+    aid = out.get("artifact_id") or out.get("id") or ""
+    kind = out.get("kind") or out.get("type") or "note"
+    content = out.get("content_md") if out.get("content_md") is not None else (out.get("content") or "")
+    out["artifact_id"] = aid
+    out["kind"] = kind
+    out["type"] = kind
+    out["content_md"] = content
+    out["content"] = content
+    out.setdefault("status", "draft")
+    out.setdefault("title", "Untitled artifact")
+    out.setdefault("content_sha256", seed_signature.content_digest(content))
+    if isinstance(out.get("signature"), dict):
+        sig = dict(out["signature"])
+        sig["status"] = "matches" if sig.get("content_sha256") == out["content_sha256"] else "edited_since"
+        out["signature"] = sig
+    return out
+
+
+def list_artifacts(runtime: AppRuntime, workspace_id: str, *, artifact_type: str = "") -> list[dict[str, Any]]:
+    primary = [normalize_artifact(a) for a in runtime.repo.list_artifacts(workspace_id)]
+    by_id: dict[str, dict[str, Any]] = {a["artifact_id"]: a for a in primary if a.get("artifact_id")}
+    ordered: list[dict[str, Any]] = list(primary)
+
+    if runtime.legacy_data_bridge:
+        try:
+            ws = workspace_store.load_workspace(workspace_id=workspace_id)
+            for raw in ws.get("artifacts") or []:
+                aid = raw.get("artifact_id")
+                if aid and aid not in by_id:
+                    norm = normalize_artifact(raw)
+                    by_id[aid] = norm
+                    ordered.append(norm)
+        except Exception:
+            pass
+
+    if artifact_type:
+        ordered = [a for a in ordered if a.get("type") == artifact_type or a.get("kind") == artifact_type]
+    return ordered
+
+
+def get_artifact(runtime: AppRuntime, workspace_id: str, artifact_id: str) -> dict[str, Any] | None:
+    found = runtime.repo.get_artifact(workspace_id, artifact_id)
+    if found:
+        return normalize_artifact(found)
+    if runtime.legacy_data_bridge:
+        try:
+            ws = workspace_store.load_workspace(workspace_id=workspace_id)
+            for raw in ws.get("artifacts") or []:
+                if raw.get("artifact_id") == artifact_id:
+                    return normalize_artifact(raw)
+        except Exception:
+            pass
+    return None
+
+
+def sync_artifact_to_legacy(runtime: AppRuntime, workspace_id: str, artifact: dict[str, Any]) -> None:
+    """Mirror a saved v2 artifact into `workspace_store` so Library -> Work artifacts stays in sync."""
+    if not runtime.legacy_data_bridge:
+        return
+    try:
+        ws = workspace_store.load_workspace(workspace_id=workspace_id)
+        artifacts = list(ws.get("artifacts") or [])
+        norm = normalize_artifact(artifact)
+        entry = {
+            "artifact_id": norm["artifact_id"],
+            "type": norm["type"],
+            "title": norm["title"],
+            "status": norm.get("status", "draft"),
+            "content": norm["content"],
+            "seed_ids": norm.get("seed_ids") or ([norm["seed_id"]] if norm.get("seed_id") else []),
+            "conversation_ids": norm.get("conversation_ids") or [],
+            "updated_at": norm.get("updated_at") or norm.get("created_at") or "",
+            "created_at": norm.get("created_at") or "",
+        }
+        if isinstance(norm.get("signature"), dict):
+            entry["signature"] = norm["signature"]
+        replaced = False
+        for i, item in enumerate(artifacts):
+            if item.get("artifact_id") == norm["artifact_id"]:
+                artifacts[i] = {**item, **entry}
+                replaced = True
+                break
+        if not replaced:
+            artifacts.insert(0, entry)
+        ws["artifacts"] = artifacts
+        workspace_store.save_workspace(ws, workspace_id=workspace_id)
+    except Exception:
+        return
+
+
+def merged_overview(runtime: AppRuntime, workspace_id: str) -> dict[str, Any]:
+    coverage = runtime.repo.source_coverage(workspace_id)
+    total_conversations = sum(int(row["conversations"]) for row in coverage)
+    total_messages = sum(int(row["messages"]) for row in coverage)
+    total_unreadable = sum(int(row["unreadable"]) for row in coverage)
+    pending_candidates = runtime.repo.count_candidates(workspace_id, "pending")
+    accepted_candidates = runtime.repo.count_candidates(workspace_id, "accepted")
+
+    out: dict[str, Any] = {
+        "workspace_id": workspace_id,
+        "conversations": total_conversations,
+        "messages": total_messages,
+        "unreadable_conversations": total_unreadable,
+        "pending_candidates": pending_candidates,
+        "pending": pending_candidates,
+        "accepted_candidates": accepted_candidates,
+        "source_coverage": coverage,
+        "seeds": 0,
+        "projects": 0,
+        "recovered": 0,
+        "imports": 0,
+    }
+    if not runtime.legacy_data_bridge:
+        return out
+
+    try:
+        ws = workspace_store.load_workspace(workspace_id=workspace_id)
+        seeds = ws.get("seeds") or []
+        projects = ws.get("projects") or []
+        out["seeds"] = len(seeds)
+        out["projects"] = len(projects)
+        out["recovered"] = sum(
+            1 for item in seeds if str(item.get("continuity_status", "")).lower() == "recovered"
+        )
+        if workspace_id == "local":
+            legacy_ov = archive_store.archive_analysis_overview()
+            legacy_cov = archive_store.source_coverage()
+            out["imports"] = len(archive_store.list_imports())
+            out["pending"] = pending_candidates + int(legacy_ov.get("pending_candidates") or 0)
+            out["pending_candidates"] = out["pending"]
+        else:
+            legacy_ov = tenant_archive_store.overview(workspace_id)
+            legacy_cov = tenant_archive_store.source_coverage(workspace_id)
+            out["pending"] = pending_candidates + int(legacy_ov.get("pending") or 0)
+            out["pending_candidates"] = out["pending"]
+
+        cov_by_provider: dict[str, dict[str, Any]] = {}
+        for row in coverage:
+            prov = row.get("source_provider") or row.get("provider") or "unknown"
+            cov_by_provider[prov] = {
+                "source_provider": prov,
+                "provider": prov,
+                "conversations": int(row.get("conversations") or 0),
+                "messages": int(row.get("messages") or 0),
+                "unreadable": int(row.get("unreadable") or 0),
+            }
+        for row in legacy_cov:
+            prov = row.get("provider") or row.get("source_provider") or "unknown"
+            if prov in cov_by_provider:
+                cov_by_provider[prov]["conversations"] += int(row.get("conversations") or 0)
+                cov_by_provider[prov]["messages"] += int(row.get("messages") or 0)
+            else:
+                cov_by_provider[prov] = {
+                    "source_provider": prov,
+                    "provider": prov,
+                    "conversations": int(row.get("conversations") or 0),
+                    "messages": int(row.get("messages") or 0),
+                    "unreadable": int(row.get("unreadable") or 0),
+                }
+        merged_cov = list(cov_by_provider.values())
+        out["source_coverage"] = merged_cov
+        out["conversations"] = sum(r["conversations"] for r in merged_cov)
+        out["messages"] = sum(r["messages"] for r in merged_cov)
+    except Exception:
+        pass
+    return out

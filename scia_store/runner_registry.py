@@ -1,0 +1,109 @@
+"""Pluggable agent runner registry and capability scopes for SeedReflections.
+
+Separates model inference from execution runtimes so SeedReflections can drive
+built-in streaming sessions, permissive local companions (OpenCode, Goose,
+OpenMausBot), and future hosted isolated sandboxes over one job/permission bus.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+CAPABILITY_SCOPES = frozenset({
+    "archive_read_draft",   # Scoped MCP source read + reviewed draft/proposal return
+    "project_sandbox",      # Explicit opt-in coding/files/terminal inside one project folder
+    "external_tools",       # Explicit OAuth/MCP external service tools (Drive, GitHub, Gmail)
+})
+
+
+@dataclass(frozen=True)
+class RunnerSpec:
+    id: str
+    display_name: str
+    license: str
+    execution_location: str        # "server" | "local_companion" | "hosted_sandbox"
+    allowed_scopes: frozenset[str]
+    supports_streaming: bool
+    requires_device_pairing: bool
+    default_scope: str = "archive_read_draft"
+
+    def to_public_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "display_name": self.display_name,
+            "license": self.license,
+            "execution_location": self.execution_location,
+            "allowed_scopes": sorted(self.allowed_scopes),
+            "default_scope": self.default_scope,
+            "supports_streaming": self.supports_streaming,
+            "requires_device_pairing": self.requires_device_pairing,
+        }
+
+
+RUNNERS: dict[str, RunnerSpec] = {
+    "builtin": RunnerSpec(
+        id="builtin",
+        display_name="SeedReflections Built-in Workspace Agent",
+        license="First-party",
+        execution_location="server",
+        allowed_scopes=frozenset({"archive_read_draft", "external_tools"}),
+        supports_streaming=True,
+        requires_device_pairing=False,
+    ),
+    "opencode": RunnerSpec(
+        id="opencode",
+        display_name="OpenCode Local Companion",
+        license="MIT",
+        execution_location="local_companion",
+        allowed_scopes=frozenset({"archive_read_draft", "project_sandbox"}),
+        supports_streaming=True,
+        requires_device_pairing=True,
+    ),
+    "goose": RunnerSpec(
+        id="goose",
+        display_name="Goose MCP Agent Companion",
+        license="Apache-2.0",
+        execution_location="local_companion",
+        allowed_scopes=frozenset({"archive_read_draft", "project_sandbox", "external_tools"}),
+        supports_streaming=True,
+        requires_device_pairing=True,
+    ),
+    "openmausbot": RunnerSpec(
+        id="openmausbot",
+        display_name="OpenMausBot Experimental Companion",
+        license="MIT",
+        execution_location="local_companion",
+        allowed_scopes=frozenset({"archive_read_draft"}),
+        supports_streaming=False,
+        requires_device_pairing=True,
+    ),
+    "hosted_sandbox": RunnerSpec(
+        id="hosted_sandbox",
+        display_name="SeedReflections Isolated Cloud Sandbox",
+        license="MIT / Apache-2.0",
+        execution_location="hosted_sandbox",
+        allowed_scopes=frozenset({"archive_read_draft", "project_sandbox"}),
+        supports_streaming=True,
+        requires_device_pairing=False,
+    ),
+}
+
+
+def get_runner(runner_id: str) -> RunnerSpec | None:
+    return RUNNERS.get(str(runner_id or "").strip().lower())
+
+
+def validate_runner_and_scope(runner_id: str, scope: str = "archive_read_draft") -> tuple[str, str]:
+    spec = get_runner(runner_id)
+    if spec is None:
+        raise ValueError(f"Unsupported runner: {runner_id}")
+    normalized_scope = str(scope or spec.default_scope).strip().lower()
+    if normalized_scope not in CAPABILITY_SCOPES:
+        raise ValueError(f"Unsupported capability scope: {normalized_scope}")
+    if normalized_scope not in spec.allowed_scopes:
+        raise ValueError(f"Runner '{spec.id}' does not permit scope '{normalized_scope}'")
+    return spec.id, normalized_scope
+
+
+def list_runners() -> list[dict]:
+    return [spec.to_public_dict() for spec in RUNNERS.values()]
