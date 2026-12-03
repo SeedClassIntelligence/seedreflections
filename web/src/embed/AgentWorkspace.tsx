@@ -396,14 +396,29 @@ export const AgentWorkspace: React.FC<{
         }
       })
       .catch(() => {});
-    apiJson<{ user_name?: string }>("/api/v2/settings")
-      .then((s) => {
-        const n = (s.user_name || "").trim();
-        if (n && n.toLowerCase() !== "seed user" && n.toLowerCase() !== "local owner") {
-          setUserName(n.split(/\s+/)[0]);
+    const genericNames = new Set(["seed user", "local owner", "owner", "admin", "user"]);
+    const pickDisplayName = (raw?: string | null): string => {
+      const cleaned = (raw || "").trim();
+      if (!cleaned || genericNames.has(cleaned.toLowerCase())) return "";
+      return cleaned.split(/\s+/)[0];
+    };
+    Promise.allSettled([
+      apiJson<{ session?: { authenticated?: boolean; mode?: string; name?: string | null; email?: string | null } }>("/api/v2/session"),
+      apiJson<{ user_name?: string }>("/api/v2/settings"),
+    ]).then(([sessRes, settingsRes]) => {
+      let resolved = "";
+      if (sessRes.status === "fulfilled") {
+        const s = sessRes.value?.session;
+        resolved = pickDisplayName(s?.name);
+        if (!resolved && s?.authenticated && s?.mode !== "local" && s?.email) {
+          resolved = pickDisplayName(s.email.split("@")[0]);
         }
-      })
-      .catch(() => {});
+      }
+      if (!resolved && settingsRes.status === "fulfilled") {
+        resolved = pickDisplayName(settingsRes.value?.user_name);
+      }
+      if (resolved) setUserName(resolved);
+    });
   }, [loadSourcesAndArtifacts, loadSessions, loadCompanionState]);
 
   // SSE live events subscription
@@ -1595,7 +1610,7 @@ export const AgentWorkspace: React.FC<{
                     {timeGreeting()}
                     {userName ? `, ${userName}!` : "!"}
                   </h2>
-                  <p className="aw-hero-sub">How can I help you today?</p>
+                  <p className="aw-hero-sub">What SEEDS do we recover today?</p>
                 </div>
 
                 {/* Centered Generous Prompt Card */}
