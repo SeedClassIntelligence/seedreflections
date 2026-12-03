@@ -56,13 +56,17 @@ def ask_streaming(
     attached_files: list[dict[str, Any]] = []
     for fpath in attached_file_paths or []:
         extracted = extract_attachment(backend, fpath)
-        attached_files.append(
-            {
-                "filename": extracted.get("filename"),
-                "text": extracted.get("text", ""),
-                "preview": extracted.get("preview", ""),
-            }
-        )
+        item: dict[str, Any] = {
+            "filename": extracted.get("filename"),
+            "kind": extracted.get("kind", "file"),
+            "text": extracted.get("text", ""),
+            "preview": extracted.get("preview", ""),
+        }
+        if extracted.get("mime_type"):
+            item["mime_type"] = extracted["mime_type"]
+        if extracted.get("data_b64"):
+            item["data_b64"] = extracted["data_b64"]
+        attached_files.append(item)
 
     body: dict[str, Any] = {
         "prompt": prompt,

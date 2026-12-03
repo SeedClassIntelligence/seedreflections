@@ -1,8 +1,10 @@
 """Workspace SSE event stream, persistent Work Studio sessions, diff proposals, and decisions."""
 from __future__ import annotations
 
+import base64
 import json
 import os
+from pathlib import Path
 from typing import Any, Iterator
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
@@ -13,8 +15,21 @@ import document_ingest
 from model_invoke import ModelCallError
 from scia_api import archive_bridge
 from scia_api.deps import AppRuntime, SessionContext, get_runtime, require_authenticated, require_editor
-from scia_api.model_gateway_v2 import ModelRoute
+from scia_api.model_gateway_v2 import (
+    MAX_IMAGE_BYTES,
+    SUPPORTED_IMAGE_MIMES,
+    ModelRoute,
+    normalize_message_images,
+)
 from scia_store.work_repo import ProposalConflictError, WorkSessionRepository
+
+_EXT_TO_IMAGE_MIME = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
 
 router = APIRouter(prefix="/api/v2", tags=["work"])
 
@@ -224,15 +239,30 @@ async def extract_workspace_attachment(
     if len(raw) > 15 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Attachment exceeds 15 MB limit")
 
-    content_type = (file.content_type or "").lower()
-    if content_type.startswith("image/"):
+    content_type = (file.content_type or "").split(";", 1)[0].strip().lower()
+    if content_type == "image/jpg":
+        content_type = "image/jpeg"
+    ext_mime = _EXT_TO_IMAGE_MIME.get(Path(filename).suffix.lower(), "")
+    if content_type.startswith("image/") or ext_mime:
+        resolved_mime = content_type if content_type in SUPPORTED_IMAGE_MIMES else ext_mime
+        if resolved_mime not in SUPPORTED_IMAGE_MIMES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported image format '{content_type or Path(filename).suffix}'. Use PNG, JPEG, WebP, or GIF.",
+            )
+        if len(raw) > MAX_IMAGE_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Image exceeds {MAX_IMAGE_BYTES // (1024 * 1024)} MB vision limit",
+            )
         return {
             "filename": filename,
             "kind": "image",
-            "mime_type": content_type,
+            "mime_type": resolved_mime,
             "bytes": len(raw),
+            "data_b64": base64.b64encode(raw).decode("ascii"),
             "preview": f"[Attached image: {filename} ({len(raw):,} bytes)]",
-            "text": f"[Attached image: {filename}, {content_type}, {len(raw):,} bytes]",
+            "text": f"[Attached image: {filename}, {resolved_mime}, {len(raw):,} bytes]",
         }
 
     text = ""
@@ -517,13 +547,31 @@ def work_stream(
             + "\n".join(snippet_lines)
             + "\n</attached_source>"
         )
+    turn_images_raw: list[dict[str, Any]] = []
     for fobj in body.attached_files[:6]:
         fname = str(fobj.get("filename") or "file")[:120]
+        if fobj.get("data_b64") and (fobj.get("kind") == "image" or str(fobj.get("mime_type") or "").startswith("image/")):
+            turn_images_raw.append(
+                {
+                    "filename": fname,
+                    "mime_type": fobj.get("mime_type") or "",
+                    "data_b64": fobj.get("data_b64") or "",
+                }
+            )
+            attachment_blocks.append(
+                f"<attached_image filename=\"{fname}\" mime_type=\"{fobj.get('mime_type', 'image')}\" />"
+            )
+            continue
         ftext = str(fobj.get("text") or fobj.get("preview") or "")[:6000]
         if ftext:
             attachment_blocks.append(
                 f"<attached_source type=\"file\" filename=\"{fname}\">\n{ftext}\n</attached_source>"
             )
+
+    try:
+        turn_images = normalize_message_images(turn_images_raw)
+    except ModelCallError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
 
     user_content = body.prompt
     if attachment_blocks:
@@ -532,7 +580,10 @@ def work_stream(
             + "\n\n".join(attachment_blocks)
             + f"\n\nUser request:\n{body.prompt}"
         )
-    messages.append({"role": "user", "content": user_content})
+    user_msg: dict[str, Any] = {"role": "user", "content": user_content}
+    if turn_images:
+        user_msg["images"] = turn_images
+    messages.append(user_msg)
 
     def generate() -> Iterator[str]:
         total_prompt = 0
@@ -540,6 +591,8 @@ def work_stream(
         total_cost = 0.0
         final_answer_parts: list[str] = []
         yield _sse("session", {"session_id": session_id})
+        if turn_images:
+            yield _sse("step", {"id": "vision", "label": f"Attached {len(turn_images)} image(s) for visual analysis", "status": "done"})
         if attachment_blocks:
             yield _sse("step", {"id": "attach", "label": f"Loaded {len(attachment_blocks)} attached source(s)", "status": "done"})
         try:

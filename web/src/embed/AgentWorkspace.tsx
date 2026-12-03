@@ -20,6 +20,8 @@ export interface WorkspaceBridgeHandle {
 interface AttachedFile {
   filename: string;
   kind: string;
+  mime_type?: string;
+  data_b64?: string;
   bytes: number;
   preview: string;
   text: string;
@@ -745,7 +747,14 @@ export const AgentWorkspace: React.FC<{
           workspace_path: workspacePath,
           seed_id: focusSeed?.seed_id || null,
           attached_conversation_ids: currentConvs.map((c) => c.conversation_id),
-          attached_files: currentFiles.map((f) => ({ filename: f.filename, text: f.text, preview: f.preview })),
+          attached_files: currentFiles.map((f) => ({
+            filename: f.filename,
+            kind: f.kind,
+            mime_type: f.mime_type,
+            data_b64: f.data_b64,
+            text: f.text,
+            preview: f.preview,
+          })),
         }),
       });
 
@@ -1054,7 +1063,16 @@ export const AgentWorkspace: React.FC<{
           ))}
           {attachedFiles.map((f, idx) => (
             <span key={`${f.filename}-${idx}`} className="aw-attached-chip">
-              <span>📎 {f.filename}</span>
+              {f.kind === "image" && f.data_b64 && f.mime_type ? (
+                <img
+                  className="aw-attached-thumb"
+                  src={`data:${f.mime_type};base64,${f.data_b64}`}
+                  alt={f.filename}
+                />
+              ) : (
+                <span aria-hidden="true">📎</span>
+              )}
+              <span>{f.filename}</span>
               <button
                 type="button"
                 aria-label={`Remove ${f.filename}`}
@@ -1074,14 +1092,25 @@ export const AgentWorkspace: React.FC<{
         value={prompt}
         placeholder={
           draggingOver
-            ? "Drop any file (PDF, DOCX, XLSX, JSON, Markdown, TXT, images) to attach…"
-            : "What should we work on? Ask, @ cite a source, or drop any document…"
+            ? "Drop any document or screenshot (PNG, JPG, WebP, GIF, PDF, DOCX, JSON…) to attach…"
+            : "What should we work on? Ask, @ cite a source, or drop/paste a document or screenshot…"
         }
         aria-label="Workspace prompt"
         onChange={(e) => {
           setPrompt(e.target.value);
           e.target.style.height = "auto";
           e.target.style.height = `${Math.min(e.target.scrollHeight, 180)}px`;
+        }}
+        onPaste={(e) => {
+          const items = Array.from(e.clipboardData?.items || []);
+          const imageFiles = items
+            .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+            .map((item) => item.getAsFile())
+            .filter((f): f is File => Boolean(f));
+          if (imageFiles.length > 0) {
+            e.preventDefault();
+            void handleFilesSelected(imageFiles);
+          }
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey) {
@@ -1097,7 +1126,7 @@ export const AgentWorkspace: React.FC<{
             ref={fileInputRef}
             type="file"
             multiple
-            accept=".json,.pdf,.docx,.xlsx,.xlsm,.html,.htm,.txt,.md,.rtf,.csv,.tsv,.zip,.xml,.log,.png,.jpg,.jpeg,.webp"
+            accept=".json,.pdf,.docx,.xlsx,.xlsm,.html,.htm,.txt,.md,.rtf,.csv,.tsv,.zip,.xml,.log,.png,.jpg,.jpeg,.webp,.gif,image/*"
             style={{ display: "none" }}
             onChange={(e) => {
               if (e.target.files?.length) {
@@ -1841,7 +1870,16 @@ export const AgentWorkspace: React.FC<{
                           ))}
                           {turn.attachedFiles?.map((f, idx) => (
                             <span key={`${f.filename}-${idx}`} className="aw-attached-chip">
-                              <span>📎 {f.filename}</span>
+                              {f.kind === "image" && f.data_b64 && f.mime_type ? (
+                                <img
+                                  className="aw-attached-thumb"
+                                  src={`data:${f.mime_type};base64,${f.data_b64}`}
+                                  alt={f.filename}
+                                />
+                              ) : (
+                                <span aria-hidden="true">📎</span>
+                              )}
+                              <span>{f.filename}</span>
                             </span>
                           ))}
                         </div>
