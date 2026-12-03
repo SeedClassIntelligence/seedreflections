@@ -545,12 +545,12 @@
     Seed-Class Intelligence Architecture
   </div>
   <h1>Your AI work is scattered.<br><span class="hl">Bring it back together.</span></h1>
-  <p class="hero-sub">Import years of AI conversations, documents, and project history into one workspace. Find buried ideas and decisions, verify them against the original source, and continue the work without starting over.</p>
+  <p class="hero-sub">Unify conversations, documents, and screenshots from ChatGPT, Claude, Gemini, Codex, and Cursor into one governed workspace. Correlate continuing SEEDS across AIs, compare how each model understood your idea, verify against verbatim evidence, and keep building without starting over.</p>
   <div class="hero-btns">
     <a href="auth.html?mode=signup" class="btn btn-green">Bring in my AI history</a>
     <a href="#demo-video" class="btn btn-outline" style="border-color:var(--cyan);color:var(--cyan);">See how it works →</a>
   </div>
-  <p class="hero-footnote">Exports, documents, pasted conversations, selected local sources, and authorized integrations</p>
+  <p class="hero-footnote">Exports, documents, pasted chats, screenshots, SeedBridge Anywhere CLI sync, MCP, and local OpenCode / Goose companions</p>
 </section>
 
 <!-- ── INTERACTIVE DEMO VIDEO ── -->
@@ -558,8 +558,8 @@
   <div class="section-inner" style="max-width:900px;">
     <div style="text-align:center;margin-bottom:36px;">
       <div class="eyebrow">See It In Action</div>
-      <h2 class="section-h2">From scattered conversations to <span class="hl">organized, evidence-backed work.</span></h2>
-      <p class="section-p" style="margin:12px auto 0;text-align:center;">The product flow: bring work in, review what matters, and continue inside the Workspace. The animation uses illustrative sample data.</p>
+      <h2 class="section-h2">From scattered AI threads to <span class="hl">correlated, evidence-backed work.</span></h2>
+      <p class="section-p" style="margin:12px auto 0;text-align:center;">Bring history in, correlate continuing SEEDS across models, review what matters, and continue in the AI Playground or CLI. The animation uses illustrative sample data.</p>
     </div>
 
     <!-- Demo Player -->
@@ -573,12 +573,12 @@
         <div class="demo-dot" style="background:#ff5f57"></div>
         <div class="demo-dot" style="background:#febc2e"></div>
         <div class="demo-dot" style="background:#28c840"></div>
-        <span class="demo-url">SeedReflections — Workspace</span>
+        <span class="demo-url">SeedReflections — AI Playground &amp; Idea Continuity</span>
         <div style="margin-left:auto;display:flex;gap:6px;align-items:center;">
           <button class="demo-control" onclick="toggleDemoPause()" id="demoPauseBtn" title="Pause/Play">⏸</button>
         </div>
       </div>
-      <!-- Scene container: mirrors the real Workspace → Library → review → artifact flow -->
+      <!-- Scene container: mirrors the real Workspace → Continuity → Review → Artifact flow -->
       <div class="demo-scenes" id="demoScenes">
         <div class="demo-scene active" data-scene="0">
           <div class="ds-label">STEP 1 — BRING IN YOUR WORK</div>
@@ -586,39 +586,39 @@
           <div class="ds-btn-row"><div class="ds-action-btn">＋ Add or connect source</div></div>
         </div>
         <div class="demo-scene" data-scene="1">
-          <div class="ds-label">STEP 2 — BUILD ONE SEARCHABLE LIBRARY</div>
+          <div class="ds-label">STEP 2 — CORRELATE CONTINUING SEEDS ACROSS AIs</div>
           <div class="ds-results">
-            <div class="ds-seed ds-seed-pop" style="animation-delay:0s;"><div class="ds-seed-icon">💬</div><div class="ds-seed-body"><div class="ds-seed-title">Product research conversations</div><div class="ds-seed-meta">ChatGPT export · 47 conversations · source preserved</div><div class="ds-seed-action">Searchable by title, message, platform, and project</div></div></div>
-            <div class="ds-seed ds-seed-pop" style="animation-delay:.15s;"><div class="ds-seed-icon">📄</div><div class="ds-seed-body"><div class="ds-seed-title">Launch planning documents</div><div class="ds-seed-meta">PDF and DOCX · normalized beside conversations</div><div class="ds-seed-action">Complete source remains available for inspection</div></div></div>
-            <div class="ds-seed ds-seed-pop" style="animation-delay:.3s;"><div class="ds-seed-icon">↻</div><div class="ds-seed-body"><div class="ds-seed-title">Selected local AI work</div><div class="ds-seed-meta">SeedBridge · read only · user-authorized scope</div><div class="ds-seed-action">Only changed eligible files synchronize</div></div></div>
+            <div class="ds-seed ds-seed-pop" style="animation-delay:0s;"><div class="ds-seed-icon">💬</div><div class="ds-seed-body"><div class="ds-seed-title">ChatGPT → Claude · Timeout handoff (1.5h)</div><div class="ds-seed-meta">Idea Continuity cluster · 3 platforms · 84% concept match</div><div class="ds-seed-action">Stitches interrupted conversations across ChatGPT, Claude, Gemini, and Codex</div></div></div>
+            <div class="ds-seed ds-seed-pop" style="animation-delay:.15s;"><div class="ds-seed-icon">📄</div><div class="ds-seed-body"><div class="ds-seed-title">Documents, exports &amp; pasted screenshots</div><div class="ds-seed-meta">JSON, PDF, DOCX, XLSX, Markdown &amp; Multimodal Image Vision</div><div class="ds-seed-action">Drop files or paste screenshots (Ctrl+V) directly into the Workspace</div></div></div>
+            <div class="ds-seed ds-seed-pop" style="animation-delay:.3s;"><div class="ds-seed-icon">↻</div><div class="ds-seed-body"><div class="ds-seed-title">SeedBridge Anywhere CLI sync</div><div class="ds-seed-meta">Read-only · OS-protected token · SHA-256 deduplicated</div><div class="ds-seed-action">Stream local Codex, Claude Code &amp; Cursor folders to local or hosted workspaces</div></div></div>
           </div>
         </div>
         <div class="demo-scene" data-scene="2">
-          <div class="ds-label">STEP 3 — REVIEW WHAT THE SYSTEM FOUND</div>
+          <div class="ds-label">STEP 3 — COMPARE PERSPECTIVES &amp; REVIEW EVIDENCE</div>
           <div class="ds-drift-timeline"><div class="ds-drift-line"></div>
-            <div class="ds-drift-node ds-drift-pop" style="animation-delay:0s;"><div class="ds-drift-dot green"></div><div class="ds-drift-info"><div class="ds-drift-time">CANDIDATE IDEA</div><div class="ds-drift-text">Create a provider-neutral archive for AI work.</div></div></div>
-            <div class="ds-drift-node ds-drift-pop" style="animation-delay:.2s;"><div class="ds-drift-dot green"></div><div class="ds-drift-info"><div class="ds-drift-time">SOURCE EVIDENCE</div><div class="ds-drift-text">Claude · “Architecture planning” · message 18</div></div></div>
-            <div class="ds-drift-node ds-drift-pop" style="animation-delay:.4s;"><div class="ds-drift-dot amber"></div><div class="ds-drift-info"><div class="ds-drift-time">YOUR DECISION</div><div class="ds-drift-text">Accept · Defer · Reject · Inspect evidence</div></div></div>
-            <div class="ds-drift-node ds-drift-pop" style="animation-delay:.6s;"><div class="ds-drift-dot green"></div><div class="ds-drift-info"><div class="ds-drift-time">CONFIRMED PROJECT MEMORY</div><div class="ds-drift-text">Only reviewed findings become durable workspace knowledge.</div></div></div>
+            <div class="ds-drift-node ds-drift-pop" style="animation-delay:0s;"><div class="ds-drift-dot green"></div><div class="ds-drift-info"><div class="ds-drift-time">CONSISTENT CORE</div><div class="ds-drift-text">ChatGPT #4 &amp; Gemini #9 agreed on read-only SHA-256 local sync.</div></div></div>
+            <div class="ds-drift-node ds-drift-pop" style="animation-delay:.2s;"><div class="ds-drift-dot amber"></div><div class="ds-drift-info"><div class="ds-drift-time">MODEL DIVERGENCE</div><div class="ds-drift-text">Claude #18 flagged OS DPAPI token encryption and symlink escape guards.</div></div></div>
+            <div class="ds-drift-node ds-drift-pop" style="animation-delay:.4s;"><div class="ds-drift-dot green"></div><div class="ds-drift-info"><div class="ds-drift-time">YOUR DECISION</div><div class="ds-drift-text">Accept · Defer · Reject · Confirm as Continuing Seed</div></div></div>
+            <div class="ds-drift-node ds-drift-pop" style="animation-delay:.6s;"><div class="ds-drift-dot green"></div><div class="ds-drift-info"><div class="ds-drift-time">CONFIRMED PROJECT MEMORY</div><div class="ds-drift-text">Machine synthesis stays a proposal until you review the verbatim source.</div></div></div>
           </div>
         </div>
         <div class="demo-scene" data-scene="3">
-          <div class="ds-label">STEP 4 — CONTINUE INSIDE THE WORKSPACE</div>
+          <div class="ds-label">STEP 4 — CONTINUE IN THE AI PLAYGROUND OR CLI</div>
           <div class="ds-stamp">
-            <div class="ds-stamp-header">WORK ARTIFACT CREATED</div>
-            <div class="ds-stamp-row"><span class="ds-stamp-k">Artifact:</span><span class="ds-stamp-v" style="color:var(--green);font-weight:700;">Launch plan</span></div>
-            <div class="ds-stamp-row"><span class="ds-stamp-k">Status:</span><span class="ds-stamp-v">Active</span></div>
-            <div class="ds-stamp-row"><span class="ds-stamp-k">Linked:</span><span class="ds-stamp-v">3 conversations · 2 ideas</span></div>
-            <div class="ds-stamp-row"><span class="ds-stamp-k">Evidence:</span><span class="ds-stamp-v">Available on demand</span></div>
-            <div class="ds-stamp-row"><span class="ds-stamp-k">Version:</span><span class="ds-stamp-v">Saved to workspace history</span></div>
-            <div class="ds-stamp-row"><span class="ds-stamp-k">Export:</span><span class="ds-stamp-v">Markdown or focused context</span></div>
-            <div class="ds-stamp-footer">Continue the work without starting over.</div>
+            <div class="ds-stamp-header">RECOVERED SEED ARTIFACT · DELIVERABLE CANVAS</div>
+            <div class="ds-stamp-row"><span class="ds-stamp-k">Artifact:</span><span class="ds-stamp-v" style="color:var(--green);font-weight:700;">Recovered Seed: Launch Architecture</span></div>
+            <div class="ds-stamp-row"><span class="ds-stamp-k">Model Mode:</span><span class="ds-stamp-v">SeedReflections AI or your own encrypted key</span></div>
+            <div class="ds-stamp-row"><span class="ds-stamp-k">Linked:</span><span class="ds-stamp-v">ChatGPT · Claude · Gemini · verbatim ordinals</span></div>
+            <div class="ds-stamp-row"><span class="ds-stamp-k">Revisions:</span><span class="ds-stamp-v">Line-by-line diff review with stale-edit protection</span></div>
+            <div class="ds-stamp-row"><span class="ds-stamp-k">Provenance:</span><span class="ds-stamp-v">Cryptographic SHA-256 Seed Signature</span></div>
+            <div class="ds-stamp-row"><span class="ds-stamp-k">Run Anywhere:</span><span class="ds-stamp-v">Browser UI · seedreflections CLI · OpenCode / Goose · MCP</span></div>
+            <div class="ds-stamp-footer">What SEEDS do we recover today? Continue without starting over.</div>
           </div>
         </div>
       </div>
       <div class="demo-steps">
         <button class="demo-step active" onclick="goToScene(0)"><span>1</span> Connect</button>
-        <button class="demo-step" onclick="goToScene(1)"><span>2</span> Organize</button>
+        <button class="demo-step" onclick="goToScene(1)"><span>2</span> Correlate</button>
         <button class="demo-step" onclick="goToScene(2)"><span>3</span> Review</button>
         <button class="demo-step" onclick="goToScene(3)"><span>4</span> Continue</button>
       </div>
@@ -778,7 +778,7 @@
   let progressTimer = null;
   let progressStart = 0;
 
-  const typingText = `ADD OR CONNECT\n\n▣ Upload export or document\n  JSON · PDF · DOCX · TXT · ZIP and more\n\n▣ Paste a conversation\n  Bring in one thread without an export\n\n▣ SeedBridge\n  Preview and authorize a selected local source\n\n▣ Connect API\n  Create a scoped, revocable delivery connection`;
+  const typingText = `ADD OR CONNECT\n\n▣ Upload export, document, or screenshot\n  JSON · PDF · DOCX · XLSX · TXT · ZIP · PNG / JPG / WebP\n\n▣ SeedBridge Anywhere CLI\n  seedreflections seedbridge connect codex --authorize && watch\n\n▣ Paste notes or Ctrl+V screenshots\n  Drop context straight into the streaming AI Playground\n\n▣ Connect API, Google Drive, GitHub, or MCP\n  Scoped, revocable connections with explicit consent`;
 
   function typeText() {
     const el = document.getElementById('dsTyping');
@@ -856,51 +856,52 @@
 
 <!-- ── PLATFORM ROW ── -->
 <div class="platforms">
-  <div class="platforms-label">Bring work in from the AI systems and tools you already use</div>
+  <div class="platforms-label">Unify work from the AI assistants, agents, and documents you already use</div>
   <div class="platforms-row">
     <div class="platform-item"><span class="platform-icon">💬</span> ChatGPT</div>
     <div class="platform-item"><span class="platform-icon">🤖</span> Claude</div>
     <div class="platform-item"><span class="platform-icon">✨</span> Gemini</div>
     <div class="platform-item"><span class="platform-icon">⌘</span> Codex</div>
     <div class="platform-item"><span class="platform-icon">↻</span> Cursor</div>
-    <div class="platform-item"><span class="platform-icon">📄</span> Documents</div>
-    <div class="platform-item"><span class="platform-icon">+</span> Authorized adapters</div>
+    <div class="platform-item"><span class="platform-icon">⚡</span> OpenCode &amp; Goose</div>
+    <div class="platform-item"><span class="platform-icon">&gt;_</span> CLI &amp; MCP</div>
+    <div class="platform-item"><span class="platform-icon">📄</span> Docs &amp; Images</div>
   </div>
 </div>
 
 <!-- ── PROOF STRIP ── -->
 <div class="proof">
-  <div class="proof-item"><div class="proof-num">1</div><div class="proof-label">workspace for conversations, sources, and artifacts</div></div>
-  <div class="proof-item"><div class="proof-num">4</div><div class="proof-label">ways to add work: upload, paste, bridge, or connect</div></div>
-  <div class="proof-item"><div class="proof-num">Linked</div><div class="proof-label">reviewed findings point back to their source evidence</div></div>
-  <div class="proof-item"><div class="proof-num">You</div><div class="proof-label">decide what becomes durable project memory</div></div>
+  <div class="proof-item"><div class="proof-num">1</div><div class="proof-label">AI Playground for history, vision, artifacts, and continuity</div></div>
+  <div class="proof-item"><div class="proof-num">Cross-AI</div><div class="proof-label">correlates evolving SEEDS and timeout handoffs across models</div></div>
+  <div class="proof-item"><div class="proof-num">CLI + Web</div><div class="proof-label">SeedBridge Anywhere syncs local folders to local or hosted servers</div></div>
+  <div class="proof-item"><div class="proof-num">You</div><div class="proof-label">review every finding, diff, and companion action before it sticks</div></div>
 </div>
-<div style="text-align:center;padding:8px 5%;font-size:11px;color:var(--text3)">No universal cloud-history claim: access depends on exports, user-authorized local sources, or a permitted integration.</div>
+<div style="text-align:center;padding:8px 5%;font-size:11px;color:var(--text3)">No universal cloud-history claim: access depends on exports, user-authorized SeedBridge local folders, or a permitted integration.</div>
 
 <!-- ── FEATURE 1: CONVERSATION RECOVERY ── -->
 <section class="section" style="background:var(--bg)">
   <div class="section-inner">
     <div class="split">
       <div>
-        <div class="eyebrow">Bring In Your Work</div>
+        <div class="eyebrow">Bring In Your Work · SeedBridge Anywhere</div>
         <h2 class="section-h2">One archive for work that lives<br><span class="hl">across too many places.</span></h2>
-        <p class="section-p">Start with one conversation or years of exported history. SeedReflections normalizes supported exports, documents, pasted content, selected local AI-work folders, and authorized integration deliveries into one readable Library.</p>
+        <p class="section-p">Start with a single pasted thread, a screenshot, or years of exported AI history. SeedReflections normalizes platform exports, documents, and read-only SeedBridge folders into one searchable Library—locally or synced straight to your hosted workspace.</p>
         <div style="margin-top:32px;display:flex;flex-direction:column;gap:12px">
           <div style="display:flex;align-items:flex-start;gap:12px;font-size:14px;color:var(--text2)">
             <span style="color:var(--green);font-size:16px;flex-shrink:0">✓</span>
-            Upload AI exports, JSON, PDFs, documents, transcripts, and supported archives
+            Import ChatGPT, Claude, and Gemini exports, JSON, PDF, DOCX, XLSX, Markdown, and ZIP archives
           </div>
           <div style="display:flex;align-items:flex-start;gap:12px;font-size:14px;color:var(--text2)">
             <span style="color:var(--green);font-size:16px;flex-shrink:0">✓</span>
-            Paste a single conversation when you do not need a full archive import
+            Drag-and-drop or Ctrl+V paste screenshots directly into the Workspace for Multimodal Image Vision
           </div>
           <div style="display:flex;align-items:flex-start;gap:12px;font-size:14px;color:var(--text2)">
             <span style="color:var(--green);font-size:16px;flex-shrink:0">✓</span>
-            Use SeedBridge for read-only synchronization from a user-selected local source
+            Run <strong>SeedBridge Anywhere</strong> (<code style="font-size:12px;color:var(--green)">seedreflections seedbridge watch</code>) for read-only, DPAPI-encrypted sync from Codex, Claude Code, Claude Cowork, and Cursor
           </div>
           <div style="display:flex;align-items:flex-start;gap:12px;font-size:14px;color:var(--text2)">
             <span style="color:var(--green);font-size:16px;flex-shrink:0">✓</span>
-            Create a scoped connection for a permitted agent, automation, plugin, or adapter
+            Connect Google Drive, GitHub, scoped API tokens, or external AI agents via MCP &amp; CLI
           </div>
         </div>
         <div style="margin-top:32px">
@@ -918,34 +919,34 @@
           <div class="demo-body">
             <div style="font-size:10px;color:var(--text3);letter-spacing:.06em;text-transform:uppercase;font-weight:600">Choose how this source enters your workspace</div>
             <div class="conv-msg">
-              <div class="conv-role">UPLOAD EXPORT OR DOCUMENT</div>
-              <div class="conv-text">Import JSON, PDF, DOCX, TXT, ZIP, and other supported source formats.</div>
+              <div class="conv-role">UPLOAD EXPORT, DOCUMENT, OR IMAGE</div>
+              <div class="conv-text">Import JSON, PDF, DOCX, XLSX, TXT, ZIP, or paste screenshots (PNG, JPG, WebP, GIF) directly.</div>
             </div>
-            <div style="font-size:10px;color:var(--text3);margin:-4px 0;text-align:center">or connect a continuing source</div>
+            <div style="font-size:10px;color:var(--text3);margin:-4px 0;text-align:center">or stream continuously from your machine</div>
             <div style="background:rgba(210,153,34,.07);border:1px solid rgba(210,153,34,.2);border-radius:8px;padding:10px 12px">
-              <div style="font-size:10px;font-weight:700;color:var(--amber);margin-bottom:4px">SEEDBRIDGE</div>
-              <div style="font-size:11px;color:var(--text3)">Preview and authorize a specific local AI-work folder. Read only; selected scope only.</div>
+              <div style="font-size:10px;font-weight:700;color:var(--amber);margin-bottom:4px">SEEDBRIDGE ANYWHERE (CLI-TO-CLOUD)</div>
+              <div style="font-size:11px;color:var(--text3)">Explicit consent required. Read-only SHA-256 sync with live SSE updates to your open Workspace.</div>
             </div>
             <div style="font-size:11px;font-weight:700;color:var(--text);margin-bottom:-4px">Every path enters the same governed archive:</div>
             <div class="seed-found">
               
               <div>
                 <div class="seed-title">Source preserved</div>
-                <div class="seed-desc">Platform, file, conversation, message, and import context stay traceable.</div>
+                <div class="seed-desc">Platform, file, conversation, message ordinal, and import context stay traceable.</div>
               </div>
             </div>
             <div class="seed-found">
               
               <div>
                 <div class="seed-title">Duplicates reconciled</div>
-                <div class="seed-desc">Updated and repeated imports do not silently multiply the same evidence.</div>
+                <div class="seed-desc">SHA-256 content digests skip unchanged files and never silently multiply evidence.</div>
               </div>
             </div>
             <div class="seed-found">
               
               <div>
-                <div class="seed-title">Ready for review</div>
-                <div class="seed-desc">Readable conversations and documents become available in the Library.</div>
+                <div class="seed-title">Immediately @-mentionable</div>
+                <div class="seed-desc">Every synced chat or document is ready to cite inside the AI Playground and Idea Continuity.</div>
               </div>
             </div>
           </div>
@@ -956,101 +957,101 @@
 </section>
 
 
-<!-- ── FEATURE 4: CROSS-PLATFORM TRACKING ── -->
+<!-- ── FEATURE 4: CROSS-PLATFORM IDEA CONTINUITY & REVIEW ── -->
 <section class="section" style="background:var(--bg-card);border-top:1px solid var(--border);border-bottom:1px solid var(--border)">
   <div class="section-inner">
     <div style="text-align:center;margin-bottom:48px">
-      <div class="eyebrow">Library + Human Review</div>
-      <h2 class="section-h2">The system can identify possibilities.<br><span class="hl">You decide what becomes truth.</span></h2>
-      <p class="section-p" style="margin:12px auto 0;text-align:center">Read complete conversations, search across supported sources, inspect evidence, and decide which findings become durable project memory.</p>
+      <div class="eyebrow">Cross-AI Idea Continuity + Human Review</div>
+      <h2 class="section-h2">Hit a limit in one AI, continue in another.<br><span class="hl">Keep one unbroken Seed.</span></h2>
+      <p class="section-p" style="margin:12px auto 0;text-align:center">Correlate evolving ideas across ChatGPT, Claude, Gemini, and Codex—compare where models agreed or diverged with verbatim citations, and decide what becomes confirmed project memory.</p>
     </div>
     <div class="cards-grid">
       <div class="fcard fcard-accent-green">
-        <div class="fcard-icon">🗂️</div>
-        <h3>Readable Library</h3>
-        <p>Raw exports become searchable conversations and source records without discarding where the material came from.</p>
+        <div class="fcard-icon">⇄</div>
+        <h3>Cross-AI Idea Continuity</h3>
+        <p>Detects related conversations and timeout handoffs across providers, surfaces side-by-side model perspectives, and lets you confirm them into one continuing Seed.</p>
       </div>
       <div class="fcard fcard-accent-blue">
-        <div class="fcard-icon">🔄</div>
-        <h3>Evidence-Linked Findings</h3>
-        <p>Candidate ideas, decisions, tasks, constraints, and drift remain linked to the original message or document evidence.</p>
+        <div class="fcard-icon">✦</div>
+        <h3>Streaming AI Playground</h3>
+        <p>Full-screen Workspace with Dark &amp; Light modes, @-source mentions, Ctrl+V Multimodal Vision, and a slide-open Deliverable Canvas with live diff review.</p>
       </div>
       <div class="fcard fcard-accent-purple">
-        <div class="fcard-icon">📈</div>
-        <h3>Human Review</h3>
-        <p>Accept, defer, reject, or inspect a finding. Machine interpretation never silently becomes user authority.</p>
+        <div class="fcard-icon">✓</div>
+        <h3>Human Review First</h3>
+        <p>Accept, defer, reject, or inspect every extracted finding, artifact diff, and local companion permission card. Nothing becomes truth without you.</p>
       </div>
       <div class="fcard fcard-accent-amber">
-        <div class="fcard-icon">🔍</div>
-        <h3>Focused Continuity</h3>
-        <p>Build a focused context package or export a work artifact without moving the entire archive into another AI session.</p>
+        <div class="fcard-icon">&gt;_</div>
+        <h3>Agent-Native CLI &amp; Companions</h3>
+        <p>Drive your entire workspace from the <code style="font-size:12px;color:var(--green)">seedreflections</code> CLI (<code style="font-size:12px">--json</code> + REPL), MCP server, or paired OpenCode (MIT) &amp; Goose (Apache-2.0) local runtimes.</p>
       </div>
     </div>
     <div style="margin-top:40px;background:var(--bg-surface);border:1px solid var(--border);border-radius:14px;padding:24px">
-      <div style="font-size:12px;font-weight:700;color:var(--text3);letter-spacing:.06em;text-transform:uppercase;margin-bottom:16px">Library source coverage — based on what you actually imported</div>
+      <div style="font-size:12px;font-weight:700;color:var(--text3);letter-spacing:.06em;text-transform:uppercase;margin-bottom:16px">Cross-AI coverage — dynamically reported from what you actually imported</div>
       <div style="display:flex;flex-direction:column;gap:10px">
         <div class="platform-row">
           <div class="platform-avatar" style="background:rgba(16,163,127,.15)">💬</div>
           <div class="plat-info">
-            <div class="plat-name">ChatGPT</div>
-            <div class="plat-meta">Export imported · conversations and messages indexed</div>
+            <div class="plat-name">ChatGPT &amp; Codex</div>
+            <div class="plat-meta">Exports &amp; local Codex sessions indexed with full message ordinals</div>
           </div>
           <div class="plat-seeds">Source preserved</div>
         </div>
         <div class="platform-row">
           <div class="platform-avatar" style="background:rgba(188,140,255,.15)">🤖</div>
           <div class="plat-info">
-            <div class="plat-name">Claude</div>
-            <div class="plat-meta">Document and conversation evidence available</div>
+            <div class="plat-name">Claude, Claude Code &amp; Cowork</div>
+            <div class="plat-meta">Conversation exports and SeedBridge local folders correlated beside other AIs</div>
           </div>
-          <div class="plat-seeds">Reviewable</div>
+          <div class="plat-seeds">Continuity ready</div>
         </div>
         <div class="platform-row">
           <div class="platform-avatar" style="background:rgba(66,133,244,.15)">✨</div>
           <div class="plat-info">
-            <div class="plat-name">Gemini</div>
-            <div class="plat-meta">Represented only when this workspace contains Gemini material</div>
+            <div class="plat-name">Gemini &amp; Documents</div>
+            <div class="plat-meta">Represented dynamically when your workspace contains Gemini exports, docs, or screenshots</div>
           </div>
           <div class="plat-seeds">Dynamic coverage</div>
         </div>
       </div>
       <div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between">
-        <div style="font-size:13px;color:var(--text3)">Overview reports <strong style="color:var(--text)">the sources actually present</strong> in your workspace.</div>
-        <a href="/consumer" class="btn btn-green btn-sm">Explore the Library</a>
+        <div style="font-size:13px;color:var(--text3)">Overview reports <strong style="color:var(--text)">only the sources actually present</strong> in your workspace.</div>
+        <a href="/consumer" class="btn btn-green btn-sm">Explore Idea Continuity</a>
       </div>
     </div>
 </section>
 
-<!-- ── FEATURE 5: PROVENANCE ── -->
+<!-- ── FEATURE 5: PROVENANCE & MODEL CHOICE ── -->
 <section class="section" style="background:var(--bg)">
   <div class="section-inner">
     <div class="split">
       <div>
-        <div class="eyebrow">Evidence + User Control</div>
-        <h2 class="section-h2">An interpretation is only useful<br><span class="hl">when you can inspect its source.</span></h2>
-        <p class="section-p">SeedReflections preserves the evidence behind its findings. You can inspect the original conversation or document, review how a finding was interpreted, and decide whether it belongs in your project memory.</p>
+        <div class="eyebrow">Evidence + Governance + Model Choice</div>
+        <h2 class="section-h2">Your models. Your keys.<br><span class="hl">Every claim inspectable.</span></h2>
+        <p class="section-p">Start immediately with <strong>SeedReflections AI</strong> (no API key required), or switch anytime to <strong>Use my own model account</strong> with your own encrypted Claude, Gemini, or OpenAI key—or run privately on local Ollama. Your archive, reviews, and artifacts always stay in one governed place.</p>
         
         <div style="margin-top:32px;display:flex;flex-direction:column;gap:12px">
           <div style="display:flex;align-items:flex-start;gap:12px;font-size:14px;color:var(--text2)">
             <span style="color:var(--green);font-size:16px;flex-shrink:0">✓</span>
-            Original conversation, message, platform, file, and import context remain traceable.
+            Strict key isolation: platform allowances and your encrypted personal keys never mix.
           </div>
           <div style="display:flex;align-items:flex-start;gap:12px;font-size:14px;color:var(--text2)">
             <span style="color:var(--green);font-size:16px;flex-shrink:0">✓</span>
-            SeedBridge is read only, scoped by the user, and synchronizes only eligible changed files.
+            Cryptographic <strong>Seed Signature</strong> binds exact SHA-256 artifact digests and flags post-signature edits.
           </div>
           <div style="display:flex;align-items:flex-start;gap:12px;font-size:14px;color:var(--text2)">
             <span style="color:var(--green);font-size:16px;flex-shrink:0">✓</span>
-            Integration connections are scoped, displayed once, stored as digests, and revocable.
+            OpenCode &amp; Goose local companions enforce scoped permissions with explicit approval cards.
           </div>
         </div>
 
         <div style="margin-top:24px;padding:16px;background:var(--bg-surface);border:1px solid var(--border);border-radius:10px;font-size:13px;color:var(--text2)">
-          <div style="font-weight:700;color:var(--text);margin-bottom:8px">What this means for you:</div>
+          <div style="font-weight:700;color:var(--text);margin-bottom:8px">Built-in safeguards:</div>
           <div style="display:flex;gap:16px;flex-wrap:wrap">
-            <span style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">✓</span> Human review</span>
-            <span style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">✓</span> Evidence lineage</span>
-            <span style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">✓</span> Verified backup and restore</span>
+            <span style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">✓</span> Human review &amp; 409 diff guard</span>
+            <span style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">✓</span> SHA-256 Seed Signature</span>
+            <span style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">✓</span> Verified backup &amp; restore</span>
           </div>
         </div>
       </div>
@@ -1060,30 +1061,30 @@
            <div class="sig-receipt-header">
              <div class="sig-receipt-title">
                <span class="sig-receipt-dot"></span>
-               EVIDENCE RECORD
+               CONTINUITY &amp; EVIDENCE RECORD
              </div>
              <div style="color:var(--text3);font-size:10px;">REVIEWABLE</div>
            </div>
            
            <div class="sig-receipt-row">
-             <span class="sig-receipt-label">Finding</span>
+             <span class="sig-receipt-label">Recovered Seed</span>
              <span class="sig-receipt-val" style="color:var(--purple);font-weight:700;">Provider-neutral archive</span>
            </div>
            <div class="sig-receipt-row">
-             <span class="sig-receipt-label">Source</span>
-             <span class="sig-receipt-val" style="color:var(--text);font-weight:600;">Architecture planning</span>
+             <span class="sig-receipt-label">Correlated AIs</span>
+             <span class="sig-receipt-val" style="color:var(--text);font-weight:600;">ChatGPT · Claude · Gemini</span>
            </div>
            <div class="sig-receipt-row">
-             <span class="sig-receipt-label">Location</span>
-             <span class="sig-receipt-val">Claude · message 18</span>
+             <span class="sig-receipt-label">Citations</span>
+             <span class="sig-receipt-val">ChatGPT #4 · Claude #18 · Gemini #9</span>
            </div>
            <div class="sig-receipt-row">
              <span class="sig-receipt-label">Review</span>
-             <span class="sig-receipt-val" style="color:var(--green)">Accepted by workspace owner</span>
+             <span class="sig-receipt-val" style="color:var(--green)">Confirmed by workspace owner</span>
            </div>
            <div class="sig-receipt-row">
-             <span class="sig-receipt-label">Source digest</span>
-             <span class="sig-receipt-val" style="color:var(--green)">Verified on import</span>
+             <span class="sig-receipt-label">Seed Signature</span>
+             <span class="sig-receipt-val" style="color:var(--green)">SHA-256 digest bound</span>
            </div>
            <div class="sig-receipt-row">
              <span class="sig-receipt-label">Project link</span>
@@ -1091,13 +1092,13 @@
            </div>
            
            <div class="sig-receipt-footer">
-             <span>Source evidence remains available on demand</span>
+             <span>Verbatim source evidence remains inspectable on demand</span>
            </div>
          </div>
          
          <div style="text-align:center;padding:10px 20px;">
            <div style="font-size:16px;font-weight:800;color:var(--green);line-height:1.4">
-             Explicit ideas are flagged for review.<br>
+             AI proposes connections and drafts.<br>
              <span style="color:var(--text);font-size:14px;font-weight:600;">You decide what becomes durable project memory.</span>
            </div>
          </div>
@@ -1110,22 +1111,22 @@
 <section class="section">
   <div class="section-inner" style="text-align:center">
     <div class="eyebrow">How It Works</div>
-    <h2 class="section-h2">Three surfaces. <span class="hl">One continuous way of working.</span></h2>
+    <h2 class="section-h2">One unified platform. <span class="hl">Work in the browser or terminal.</span></h2>
     <div class="how-steps">
       <div class="how-step">
         <div class="how-num">1</div>
-        <h3>Workspace</h3>
-        <p>Add or connect sources, ask questions, focus a project, and continue work as plans, briefs, reports, task sets, and notes.</p>
+        <h3>AI Playground &amp; Continuity</h3>
+        <p>Ask across your archive, paste screenshots, correlate SEEDS across ChatGPT, Claude, Gemini &amp; Codex, and draft versioned artifacts with diff review.</p>
       </div>
       <div class="how-step">
         <div class="how-num">2</div>
-        <h3>Library</h3>
-        <p>Read and search conversations, review ideas and decisions, inspect sources, and keep every interpretation tied to evidence.</p>
+        <h3>Library &amp; Human Review</h3>
+        <p>Search every imported conversation and document, inspect verbatim message citations, and accept, defer, or reject candidate findings.</p>
       </div>
       <div class="how-step">
         <div class="how-num">3</div>
-        <h3>Overview</h3>
-        <p>Understand archive size, recovery progress, source coverage, represented platforms, synchronization, and account status.</p>
+        <h3>SeedBridge, CLI &amp; Companions</h3>
+        <p>Stream local AI folders with SeedBridge Anywhere, script workflows via the agent-native CLI or MCP, and pair OpenCode or Goose with permission cards.</p>
       </div>
     </div>
     <div style="margin-top:48px">
@@ -1140,27 +1141,27 @@
 <section class="social-section">
   <div class="section-inner" style="text-align:center">
     <div class="eyebrow">Continue the Work</div>
-    <h2 class="section-h2" style="margin-bottom:0">Recovery is only valuable when it becomes <span class="hl">usable work.</span></h2>
+    <h2 class="section-h2" style="margin-bottom:0">Whatever your agent can do at home, <span class="hl">do it anywhere.</span></h2>
     <div class="testimonials">
       <div class="tcard">
-        <div class="tcard-quote">Create a plan, brief, report, task set, or note directly from the conversations and findings you selected.</div>
+        <div class="tcard-quote">Draft plans, briefs, reports, and task sets in the slide-open Deliverable Canvas with line-by-line diff proposals, version history, and Seed Signature binding.</div>
         <div class="tcard-author">
           <div class="tcard-avatar">▤</div>
-          <div><div class="tcard-name">Durable artifacts</div><div class="tcard-meta">Draft · active · complete · archived</div></div>
+          <div><div class="tcard-name">Deliverable Canvas</div><div class="tcard-meta">Preview · Edit · Diff · Source · Continuity</div></div>
         </div>
       </div>
       <div class="tcard">
-        <div class="tcard-quote">Link artifacts to conversations, ideas, and projects so the work retains the context that produced it.</div>
+        <div class="tcard-quote">Use SeedReflections AI right away or connect your own encrypted Gemini, Claude, OpenAI, or local Ollama models—keeping every project and citation in one place.</div>
         <div class="tcard-author">
-          <div class="tcard-avatar">↔</div>
-          <div><div class="tcard-name">Connected context</div><div class="tcard-meta">Evidence available without cluttering the work surface</div></div>
+          <div class="tcard-avatar">⇄</div>
+          <div><div class="tcard-name">Model Freedom</div><div class="tcard-meta">SeedReflections AI or your own model account</div></div>
         </div>
       </div>
       <div class="tcard">
-        <div class="tcard-quote">Export Markdown or build a focused context package for another AI session without handing over your entire archive.</div>
+        <div class="tcard-quote">Use the <code style="font-size:12px">seedreflections</code> CLI, MCP endpoint, or OpenCode &amp; Goose local companions so every agent shares the same governed memory.</div>
         <div class="tcard-author">
-          <div class="tcard-avatar">⇧</div>
-          <div><div class="tcard-name">Portable continuity</div><div class="tcard-meta">Take only the context the next session needs</div></div>
+          <div class="tcard-avatar">&gt;_</div>
+          <div><div class="tcard-name">Agent-Native Anywhere</div><div class="tcard-meta">CLI --json · REPL · MCP · OpenCode &amp; Goose</div></div>
         </div>
       </div>
     </div>
@@ -1178,13 +1179,13 @@
     <div class="pcard">
       <div class="pcard-label">Free Plan</div>
       <div class="pcard-price">$0</div>
-      <div class="pcard-tagline">Explore the real Workspace and begin organizing your AI history.</div>
+      <div class="pcard-tagline">Explore the AI Playground, Idea Continuity, and SeedBridge Anywhere.</div>
       <ul class="pcard-features">
         <li>50 reflections / month</li>
-        <li>20 seeds capacity</li>
-        <li>Workspace, Library, and Overview</li>
-        <li>Upload and paste supported sources</li>
-        <li>Prompt tools and focused handoffs</li>
+        <li>20 confirmed seeds capacity</li>
+        <li>Streaming AI Playground (Dark &amp; Light)</li>
+        <li>Cross-AI Idea Continuity &amp; Multimodal Vision</li>
+        <li>SeedBridge Anywhere CLI &amp; Prompt Engine</li>
         <li class="dim">Unlimited seeds</li>
         <li class="dim">More than 50 monthly reflections</li>
       </ul>
@@ -1195,15 +1196,15 @@
       <div class="pcard-popular">Higher capacity</div>
       <div class="pcard-label">Pro Tier</div>
       <div class="pcard-price">$9<sub>/mo</sub></div>
-      <div class="pcard-tagline">More room to build durable project memory.</div>
+      <div class="pcard-tagline">More room to build durable, multi-AI project memory.</div>
       <ul class="pcard-features">
         <li>Everything in Free</li>
         <li>250 reflections / month</li>
-        <li>Unlimited seeds</li>
-        <li>Workspace artifacts and version history</li>
-        <li>Evidence-linked Library</li>
-        <li>Dynamic source coverage</li>
-        <li>Focused context and Markdown export</li>
+        <li>Unlimited confirmed seeds</li>
+        <li>Deliverable Canvas, diff proposals &amp; versions</li>
+        <li>Evidence-linked Library &amp; Seed Signature</li>
+        <li>Dynamic Cross-AI source coverage</li>
+        <li>Focused handoffs &amp; Markdown export</li>
       </ul>
       <span class="pcard-btn" id="pro-checkout" aria-disabled="true">Paid checkout coming soon</span>
     </div>
@@ -1211,13 +1212,13 @@
     <div class="pcard">
       <div class="pcard-label">Master Tier</div>
       <div class="pcard-price">$20<sub>/mo</sub></div>
-      <div class="pcard-tagline">The highest current application quota for sustained use.</div>
+      <div class="pcard-tagline">The highest current application quota for sustained multi-agent work.</div>
       <ul class="pcard-features">
         <li>Everything in Pro</li>
         <li>Unlimited reflections</li>
         <li>Unlimited confirmed seeds</li>
-        <li>Workspace, Library, and Overview</li>
-        <li>Artifacts, evidence, and focused exports</li>
+        <li>Full Workspace, Continuity, CLI &amp; MCP access</li>
+        <li>Artifacts, evidence lineage &amp; verified backups</li>
         <li>Subject to infrastructure and safety limits</li>
       </ul>
       <span class="pcard-btn" id="master-checkout" aria-disabled="true">Paid checkout coming soon</span>
