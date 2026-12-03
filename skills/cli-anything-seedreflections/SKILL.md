@@ -62,6 +62,11 @@ seedreflections --json work sessions
 seedreflections --json work proposal <proposal_id> accept
 seedreflections --json work decisions
 
+# Cross-AI Idea Continuity (correlate ChatGPT, Claude, Gemini & Codex SEEDS)
+seedreflections --json continuity clusters --cross-platform
+seedreflections --json continuity compare <conv_id_1> <conv_id_2> --synthesize
+seedreflections --json continuity confirm --title "Recovered Seed" --conv <conv_id_1> --conv <conv_id_2>
+
 # Local Companion Runtimes (OpenCode [MIT] & Goose [Apache-2.0])
 seedreflections --json companion runners
 seedreflections --json companion devices

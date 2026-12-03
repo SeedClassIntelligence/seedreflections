@@ -25,7 +25,7 @@ from scia_api.deps import AppRuntime, is_local_request_allowed
 from scia_api.event_bus import WorkspaceEventBus
 from scia_api.legacy_bridge import proxy_to_legacy
 from scia_api.model_gateway_v2 import ModelGatewayV2
-from scia_api.routers import archive, artifacts, companion, connectors, mcp, review, system, work
+from scia_api.routers import archive, artifacts, companion, connectors, continuity, mcp, review, system, work
 from scia_api.worker import BackgroundJobWorker
 from scia_connectors import OAuthStateStore, default_connectors
 from scia_store import LocalBlobStore, SQLiteDatabase, UnifiedArchiveRepository
@@ -167,6 +167,7 @@ def create_app(
     api.include_router(work.router)
     api.include_router(companion.router)
     api.include_router(connectors.router)
+    api.include_router(continuity.router)
     api.include_router(mcp.router)
 
     web_dist = (ROOT / "web" / "dist").resolve()

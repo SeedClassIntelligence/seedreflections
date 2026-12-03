@@ -15,6 +15,7 @@ import document_ingest
 from model_invoke import ModelCallError
 from scia_api import archive_bridge
 from scia_api.deps import AppRuntime, SessionContext, get_runtime, require_authenticated, require_editor
+from scia_api.idea_continuity import discover_continuity_clusters
 from scia_api.model_gateway_v2 import (
     MAX_IMAGE_BYTES,
     SUPPORTED_IMAGE_MIMES,
@@ -80,6 +81,18 @@ BASE_TOOLS = [
             "type": "object",
             "properties": {"artifact_id": {"type": "string"}},
             "required": ["artifact_id"],
+        },
+    },
+    {
+        "name": "correlate_across_platforms",
+        "description": "Find correlated conversations across ChatGPT, Claude, Gemini, and Codex about the same evolving idea (including timeout handoffs) and return side-by-side verbatim provider perspectives, agreements, and divergences.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Optional topic or keyword filter."},
+                "cross_platform_only": {"type": "boolean", "default": False},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 8, "default": 4},
+            },
         },
     },
 ]
@@ -460,6 +473,21 @@ def work_stream(
                 "version": art.get("current_version", 1),
                 "content_md": str(art.get("content_md") or art.get("content") or "")[:4000],
             }
+        if name == "correlate_across_platforms":
+            report = discover_continuity_clusters(
+                runtime,
+                ws_id,
+                query=str(args.get("query") or ""),
+                cross_platform_only=bool(args.get("cross_platform_only", False)),
+                limit=min(8, max(1, int(args.get("limit") or 4))),
+            )
+            for cluster in report.get("clusters") or []:
+                for node in cluster.get("timeline") or []:
+                    ords = [int(ex["ordinal"]) for ex in (node.get("assistant_excerpts") or [])]
+                    if node.get("user_excerpt"):
+                        ords.append(int(node["user_excerpt"]["ordinal"]))
+                    note_source(node["conversation_id"], node["title"], sorted(set(ords)) or [0])
+            return report
         if body.tool_mode == "draft_and_propose":
             if name == "draft_artifact":
                 if len(drafts_created) >= 2:

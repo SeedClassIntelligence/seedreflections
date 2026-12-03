@@ -18,6 +18,7 @@ from cli_anything.seedreflections.core import (
     archive as archive_core,
     artifacts as artifacts_core,
     companion as companion_core,
+    continuity as continuity_core,
     review as review_core,
     seedbridge_anywhere as sb_anywhere,
     work as work_core,
@@ -1035,6 +1036,111 @@ def work_decisions(ctx: click.Context) -> None:
     _run(ctx, _do)
 
 
+# ── Cross-AI Idea Continuity Group ─────────────────────────────────────────
+
+
+@cli.group("continuity")
+def continuity_group() -> None:
+    """Correlate, compare, and confirm continuing SEEDS across ChatGPT, Claude, Gemini, and Codex."""
+
+
+@continuity_group.command("clusters")
+@click.option("-q", "--query", default="", help="Optional topic filter.")
+@click.option("--cross-platform", "cross_platform_only", is_flag=True, help="Only show clusters spanning 2+ AI platforms.")
+@click.option("--min-score", default=0.14, show_default=True, type=float)
+@click.option("--limit", default=15, show_default=True, type=int)
+@click.pass_context
+def continuity_clusters(ctx: click.Context, query: str, cross_platform_only: bool, min_score: float, limit: int) -> None:
+    """Discover correlated conversation clusters and timeout handoffs across platforms."""
+    def _do(obj: CLIContext):
+        data = continuity_core.list_clusters(
+            obj.backend,
+            query=query,
+            cross_platform_only=cross_platform_only,
+            min_score=min_score,
+            limit=limit,
+        )
+        if obj.as_json:
+            _emit_json(data)
+            return
+        clusters = data.get("clusters") or []
+        obj.skin.info(
+            f"Scanned {data.get('conversations_scanned', 0)} conversation(s) -> "
+            f"{len(clusters)} continuity cluster(s) ({data.get('cross_platform_clusters', 0)} cross-platform)"
+        )
+        obj.skin.table(
+            ["Cluster", "Topic", "Platforms", "Threads", "Score", "Handoffs"],
+            [
+                [
+                    c["cluster_id"][:14],
+                    c["topic"],
+                    ", ".join(c.get("platform_labels") or []),
+                    c.get("conversation_count", 0),
+                    c.get("similarity_score", 0),
+                    len(c.get("handoffs") or []),
+                ]
+                for c in clusters
+            ],
+            max_col=42,
+        )
+    _run(ctx, _do)
+
+
+@continuity_group.command("compare")
+@click.argument("conversation_ids", nargs=-1, required=True)
+@click.option("--topic", default="", help="Optional topic heading.")
+@click.option("--synthesize", is_flag=True, help="Run governed AI synthesis across the correlated models.")
+@click.option("--provider", default="ollama", show_default=True)
+@click.option("--model", default="qwen2.5:7b", show_default=True)
+@click.option("--own-key", is_flag=True, help="Use your own model account key instead of SeedReflections AI.")
+@click.pass_context
+def continuity_compare(
+    ctx: click.Context,
+    conversation_ids: tuple[str, ...],
+    topic: str,
+    synthesize: bool,
+    provider: str,
+    model: str,
+    own_key: bool,
+) -> None:
+    """Compare how different AIs understood the same evolving idea with verbatim citations."""
+    def _do(obj: CLIContext):
+        data = continuity_core.compare_cluster(
+            obj.backend,
+            list(conversation_ids),
+            topic=topic,
+            synthesize=synthesize,
+            provider=provider,
+            model=model,
+            billed="own_key" if own_key else "platform",
+        )
+        if obj.as_json:
+            _emit_json(data)
+            return
+        click.echo(str(data.get("synthesis_md") or ""))
+    _run(ctx, _do)
+
+
+@continuity_group.command("confirm")
+@click.option("--title", required=True, help="Title for the confirmed Recovered Seed brief/plan.")
+@click.option("--conv", "conv_ids", multiple=True, required=True, help="Correlated conversation ID (pass 2+ times).")
+@click.option("--kind", default="brief", type=click.Choice(["plan", "brief", "report", "task_set", "note"]), show_default=True)
+@click.pass_context
+def continuity_confirm(ctx: click.Context, title: str, conv_ids: tuple[str, ...], kind: str) -> None:
+    """Human-confirm a continuity cluster into a saved Recovered Seed artifact with evidence lineage."""
+    def _do(obj: CLIContext):
+        data = continuity_core.confirm_seed(obj.backend, title=title, conversation_ids=list(conv_ids), kind=kind)
+        if obj.as_json:
+            _emit_json(data)
+            return
+        art = data.get("artifact") or {}
+        obj.skin.success(
+            f"Confirmed continuing Seed '{art.get('title', title)}' ({str(art.get('artifact_id', ''))[:12]}) "
+            f"across {', '.join(data.get('platforms') or [])}"
+        )
+    _run(ctx, _do)
+
+
 # ── Companion & Local Runtimes Group ───────────────────────────────────────
 
 
@@ -1236,6 +1342,7 @@ REPL_COMMANDS = {
     "review list|analyze|decide|history": "Human review inbox & audit trail",
     "artifact list|show|create|update|export|sign": "Durable versioned work artifacts",
     "work ask|sessions|proposal|decisions": "Streaming AI Workspace & diff proposals",
+    "continuity clusters|compare|confirm": "Cross-AI Seed correlation & divergence synthesis",
     "companion runners|devices|pair|worker": "OpenCode (MIT) & Goose (Apache-2.0) runtimes",
     "session status|use-server|attach|undo|redo": "Stateful CLI session & undo/redo stack",
     "exit / quit": "Leave interactive REPL",

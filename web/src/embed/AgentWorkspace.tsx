@@ -175,8 +175,54 @@ interface ModelOptionsCatalog {
   connection_note: string;
 }
 
+interface ContinuityExcerpt {
+  ordinal: number;
+  role: string;
+  excerpt: string;
+  conversation_id?: string;
+  title?: string;
+}
+
+interface ContinuityCluster {
+  cluster_id: string;
+  topic: string;
+  cross_platform: boolean;
+  platforms: string[];
+  platform_labels: string[];
+  conversation_count: number;
+  conversation_ids: string[];
+  similarity_score: number;
+  shared_concepts: string[];
+  handoffs: Array<{ from_platform: string; to_platform: string; gap_hours: number }>;
+  timeline: Array<{
+    conversation_id: string;
+    title: string;
+    platform: string;
+    platform_label: string;
+    updated_at: string;
+    handoff_gap_hours?: number | null;
+    handoff_detected?: boolean;
+  }>;
+  perspectives: Array<{
+    platform: string;
+    platform_label: string;
+    conversation_count: number;
+    key_emphasis: string[];
+    highlights: ContinuityExcerpt[];
+    cautions: ContinuityExcerpt[];
+  }>;
+  agreement_terms: string[];
+  divergence_signals: Array<{
+    platform: string;
+    platform_label: string;
+    distinct_focus: string[];
+    caveat?: ContinuityExcerpt | null;
+  }>;
+  governance_note?: string;
+}
+
 type PopoverKind = null | "sessions" | "sources" | "runtime" | "model" | "scope";
-type CanvasTab = "preview" | "edit" | "diff" | "source";
+type CanvasTab = "preview" | "edit" | "diff" | "source" | "continuity";
 type RecentFilter = "all" | "artifacts" | "sources";
 
 const MODEL_PRESETS: Record<string, { label: string; defaultModel: string; models: string[] }> = {
@@ -303,6 +349,11 @@ export const AgentWorkspace: React.FC<{
   const [canvasNotice, setCanvasNotice] = useState<string | null>(null);
   const [canvasConflict, setCanvasConflict] = useState<string | null>(null);
   const [savingCanvas, setSavingCanvas] = useState(false);
+  const [continuityClusters, setContinuityClusters] = useState<ContinuityCluster[]>([]);
+  const [continuityLoading, setContinuityLoading] = useState(false);
+  const [continuityCrossOnly, setContinuityCrossOnly] = useState(false);
+  const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
+  const [confirmingClusterId, setConfirmingClusterId] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -504,6 +555,69 @@ export const AgentWorkspace: React.FC<{
       }
     }
   }, []);
+
+  const loadContinuityClusters = useCallback(async (crossOnly = false) => {
+    setContinuityLoading(true);
+    try {
+      const data = await apiJson<{ clusters?: ContinuityCluster[] }>(
+        `/api/v2/continuity/clusters?cross_platform_only=${crossOnly ? "true" : "false"}&limit=15`
+      );
+      const list = data.clusters || [];
+      setContinuityClusters(list);
+      if (list.length > 0) {
+        setSelectedClusterId((prev) => (prev && list.some((c) => c.cluster_id === prev) ? prev : list[0].cluster_id));
+      } else {
+        setSelectedClusterId(null);
+      }
+    } catch {
+      setContinuityClusters([]);
+    } finally {
+      setContinuityLoading(false);
+    }
+  }, []);
+
+  const openContinuityInCanvas = useCallback(() => {
+    setCanvasOpen(true);
+    setCanvasTab("continuity");
+    void loadContinuityClusters(continuityCrossOnly);
+  }, [loadContinuityClusters, continuityCrossOnly]);
+
+  const compareClusterInWorkspace = (cluster: ContinuityCluster) => {
+    const convs: AttachedConversation[] = cluster.timeline.map((node) => ({
+      conversation_id: node.conversation_id,
+      title: node.title,
+      platform: node.platform_label,
+    }));
+    setAttachedConvs(convs);
+    setPrompt(
+      `Compare how ${cluster.platform_labels.join(", ")} understood "${cluster.topic}" across these attached conversations. ` +
+        `Show what stayed consistent, how the idea evolved, and where the models diverged with exact message citations.`
+    );
+    textareaRef.current?.focus();
+  };
+
+  const confirmContinuityCluster = async (cluster: ContinuityCluster) => {
+    setConfirmingClusterId(cluster.cluster_id);
+    try {
+      const res = await apiJson<{ artifact: ArtifactRecord }>("/api/v2/continuity/confirm", {
+        method: "POST",
+        body: JSON.stringify({
+          title: `Recovered Seed: ${cluster.topic}`,
+          conversation_ids: cluster.conversation_ids,
+          kind: "brief",
+        }),
+      });
+      if (res.artifact) {
+        void openArtifactInCanvas(res.artifact);
+        callbacks?.onArtifactSaved?.();
+        void loadSourcesAndArtifacts();
+      }
+    } catch {
+      // Keep drawer open on error
+    } finally {
+      setConfirmingClusterId(null);
+    }
+  };
 
   const openSourceInCanvas = useCallback(async (src: CitedSource) => {
     setCanvasNotice(null);
@@ -1527,6 +1641,15 @@ export const AgentWorkspace: React.FC<{
               <span>Project memory</span>
             </button>
           )}
+          <button
+            type="button"
+            className="aw-pill-btn aw-subtle"
+            title="Discover correlated SEEDS and model divergences across ChatGPT, Claude, Gemini, and Codex"
+            onClick={openContinuityInCanvas}
+          >
+            <span>⇄</span>
+            <span>Idea Continuity</span>
+          </button>
           <div className="aw-session-wrap">
             <button
               type="button"
@@ -2108,9 +2231,11 @@ export const AgentWorkspace: React.FC<{
           <aside className="aw-canvas" aria-label="Deliverable and source canvas">
             <div className="aw-canvas-head">
               <span className="aw-canvas-title">
-                {canvasTab === "source"
-                  ? canvasSource?.title || "Source evidence"
-                  : canvasArtifact?.title || "Deliverable canvas"}
+                {canvasTab === "continuity"
+                  ? "Idea Continuity · Cross-AI SEEDS"
+                  : canvasTab === "source"
+                    ? canvasSource?.title || "Source evidence"
+                    : canvasArtifact?.title || "Deliverable canvas"}
               </span>
               <button
                 type="button"
@@ -2124,16 +2249,29 @@ export const AgentWorkspace: React.FC<{
             </div>
 
             <div className="aw-canvas-tabs" role="tablist">
-              {(["preview", "edit", "diff", "source"] as CanvasTab[]).map((tab) => (
+              {(["preview", "edit", "diff", "source", "continuity"] as CanvasTab[]).map((tab) => (
                 <button
                   key={tab}
                   type="button"
                   role="tab"
                   aria-selected={canvasTab === tab}
                   className={`aw-canvas-tab ${canvasTab === tab ? "active" : ""}`}
-                  onClick={() => setCanvasTab(tab)}
+                  onClick={() => {
+                    setCanvasTab(tab);
+                    if (tab === "continuity" && continuityClusters.length === 0) {
+                      void loadContinuityClusters(continuityCrossOnly);
+                    }
+                  }}
                 >
-                  {tab === "preview" ? "Preview" : tab === "edit" ? "Edit" : tab === "diff" ? "Diff" : "Source"}
+                  {tab === "preview"
+                    ? "Preview"
+                    : tab === "edit"
+                      ? "Edit"
+                      : tab === "diff"
+                        ? "Diff"
+                        : tab === "source"
+                          ? "Source"
+                          : "Continuity"}
                 </button>
               ))}
             </div>
@@ -2217,6 +2355,135 @@ export const AgentWorkspace: React.FC<{
                     Click any cited source chip or imported conversation to inspect verbatim messages here.
                   </div>
                 ))}
+
+              {canvasTab === "continuity" && (
+                <div className="aw-continuity-panel">
+                  <div className="aw-continuity-toolbar">
+                    <label className="aw-continuity-toggle">
+                      <input
+                        type="checkbox"
+                        checked={continuityCrossOnly}
+                        onChange={(e) => {
+                          const next = e.target.checked;
+                          setContinuityCrossOnly(next);
+                          void loadContinuityClusters(next);
+                        }}
+                      />
+                      <span>Cross-AI only (2+ platforms)</span>
+                    </label>
+                    <button
+                      type="button"
+                      className="aw-btn-ghost"
+                      disabled={continuityLoading}
+                      onClick={() => void loadContinuityClusters(continuityCrossOnly)}
+                    >
+                      {continuityLoading ? "Scanning…" : "Rescan"}
+                    </button>
+                  </div>
+
+                  {continuityLoading ? (
+                    <div style={{ color: "var(--aw-text-muted)", fontSize: 13 }}>
+                      Correlating conversations across platforms…
+                    </div>
+                  ) : continuityClusters.length === 0 ? (
+                    <div style={{ color: "var(--aw-text-muted)", fontSize: 13, lineHeight: 1.5 }}>
+                      No correlated clusters found yet. Import ChatGPT, Claude, Gemini, or Codex conversations to detect
+                      continuing SEEDS and compare how each model understood them.
+                    </div>
+                  ) : (
+                    <div className="aw-continuity-list">
+                      {continuityClusters.map((cluster) => {
+                        const expanded = selectedClusterId === cluster.cluster_id;
+                        return (
+                          <div
+                            key={cluster.cluster_id}
+                            className={`aw-continuity-card ${expanded ? "expanded" : ""}`}
+                          >
+                            <button
+                              type="button"
+                              className="aw-continuity-head"
+                              onClick={() =>
+                                setSelectedClusterId(expanded ? null : cluster.cluster_id)
+                              }
+                            >
+                              <div className="aw-continuity-title">{cluster.topic}</div>
+                              <div className="aw-continuity-badges">
+                                {cluster.platform_labels.map((pl) => (
+                                  <span key={pl} className="aw-continuity-badge">
+                                    {pl}
+                                  </span>
+                                ))}
+                                {cluster.handoffs.length > 0 && (
+                                  <span className="aw-continuity-badge handoff">
+                                    Handoff · {cluster.handoffs[0].gap_hours}h
+                                  </span>
+                                )}
+                                <span className="aw-continuity-meta">
+                                  {cluster.conversation_count} threads · {Math.round(cluster.similarity_score * 100)}%
+                                </span>
+                              </div>
+                            </button>
+
+                            {expanded && (
+                              <div className="aw-continuity-body">
+                                {cluster.shared_concepts.length > 0 && (
+                                  <div className="aw-continuity-concepts">
+                                    <strong>Shared concepts:</strong> {cluster.shared_concepts.slice(0, 6).join(", ")}
+                                  </div>
+                                )}
+
+                                <div className="aw-continuity-perspectives">
+                                  {cluster.perspectives.map((p) => (
+                                    <div key={p.platform} className="aw-perspective-box">
+                                      <div className="aw-perspective-head">
+                                        <strong>{p.platform_label}</strong>
+                                        <span>{p.conversation_count} thread(s)</span>
+                                      </div>
+                                      {p.highlights.slice(0, 2).map((h, i) => (
+                                        <div key={i} className="aw-perspective-quote">
+                                          <span className="aw-quote-ref">
+                                            {h.title} #{h.ordinal}
+                                          </span>
+                                          <p>“{h.excerpt}”</p>
+                                        </div>
+                                      ))}
+                                      {p.cautions.slice(0, 1).map((c, i) => (
+                                        <div key={`c-${i}`} className="aw-perspective-caution">
+                                          <strong>Caveat (#{c.ordinal}):</strong> “{c.excerpt}”
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ))}
+                                </div>
+
+                                <div className="aw-deliverable-actions">
+                                  <button
+                                    type="button"
+                                    className="aw-btn-ghost"
+                                    onClick={() => compareClusterInWorkspace(cluster)}
+                                  >
+                                    Compare in Workspace
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="aw-btn-primary"
+                                    disabled={confirmingClusterId === cluster.cluster_id}
+                                    onClick={() => void confirmContinuityCluster(cluster)}
+                                  >
+                                    {confirmingClusterId === cluster.cluster_id
+                                      ? "Confirming…"
+                                      : "Confirm as Continuing Seed"}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {(canvasArtifact || (canvasTab === "diff" && canvasProposal?.status === "pending")) && (
