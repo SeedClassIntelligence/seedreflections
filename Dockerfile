@@ -1,3 +1,14 @@
+# Stage 1: Build the TypeScript/React Dark Console (/app) and embedded AI Playground (/assets/agent-workspace.*)
+FROM node:22-alpine AS web-builder
+
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build
+
+
+# Stage 2: Production Python 3.14 unified runtime (FastAPI + legacy bridge + CLI-Anything CLI)
 FROM python:3.14-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -9,17 +20,26 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     SEED_REFLECTIONS_MIGRATE_LEGACY=0
 
 WORKDIR /app
+
 COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt \
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY cli/ ./cli/
+RUN pip install --no-cache-dir ./cli \
     && addgroup --system seed \
     && adduser --system --ingroup seed seed \
-    && mkdir -p /data/uploads/jobs \
+    && mkdir -p /data/uploads/jobs /data/blobs \
     && chown -R seed:seed /data
 
 COPY --chown=seed:seed . .
+COPY --from=web-builder --chown=seed:seed /web/dist /app/web/dist
+COPY --from=web-builder --chown=seed:seed /web/dist-embed /app/web/dist-embed
+
 USER seed
 EXPOSE 8476
 VOLUME ["/data"]
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD python -c "import json,urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8476/api/v2/health',timeout=3))['status']=='healthy'"
-CMD ["python", "server.py"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD python -c "import json,urllib.request; d=json.load(urllib.request.urlopen('http://127.0.0.1:8476/api/v2/health',timeout=3)); assert d['status']=='healthy' and d.get('runtime')=='fastapi_unified'"
+
+CMD ["python", "-m", "scia_api"]

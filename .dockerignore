@@ -9,6 +9,13 @@ __pycache__/
 .pytest_cache/
 tests/
 scratch/
+experiments/
+.claude/
+.impeccable/
+web/node_modules/
+web/dist/
+web/dist-embed/
+*.log
 *.bak
 patch_*.py
 repair_*.py
