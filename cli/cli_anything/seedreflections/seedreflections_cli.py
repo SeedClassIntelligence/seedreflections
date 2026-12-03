@@ -908,7 +908,8 @@ def work_group() -> None:
 @click.option("--session", "session_id", default=None, help="Continue an existing work session ID (defaults to active CLI session).")
 @click.option("--new-session", is_flag=True, help="Start a fresh work session instead of continuing the active one.")
 @click.option("--attach", "attach_ids", multiple=True, help="Attach imported conversation ID(s) as explicit context.")
-@click.option("--file", "attach_files", multiple=True, type=click.Path(exists=True, dir_okay=False), help="Attach local document(s) to this turn.")
+@click.option("--file", "attach_files", multiple=True, type=click.Path(exists=True, dir_okay=False), help="Attach local document(s) or image(s) to this turn.")
+@click.option("--image", "attach_images", multiple=True, type=click.Path(exists=True, dir_okay=False), help="Attach local image(s) (PNG, JPEG, WebP, GIF) for multimodal vision.")
 @click.option("--provider", default=None, help="Model provider (ollama, gemini, anthropic, openai).")
 @click.option("--model", default=None, help="Model ID.")
 @click.option("--own-key", is_flag=True, help="Use your own encrypted model account key from Settings instead of SeedReflections AI.")
@@ -921,15 +922,17 @@ def work_ask(
     new_session: bool,
     attach_ids: tuple[str, ...],
     attach_files: tuple[str, ...],
+    attach_images: tuple[str, ...],
     provider: str | None,
     model: str | None,
     own_key: bool,
     tool_mode: str | None,
 ) -> None:
-    """Send a prompt to the streaming Work Studio agent with tools, citations, and diff proposals."""
+    """Send a prompt to the streaming Work Studio agent with tools, citations, vision, and diff proposals."""
     def _do(obj: CLIContext):
         resolved_session = None if new_session else (session_id or obj.session.state.get("work_session_id"))
         merged_convs = list(dict.fromkeys(list(obj.session.state.get("attached_conversation_ids") or []) + list(attach_ids)))
+        merged_files = list(attach_files) + list(attach_images)
         resolved_provider = provider or str(obj.session.state.get("provider") or "ollama")
         resolved_model = model or str(obj.session.state.get("model") or "qwen2.5:7b")
         resolved_billed = "own_key" if own_key else str(obj.session.state.get("billed") or "platform")
@@ -956,7 +959,7 @@ def work_ask(
             billed=resolved_billed,
             tool_mode=resolved_mode,
             attached_conversation_ids=merged_convs,
-            attached_file_paths=list(attach_files),
+            attached_file_paths=merged_files,
             on_delta=on_delta,
             on_tool=on_tool,
         )

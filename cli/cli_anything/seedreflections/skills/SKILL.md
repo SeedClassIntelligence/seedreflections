@@ -56,8 +56,8 @@ seedreflections --json artifact update <artifact_id> --title "Launch Plan" --fil
 seedreflections --json artifact export <artifact_id> --out exported.md
 seedreflections --json artifact sign <artifact_id>
 
-# Streaming Work Studio & Proposals
-seedreflections --json work ask "<prompt>" --attach <conv_id> --file notes.md
+# Streaming Work Studio, Multimodal Vision & Proposals
+seedreflections --json work ask "<prompt>" --attach <conv_id> --file notes.md --image screenshot.png
 seedreflections --json work sessions
 seedreflections --json work proposal <proposal_id> accept
 seedreflections --json work decisions

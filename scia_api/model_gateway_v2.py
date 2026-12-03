@@ -9,6 +9,8 @@ one provider-agnostic interface while enforcing:
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import os
 from dataclasses import dataclass, field
@@ -19,6 +21,10 @@ import httpx
 import secret_store
 import spend_ledger
 from model_invoke import ModelCallError
+
+SUPPORTED_IMAGE_MIMES = frozenset({"image/png", "image/jpeg", "image/webp", "image/gif"})
+MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB decoded per image
+MAX_IMAGES_PER_MESSAGE = 5
 
 # Conservative fallback rates ($ per 1M tokens) when provider pricing is unknown.
 DEFAULT_RATES_PER_M = {
@@ -65,10 +71,50 @@ def estimate_cost_usd(provider: str, prompt_tokens: int, completion_tokens: int)
     return round((prompt_tokens * in_rate + completion_tokens * out_rate) / 1_000_000.0, 6)
 
 
+def normalize_message_images(raw_images: Any) -> list[dict[str, str]]:
+    """Validate and normalize multimodal image payloads attached to a message."""
+    if not raw_images or not isinstance(raw_images, list):
+        return []
+    normalized: list[dict[str, str]] = []
+    for item in raw_images[:MAX_IMAGES_PER_MESSAGE]:
+        if not isinstance(item, dict):
+            continue
+        mime = str(item.get("mime_type") or item.get("media_type") or "").strip().lower()
+        if mime == "image/jpg":
+            mime = "image/jpeg"
+        if mime not in SUPPORTED_IMAGE_MIMES:
+            raise ModelCallError(
+                f"Unsupported image media type '{mime or 'unknown'}'. Use PNG, JPEG, WebP, or GIF."
+            )
+        raw_b64 = str(item.get("data_b64") or item.get("data") or "").strip()
+        if raw_b64.startswith("data:") and "," in raw_b64:
+            raw_b64 = raw_b64.split(",", 1)[1].strip()
+        if not raw_b64:
+            continue
+        try:
+            decoded = base64.b64decode(raw_b64, validate=True)
+        except (binascii.Error, ValueError):
+            raise ModelCallError("Attached image contains invalid base64 data.") from None
+        if not decoded:
+            continue
+        if len(decoded) > MAX_IMAGE_BYTES:
+            raise ModelCallError(f"Attached image exceeds the {MAX_IMAGE_BYTES // (1024 * 1024)} MB limit.")
+        normalized.append(
+            {
+                "mime_type": mime,
+                "data_b64": base64.b64encode(decoded).decode("ascii"),
+                "filename": str(item.get("filename") or "image")[:120],
+            }
+        )
+    return normalized
+
+
 def estimate_reservation_usd(route: ModelRoute, messages: list[dict[str, Any]]) -> float:
     if route.billed != "platform" or route.provider.lower() == "ollama":
         return 0.0
-    approx_prompt_tokens = max(64, sum(len(str(m.get("content") or "")) for m in messages) // 3)
+    text_tokens = sum(len(str(m.get("content") or "")) for m in messages) // 3
+    image_count = sum(len(m.get("images") or []) for m in messages if isinstance(m.get("images"), list))
+    approx_prompt_tokens = max(64, text_tokens + (image_count * 1600))
     return max(0.0005, estimate_cost_usd(route.provider, approx_prompt_tokens, route.max_tokens))
 
 
@@ -86,15 +132,22 @@ def build_provider_request(
     *,
     stream: bool = True,
 ) -> tuple[str, dict[str, str], dict[str, Any]]:
-    """Build exact (url, headers, json_payload) for any supported provider with native tools."""
+    """Build exact (url, headers, json_payload) for any supported provider with native tools & vision."""
     provider = (route.provider or "ollama").lower()
     tools = tools or []
 
     if provider == "ollama":
         base = (route.api_url or "http://127.0.0.1:11434").rstrip("/")
+        ollama_messages: list[dict[str, Any]] = []
+        for m in messages:
+            imgs = normalize_message_images(m.get("images"))
+            entry: dict[str, Any] = {"role": m["role"], "content": str(m.get("content") or "")}
+            if imgs:
+                entry["images"] = [img["data_b64"] for img in imgs]
+            ollama_messages.append(entry)
         payload: dict[str, Any] = {
             "model": route.model,
-            "messages": messages,
+            "messages": ollama_messages,
             "stream": stream,
         }
         if tools:
@@ -109,7 +162,29 @@ def build_provider_request(
 
     if provider == "anthropic":
         system = "\n\n".join(str(m.get("content") or "") for m in messages if m.get("role") == "system")
-        turns = [{"role": m["role"], "content": m["content"]} for m in messages if m.get("role") != "system"]
+        turns: list[dict[str, Any]] = []
+        for m in messages:
+            if m.get("role") == "system":
+                continue
+            imgs = normalize_message_images(m.get("images"))
+            text = str(m.get("content") or "")
+            if imgs:
+                blocks: list[dict[str, Any]] = [
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": img["mime_type"],
+                            "data": img["data_b64"],
+                        },
+                    }
+                    for img in imgs
+                ]
+                if text:
+                    blocks.append({"type": "text", "text": text})
+                turns.append({"role": m["role"], "content": blocks})
+            else:
+                turns.append({"role": m["role"], "content": m["content"]})
         base = (route.api_url or "https://api.anthropic.com").rstrip("/")
         payload = {
             "model": route.model,
@@ -133,10 +208,17 @@ def build_provider_request(
 
     if provider in {"gemini", "google"}:
         system = "\n\n".join(str(m.get("content") or "") for m in messages if m.get("role") == "system")
-        contents = [
-            {"role": "model" if m.get("role") == "assistant" else "user", "parts": [{"text": str(m.get("content") or "")}]}
-            for m in messages if m.get("role") != "system"
-        ]
+        contents: list[dict[str, Any]] = []
+        for m in messages:
+            if m.get("role") == "system":
+                continue
+            imgs = normalize_message_images(m.get("images"))
+            parts: list[dict[str, Any]] = [
+                {"inlineData": {"mimeType": img["mime_type"], "data": img["data_b64"]}}
+                for img in imgs
+            ]
+            parts.append({"text": str(m.get("content") or "")})
+            contents.append({"role": "model" if m.get("role") == "assistant" else "user", "parts": parts})
         base = (route.api_url or "https://generativelanguage.googleapis.com").rstrip("/")
         action = "streamGenerateContent?alt=sse" if stream else "generateContent"
         payload = {
@@ -157,9 +239,24 @@ def build_provider_request(
         return f"{base}/v1beta/models/{route.model}:{action}", headers, payload
 
     # Default: OpenAI / OpenAI-compatible
+    openai_messages: list[dict[str, Any]] = []
+    for m in messages:
+        imgs = normalize_message_images(m.get("images"))
+        if imgs:
+            content_parts: list[dict[str, Any]] = [{"type": "text", "text": str(m.get("content") or "")}]
+            for img in imgs:
+                content_parts.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:{img['mime_type']};base64,{img['data_b64']}"},
+                    }
+                )
+            openai_messages.append({"role": m["role"], "content": content_parts})
+        else:
+            openai_messages.append({"role": m["role"], "content": m.get("content", "")})
     payload = {
         "model": route.model,
-        "messages": messages,
+        "messages": openai_messages,
         "max_tokens": route.max_tokens,
         "stream": stream,
     }

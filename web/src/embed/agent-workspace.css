@@ -933,6 +933,14 @@
 }
 
 .aw-attached-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-attached-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  object-fit: cover;
+  border: 1px solid var(--aw-border);
+  flex-shrink: 0;
+}
 .aw-attached-chip button {
   background: none;
   border: none;
