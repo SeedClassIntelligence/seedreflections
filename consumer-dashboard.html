@@ -2025,13 +2025,21 @@ body {
     inset: 68px 24px 24px 24px !important;
   }
 
-  /* Full-Screen AI Playground Workspace: zero competing left rail, 100% canvas */
+  /* Full-Screen AI Playground Workspace: zero competing left rail, single clean scroll container */
+  body.workspace-tab-active {
+    height: 100vh !important;
+    overflow: hidden !important;
+  }
   #section-workspace {
     max-width: none !important;
     width: 100% !important;
     padding: 10px 14px 12px !important;
-    min-height: calc(100vh - 56px) !important;
+    height: calc(100vh - 56px) !important;
+    max-height: calc(100vh - 56px) !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
     background: var(--pg-bg) !important;
+    box-sizing: border-box !important;
   }
   #section-workspace.playground-active .section-head,
   html.aw-booting #section-workspace .section-head,
@@ -2044,7 +2052,8 @@ body {
     border: 0 !important;
     box-shadow: none !important;
     background: transparent !important;
-    min-height: calc(100vh - 78px) !important;
+    height: 100% !important;
+    min-height: 0 !important;
   }
   html.aw-booting #section-workspace .cockpit-chat {
     border-color: transparent !important;
@@ -2056,7 +2065,8 @@ body {
     border: 0 !important;
     box-shadow: none !important;
     background: transparent !important;
-    min-height: calc(100vh - 78px) !important;
+    height: 100% !important;
+    min-height: 0 !important;
   }
   /* Project memory becomes a clean on-demand slide-over drawer */
   #section-workspace.playground-active .cockpit-shelf {
@@ -2102,9 +2112,9 @@ body {
   }
   .cockpit-chat.agent-workspace-mounted {
     width: 100% !important;
-    height: calc(100vh - 78px) !important;
-    min-height: 540px !important;
-    max-height: none !important;
+    height: 100% !important;
+    min-height: 0 !important;
+    max-height: 100% !important;
     border: 1px solid var(--pg-border) !important;
     border-radius: 14px !important;
     background: var(--pg-bg) !important;
@@ -7543,6 +7553,7 @@ function switchDashTab(tabId) {
   document.getElementById('section-map').style.display = (tabId === 'map') ? 'block' : 'none';
   document.getElementById('section-artifacts').style.display = (tabId === 'artifacts') ? 'block' : 'none';
   document.getElementById('section-workspace').style.display = (tabId === 'workspace') ? 'block' : 'none';
+  document.body.classList.toggle('workspace-tab-active', tabId === 'workspace');
   document.getElementById('section-browser').style.display = (tabId === 'browser' || tabId === 'review') ? 'block' : 'none';
   document.getElementById('section-browser').classList.toggle('review-mode',tabId==='review');
   document.getElementById('section-browser').classList.toggle('library-mode',tabId==='browser');
