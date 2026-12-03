@@ -1212,7 +1212,7 @@ REPL_COMMANDS = {
     "overview": "Workspace archive counts & source coverage",
     "models": "Check SeedReflections AI vs own-key availability",
     "archive list|search|show|import": "Browse, search & import conversations/docs",
-    "seedbridge manifest|discover|list|preview|sync": "Local read-only SeedBridge folders",
+    "seedbridge status|discover|create-token|pair|connect|push|watch": "SeedBridge Anywhere (local & hosted sync)",
     "review list|analyze|decide|history": "Human review inbox & audit trail",
     "artifact list|show|create|update|export|sign": "Durable versioned work artifacts",
     "work ask|sessions|proposal|decisions": "Streaming AI Workspace & diff proposals",
@@ -1238,7 +1238,7 @@ def repl(ctx: click.Context) -> None:
             obj.skin.print_goodbye()
             break
 
-        if not line:
+        if not line or line.startswith("#"):
             continue
         if line.lower() in {"exit", "quit", "q"}:
             obj.skin.print_goodbye()
@@ -1248,7 +1248,7 @@ def repl(ctx: click.Context) -> None:
             continue
 
         try:
-            tokens = shlex.split(line)
+            tokens = shlex.split(line, comments=True)
         except ValueError as exc:
             obj.skin.error(f"Invalid syntax: {exc}")
             continue
