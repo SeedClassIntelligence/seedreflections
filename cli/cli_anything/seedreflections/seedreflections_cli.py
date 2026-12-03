@@ -607,18 +607,35 @@ def sb_push(ctx: click.Context, source_id: str | None, dry_run: bool) -> None:
             return
         if dry_run:
             pending_total = sum(int(s.get("files_pending", 0)) for s in data.get("sources") or [])
-            obj.skin.info(f"Dry run -> {pending_total} file(s) ready to push, {data['total_unchanged']} unchanged ({data['server']})")
-        elif data["total_failed"] == 0:
-            obj.skin.success(f"Synced {data['total_synced']} changed file(s), {data['total_unchanged']} unchanged -> {data['server']}")
+            obj.skin.info(
+                f"Dry run -> {pending_total} file(s) ready to push, "
+                f"{data['total_unchanged']} unchanged, {data.get('total_skipped', 0)} non-chat skipped ({data['server']})"
+            )
+            obj.skin.table(
+                ["Source", "Provider", "Pending", "Unchanged", "Skipped", "Failed"],
+                [
+                    [s["source_id"][:12], s["provider"], s.get("files_pending", 0), s["files_unchanged"], s.get("files_skipped", 0), s["files_failed"]]
+                    for s in data.get("sources") or []
+                ],
+            )
         else:
-            obj.skin.warning(f"Synced {data['total_synced']} file(s), {data['total_failed']} failed -> {data['server']}")
-        obj.skin.table(
-            ["Source", "Provider", "Synced", "Unchanged", "Failed"],
-            [
-                [s["source_id"][:12], s["provider"], s["files_synced"], s["files_unchanged"], s["files_failed"]]
-                for s in data.get("sources") or []
-            ],
-        )
+            if data["total_failed"] == 0:
+                obj.skin.success(
+                    f"Synced {data['total_synced']} changed file(s), "
+                    f"{data['total_unchanged']} unchanged, {data.get('total_skipped', 0)} skipped -> {data['server']}"
+                )
+            else:
+                obj.skin.warning(f"Synced {data['total_synced']} file(s), {data['total_failed']} failed -> {data['server']}")
+            obj.skin.table(
+                ["Source", "Provider", "Synced", "Unchanged", "Skipped", "Failed"],
+                [
+                    [s["source_id"][:12], s["provider"], s["files_synced"], s["files_unchanged"], s.get("files_skipped", 0), s["files_failed"]]
+                    for s in data.get("sources") or []
+                ],
+            )
+            for s in data.get("sources") or []:
+                for err in (s.get("errors") or [])[:3]:
+                    obj.skin.warning(f"  {err.get('path')}: {err.get('error')}")
     _run(ctx, _do)
 
 

@@ -338,18 +338,24 @@ def parse_jsonl_conversation(path: Path, root: Path, provider: str) -> dict[str,
     }
 
 
+class _NonConversationFile(ValueError):
+    """Raised when a JSON/JSONL file contains only metadata or zero chat messages."""
+
+
 def _build_import_payload(path: Path, root: Path, provider: str) -> dict[str, Any]:
     if path.suffix.lower() == ".jsonl":
         conv = parse_jsonl_conversation(path, root, provider)
         if not conv:
-            raise ValueError("No conversation messages found")
+            raise _NonConversationFile("No conversation messages found")
         return {"conversation": conv}
     data = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
     if isinstance(data, list):
+        if not data:
+            raise _NonConversationFile("Empty conversation list")
         return {"conversations": data}
     if isinstance(data, dict) and any(k in data for k in ("conversations", "conversation", "messages")):
         return data
-    raise ValueError("JSON does not contain conversations, conversation, or messages")
+    raise _NonConversationFile("JSON does not contain conversations, conversation, or messages")
 
 
 @contextmanager
@@ -626,15 +632,17 @@ def push(
     outcomes: list[dict[str, Any]] = []
     total_synced = 0
     total_unchanged = 0
+    total_skipped = 0
     total_failed = 0
 
     with _state_db() as db:
         for source in sources:
             root = _safe_root(source["root_path"])
-            changed = unchanged = failed = pending = conversations_imported = 0
+            changed = unchanged = skipped = failed = pending = conversations_imported = 0
             errors: list[dict[str, str]] = []
             for path in _candidate_files(root):
                 if path.stat().st_size > MAX_FILE_BYTES:
+                    skipped += 1
                     continue
                 relative = path.relative_to(root).as_posix()
                 digest = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -649,6 +657,8 @@ def push(
                     try:
                         _build_import_payload(path, root, source["provider"])
                         pending += 1
+                    except _NonConversationFile:
+                        skipped += 1
                     except Exception as exc:
                         failed += 1
                         if len(errors) < 20:
@@ -656,6 +666,15 @@ def push(
                     continue
                 try:
                     payload = _build_import_payload(path, root, source["provider"])
+                except _NonConversationFile:
+                    skipped += 1
+                    continue
+                except Exception as exc:
+                    failed += 1
+                    if len(errors) < 20:
+                        errors.append({"path": relative, "error": str(exc)})
+                    continue
+                try:
                     status_code, result = _post_integration(
                         config["server"],
                         "/api/v2/integrations/import",
@@ -677,6 +696,7 @@ def push(
                         errors.append({"path": relative, "error": str(exc)})
             total_synced += changed
             total_unchanged += unchanged
+            total_skipped += skipped
             total_failed += failed
             outcomes.append(
                 {
@@ -686,6 +706,7 @@ def push(
                     "files_synced": changed,
                     "files_pending": pending,
                     "files_unchanged": unchanged,
+                    "files_skipped": skipped,
                     "files_failed": failed,
                     "conversations_imported": conversations_imported,
                     "errors": errors,
@@ -698,6 +719,7 @@ def push(
         "dry_run": dry_run,
         "total_synced": total_synced,
         "total_unchanged": total_unchanged,
+        "total_skipped": total_skipped,
         "total_failed": total_failed,
         "sources": outcomes,
         "synced_at": _now(),
