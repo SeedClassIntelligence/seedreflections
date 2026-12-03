@@ -135,8 +135,9 @@ DATA_FILE = "seeds.json"
 DEFAULT_DATA_FILE = os.path.abspath(DATA_FILE)
 SIGNATURE_SESSIONS = {}
 ADMIN_SESSIONS = {}
-ENV_FILE = ".env"
-CONFIG_FILE = "config.json"
+APP_ROOT = Path(__file__).resolve().parent
+ENV_FILE = str(APP_ROOT / ".env")
+CONFIG_FILE = str(APP_ROOT / "config.json")
 TRANSCRIPTS_DIR = "transcripts"
 
 import hashlib
@@ -1447,7 +1448,7 @@ def static_file_path(relative, internal=False):
     Allows only whitelisted extensions, only top-level pages or the public asset
     directories, no dotfiles, and verifies containment with real paths.
     """
-    root = Path(os.getcwd()).resolve()
+    root = APP_ROOT
     parts = [part for part in str(relative).replace("\\", "/").split("/") if part not in ("", ".")]
     if not parts or any(part == ".." or part.startswith(".") or "\x00" in part for part in parts):
         return None
