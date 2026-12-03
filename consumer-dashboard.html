@@ -2304,13 +2304,13 @@ body {
       </div>
       <div class="intake-card source-method-panel" data-source-panel="folder">
         <div style="display:flex;justify-content:space-between;gap:16px;align-items:flex-start;flex-wrap:wrap">
-          <div><h3>SeedBridge · connect local AI work</h3><p>Bring in locally available conversations and documents from Codex, Claude Code, Claude Cowork, Cursor, or any user-authorized folder. SeedBridge previews what it found, imports only what you authorize, and incrementally synchronizes changes without altering the source.</p></div>
+          <div><h3>SeedBridge · connect local AI work</h3><p>Preview a specific folder of conversations from Codex, Claude Code, Gemini CLI, Jan, Aider, or an Open WebUI export. You can also choose another work folder. SeedBridge shows what it can read before you authorize a read-only import or sync.</p></div>
           <span class="seed-badge" style="background:var(--green-glow);color:var(--green)">Local · consented · read only</span>
         </div>
         <div id="connector-discovery" style="font-size:12px;color:var(--text-muted);margin:10px 0">Checking this computer for supported AI work…</div>
         <div style="display:grid;grid-template-columns:minmax(150px,.35fr) minmax(260px,1fr) auto;gap:8px;align-items:center">
           <select id="connector-provider" class="filter-select" aria-label="AI application">
-            <option value="codex">Codex</option><option value="claude_code">Claude Code</option><option value="claude_cowork">Claude Cowork</option><option value="cursor">Cursor</option><option value="folder">Other AI or work folder</option>
+            <option value="codex">Codex</option><option value="claude_code">Claude Code</option><option value="gemini_cli">Gemini CLI</option><option value="jan">Jan</option><option value="aider">Aider</option><option value="open_webui">Open WebUI export</option><option value="claude_cowork">Claude Cowork · preview required</option><option value="cursor">Cursor · preview required</option><option value="folder">Other AI or work folder</option>
           </select>
           <input id="connector-root-path" class="chat-input" style="width:100%;box-sizing:border-box" placeholder="Paste the specific local conversation folder path" aria-label="Conversation folder path">
           <button class="btn btn-primary" onclick="connectConversationSource()">Preview source</button>
@@ -3398,7 +3398,7 @@ async function loadConnectedSources() {
 }
 
 function providerLabel(provider) {
-  return ({claude_code:'Claude Code',claude_cowork:'Claude Cowork',cursor:'Cursor',folder:'AI or work folder'})[provider] || provider;
+  return ({codex:'Codex',claude_code:'Claude Code',claude_cowork:'Claude Cowork',cursor:'Cursor',gemini_cli:'Gemini CLI',jan:'Jan',aider:'Aider',open_webui:'Open WebUI export',folder:'AI or work folder'})[provider] || provider;
 }
 
 function selectDetectedSource(button) {
@@ -3426,12 +3426,14 @@ function renderConnectorPreview(preview) {
   var panel=document.getElementById('connector-preview'); panel.style.display='block';
   var items=preview.items || []; var conversations=items.reduce(function(total,item){return total+Number(item.conversation_count || 0);},0);
   var bytes=(Number(preview.total_bytes || 0)/1024/1024).toFixed(2);
+  var unreadable=(preview.unreadable || []).slice(0,10).map(function(path){return '<li><strong>'+escHtml(path)+'</strong>: '+escHtml((preview.unreadable_reasons || {})[path] || 'Could not read this file')+'</li>';}).join('');
   var rows=items.slice(0,500).map(function(item){
     return '<label style="display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--border)"><input class="connector-preview-item" type="checkbox" value="'+escHtml(item.path)+'" checked><span><strong>'+escHtml(item.title || item.path)+'</strong><small style="display:block;color:var(--text-dim);word-break:break-all">'+escHtml(item.path)+'</small></span><span style="font-size:12px;color:var(--text-muted)">'+Number(item.conversation_count || 0)+' conversation(s)</span></label>';
   }).join('');
   panel.innerHTML='<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div><strong>Review before importing</strong><div style="font-size:12px;color:var(--text-muted);margin-top:4px">'+items.length+' supported file(s) · '+conversations+' conversation(s) · '+bytes+' MB. '+(preview.unreadable || []).length+' unreadable item(s).</div></div><button class="btn btn-ghost btn-sm" onclick="closeConnectorPreview()">Cancel</button></div>'+
+    (unreadable ? '<details style="margin-top:10px;color:var(--amber)"><summary>Files that need attention</summary><ul style="margin:8px 0;padding-left:18px">'+unreadable+'</ul></details>' : '')+
     '<div style="max-height:280px;overflow:auto;margin-top:10px">'+(rows || '<div style="color:var(--amber);padding:12px 0">No supported conversations were found. Nothing will be imported.</div>')+'</div>'+
-    (items.length>500 ? '<div style="font-size:12px;color:var(--amber);margin-top:8px">Showing the first 500 of '+items.length+' files. Use Sync all to include the complete source.</div>' : '')+
+    (items.length>500 ? '<div style="font-size:12px;color:var(--amber);margin-top:8px">Showing the first 500 of '+items.length+' files. When Synchronize all is checked, every file in this source is imported, including files not shown here.</div>' : '')+
     '<label style="display:flex;gap:8px;align-items:center;font-size:12px;margin-top:10px"><input id="connector-include-new" type="checkbox" checked> Synchronize all current items and automatically include new conversations from this source.</label>'+
     '<button class="btn btn-primary" style="width:100%;margin-top:10px" '+(items.length?'':'disabled')+' onclick="confirmConnectorImport()">Import selected history & connect</button>';
 }

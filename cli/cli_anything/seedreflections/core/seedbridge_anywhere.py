@@ -35,11 +35,20 @@ from pathlib import Path
 from typing import Any, Callable
 
 import httpx
+from .source_formats import (
+    conversation_message_count,
+    eligible_file,
+    iter_conversations_from_file,
+    parse_jsonl_conversation as shared_parse_jsonl_conversation,
+    provider_catalog as shared_provider_catalog,
+)
 
 VERSION = "2.0"
-MAX_FILE_BYTES = 250 * 1024 * 1024
+MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024
+MAX_SESSION_FILE_BYTES = 250 * 1024 * 1024
 MAX_CANDIDATE_FILES = 10_000
-ARCHIVE_SUFFIXES = {".json", ".jsonl"}
+BATCH_CONVERSATIONS = 50
+BATCH_BYTES = 2 * 1024 * 1024
 
 
 def _now() -> str:
@@ -48,52 +57,7 @@ def _now() -> str:
 
 def provider_catalog() -> dict[str, dict[str, Any]]:
     """Return cross-platform discovery candidates for supported local AI apps."""
-    home = Path.home()
-    appdata = Path(os.environ["APPDATA"]) if os.environ.get("APPDATA") else None
-    localappdata = Path(os.environ["LOCALAPPDATA"]) if os.environ.get("LOCALAPPDATA") else None
-    codex_home = Path(os.environ["CODEX_HOME"]) if os.environ.get("CODEX_HOME") else (home / ".codex")
-    claude_cfg = Path(os.environ["CLAUDE_CONFIG_DIR"]) if os.environ.get("CLAUDE_CONFIG_DIR") else (home / ".claude")
-
-    claude_cowork_paths: list[Path] = []
-    if appdata:
-        claude_cowork_paths.append(appdata / "Claude")
-    if localappdata:
-        claude_cowork_paths.append(localappdata / "AnthropicClaude")
-    if sys.platform == "darwin":
-        claude_cowork_paths.append(home / "Library" / "Application Support" / "Claude")
-    else:
-        claude_cowork_paths.append(home / ".config" / "Claude")
-
-    cursor_paths: list[Path] = []
-    if appdata:
-        cursor_paths.append(appdata / "Cursor" / "User" / "workspaceStorage")
-    if sys.platform == "darwin":
-        cursor_paths.append(home / "Library" / "Application Support" / "Cursor" / "User" / "workspaceStorage")
-    else:
-        cursor_paths.append(home / ".config" / "Cursor" / "User" / "workspaceStorage")
-
-    return {
-        "codex": {
-            "name": "Codex",
-            "paths": [codex_home / "sessions"],
-        },
-        "claude_code": {
-            "name": "Claude Code",
-            "paths": [claude_cfg / "projects"],
-        },
-        "claude_cowork": {
-            "name": "Claude Cowork",
-            "paths": claude_cowork_paths,
-        },
-        "cursor": {
-            "name": "Cursor",
-            "paths": cursor_paths,
-        },
-        "folder": {
-            "name": "AI or work folder",
-            "paths": [],
-        },
-    }
+    return shared_provider_catalog()
 
 
 def bridge_home() -> Path:
@@ -248,10 +212,10 @@ def _safe_root(value: str | Path) -> Path:
     return root
 
 
-def _candidate_files(root: Path) -> list[Path]:
+def _candidate_files(root: Path, provider: str = "folder") -> list[Path]:
     files: list[Path] = []
     for path in root.rglob("*"):
-        if not path.is_file() or path.suffix.lower() not in ARCHIVE_SUFFIXES:
+        if not path.is_file() or not eligible_file(path, provider):
             continue
         try:
             inside = root in path.resolve().parents
@@ -260,102 +224,31 @@ def _candidate_files(root: Path) -> list[Path]:
         if not inside:
             continue
         files.append(path)
-        if len(files) >= MAX_CANDIDATE_FILES:
-            break
+        if len(files) > MAX_CANDIDATE_FILES:
+            raise ValueError("This folder has more than 10,000 conversation files; choose a narrower source folder")
     files.sort(key=lambda p: p.as_posix())
     return files
 
 
-def _extract_text(value: Any) -> str:
-    if isinstance(value, str):
-        return value
-    if isinstance(value, list):
-        parts = [_extract_text(item.get("text") if isinstance(item, dict) else item) for item in value]
-        return "\n".join(p for p in parts if p)
-    if isinstance(value, dict):
-        return _extract_text(value.get("content") or value.get("text") or "")
-    return ""
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _file_limit(path: Path) -> int:
+    return MAX_FILE_BYTES if path.suffix.lower() == ".json" else MAX_SESSION_FILE_BYTES
 
 
 def parse_jsonl_conversation(path: Path, root: Path, provider: str) -> dict[str, Any] | None:
     """Parse Codex, Claude Code, and generic JSONL session transcripts."""
-    messages: list[dict[str, Any]] = []
-    session_id: str | None = None
-    title: str | None = None
-    cwd: str | None = None
-    with path.open("r", encoding="utf-8-sig", errors="replace") as stream:
-        for line_number, raw_line in enumerate(stream):
-            line = raw_line.strip()
-            if not line:
-                continue
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(record, dict):
-                continue
-            session_id = session_id or record.get("sessionId") or record.get("session_id")
-            cwd = cwd or record.get("cwd")
-            payload = record.get("payload") if isinstance(record.get("payload"), dict) else None
-            if payload and (payload.get("type") == "session_meta" or record.get("type") == "session_meta"):
-                session_id = session_id or payload.get("id")
-                cwd = cwd or payload.get("cwd")
-            message = (
-                record["message"]
-                if isinstance(record.get("message"), dict)
-                else (payload if payload and payload.get("type") == "message" else record)
-            )
-            role = message.get("role") or record.get("type") or "unknown"
-            if role == "human":
-                role = "user"
-            if role not in {"user", "assistant", "system", "tool"}:
-                continue
-            content = _extract_text(message.get("content") or record.get("content"))
-            if not content.strip():
-                continue
-            messages.append(
-                {
-                    "id": record.get("uuid") or record.get("id") or f"line-{line_number + 1}",
-                    "parent_id": record.get("parentUuid") or record.get("parent_id"),
-                    "role": role,
-                    "content": content,
-                    "created_at": record.get("timestamp") or record.get("created_at"),
-                }
-            )
-            if not title and role == "user":
-                title = " ".join(content.split())[:100]
-    if not messages:
-        return None
-    relative = path.relative_to(root).as_posix()
-    return {
-        "id": str(session_id or f"{provider}:{relative}"),
-        "title": title or path.stem,
-        "source_platform": provider,
-        "source_path": relative,
-        "project_path": cwd,
-        "messages": messages,
-        "updated_at": datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
-    }
+    return shared_parse_jsonl_conversation(path, root, provider)
 
 
 class _NonConversationFile(ValueError):
     """Raised when a JSON/JSONL file contains only metadata or zero chat messages."""
-
-
-def _build_import_payload(path: Path, root: Path, provider: str) -> dict[str, Any]:
-    if path.suffix.lower() == ".jsonl":
-        conv = parse_jsonl_conversation(path, root, provider)
-        if not conv:
-            raise _NonConversationFile("No conversation messages found")
-        return {"conversation": conv}
-    data = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
-    if isinstance(data, list):
-        if not data:
-            raise _NonConversationFile("Empty conversation list")
-        return {"conversations": data}
-    if isinstance(data, dict) and any(k in data for k in ("conversations", "conversation", "messages")):
-        return data
-    raise _NonConversationFile("JSON does not contain conversations, conversation, or messages")
 
 
 @contextmanager
@@ -418,7 +311,7 @@ def local_discover() -> list[dict[str, Any]]:
     """Discover local AI application history folders directly on this computer."""
     results: list[dict[str, Any]] = []
     for provider, definition in provider_catalog().items():
-        if provider == "folder":
+        if not definition["paths"]:
             continue
         paths: list[str] = []
         seen: set[str] = set()
@@ -452,38 +345,30 @@ def local_preview(provider: str, folder_path: str | Path) -> dict[str, Any]:
     root = _safe_root(folder_path)
     items: list[dict[str, Any]] = []
     unreadable: list[str] = []
+    unreadable_reasons: dict[str, str] = {}
     total_bytes = 0
-    for path in _candidate_files(root):
+    for path in _candidate_files(root, provider):
         relative = path.relative_to(root).as_posix()
         try:
             stat = path.stat()
             total_bytes += stat.st_size
-            if stat.st_size > MAX_FILE_BYTES:
+            if stat.st_size > _file_limit(path):
                 unreadable.append(relative)
+                unreadable_reasons[relative] = "File exceeds the configured size limit"
                 continue
+            conv_count = 0
+            msg_count: int | None = 0
             title = path.stem
-            conv_count = 1
-            msg_count: int | None = None
-            if path.suffix.lower() == ".jsonl":
-                conv = parse_jsonl_conversation(path, root, provider)
-                if not conv:
-                    unreadable.append(relative)
-                    continue
-                title = conv["title"]
-                msg_count = len(conv["messages"])
-            else:
-                data = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
-                if isinstance(data, list):
-                    conv_count = len(data)
-                elif isinstance(data, dict) and any(k in data for k in ("conversations", "conversation", "messages")):
-                    convs = data.get("conversations")
-                    conv_count = len(convs) if isinstance(convs, list) else 1
-                else:
-                    unreadable.append(relative)
-                    continue
-                if conv_count <= 0:
-                    unreadable.append(relative)
-                    continue
+            for conversation in iter_conversations_from_file(path, root, provider):
+                if conv_count == 0:
+                    title = str(conversation.get("title") or path.stem)
+                conv_count += 1
+                counted = conversation_message_count(conversation)
+                msg_count = None if counted is None or msg_count is None else msg_count + counted
+            if not conv_count:
+                unreadable.append(relative)
+                unreadable_reasons[relative] = "No readable conversations found"
+                continue
             items.append(
                 {
                     "path": relative,
@@ -491,17 +376,19 @@ def local_preview(provider: str, folder_path: str | Path) -> dict[str, Any]:
                     "conversation_count": conv_count,
                     "message_count": msg_count,
                     "bytes": stat.st_size,
-                    "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                    "sha256": _file_sha256(path),
                     "modified_at": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
                 }
             )
-        except Exception:
+        except Exception as exc:
             unreadable.append(relative)
+            unreadable_reasons[relative] = str(exc)
     return {
         "provider": provider,
         "root_path": str(root),
         "items": items,
         "unreadable": unreadable,
+        "unreadable_reasons": unreadable_reasons,
         "count": len(items),
         "total_bytes": total_bytes,
     }
@@ -640,12 +527,12 @@ def push(
             root = _safe_root(source["root_path"])
             changed = unchanged = skipped = failed = pending = conversations_imported = 0
             errors: list[dict[str, str]] = []
-            for path in _candidate_files(root):
-                if path.stat().st_size > MAX_FILE_BYTES:
+            for path in _candidate_files(root, source["provider"]):
+                if path.stat().st_size > _file_limit(path):
                     skipped += 1
                     continue
                 relative = path.relative_to(root).as_posix()
-                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                digest = _file_sha256(path)
                 prior = db.execute(
                     "SELECT sha256 FROM files WHERE source_id=? AND path=?",
                     (source["id"], relative),
@@ -655,7 +542,10 @@ def push(
                     continue
                 if dry_run:
                     try:
-                        _build_import_payload(path, root, source["provider"])
+                        if not sum(1 for _ in iter_conversations_from_file(path, root, source["provider"])):
+                            raise _NonConversationFile("No readable conversation messages found")
+                        if _file_sha256(path) != digest:
+                            raise ValueError("Source changed during scan; retry after it settles")
                         pending += 1
                     except _NonConversationFile:
                         skipped += 1
@@ -665,31 +555,40 @@ def push(
                             errors.append({"path": relative, "error": str(exc)})
                     continue
                 try:
-                    payload = _build_import_payload(path, root, source["provider"])
-                except _NonConversationFile:
-                    skipped += 1
-                    continue
-                except Exception as exc:
-                    failed += 1
-                    if len(errors) < 20:
-                        errors.append({"path": relative, "error": str(exc)})
-                    continue
-                try:
-                    status_code, result = _post_integration(
-                        config["server"],
-                        "/api/v2/integrations/import",
-                        token,
-                        payload,
-                        client=client,
-                    )
-                    if status_code not in {200, 201, 202}:
-                        raise RuntimeError(result.get("error") or result.get("detail") or f"Delivery failed (HTTP {status_code})")
+                    batch: list[dict[str, Any]] = []
+                    batch_bytes = 0
+                    file_imported = 0
+                    def send_batch() -> None:
+                        nonlocal batch, batch_bytes, file_imported
+                        if not batch:
+                            return
+                        status_code, result = _post_integration(
+                            config["server"], "/api/v2/integrations/import", token,
+                            {"conversations": batch}, client=client,
+                        )
+                        if status_code not in {200, 201, 202}:
+                            raise RuntimeError(result.get("error") or result.get("detail") or f"Delivery failed (HTTP {status_code})")
+                        file_imported += int(result.get("conversation_count") or len(batch))
+                        batch, batch_bytes = [], 0
+
+                    for conversation in iter_conversations_from_file(path, root, source["provider"]):
+                        item_bytes = len(json.dumps(conversation, ensure_ascii=False).encode("utf-8"))
+                        if batch and (len(batch) >= BATCH_CONVERSATIONS or batch_bytes + item_bytes > BATCH_BYTES):
+                            send_batch()
+                        batch.append(conversation)
+                        batch_bytes += item_bytes
+                    send_batch()
+                    if not file_imported:
+                        skipped += 1
+                        continue
+                    if _file_sha256(path) != digest:
+                        raise ValueError("Source changed during sync; retry after it settles")
                     db.execute(
                         "INSERT OR REPLACE INTO files VALUES(?,?,?,?)",
                         (source["id"], relative, digest, _now()),
                     )
                     changed += 1
-                    conversations_imported += int(result.get("conversation_count") or 1)
+                    conversations_imported += file_imported
                 except Exception as exc:
                     failed += 1
                     if len(errors) < 20:

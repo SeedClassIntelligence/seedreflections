@@ -12,10 +12,21 @@ from ctypes import wintypes
 from datetime import datetime, timezone
 from pathlib import Path
 
-from connector_store import PROVIDERS, _candidate_files, _jsonl_conversation
+from connector_store import PROVIDERS, _candidate_files
+from cli.cli_anything.seedreflections.core.source_formats import conversation_message_count, eligible_file, iter_conversations_from_file
 
 VERSION="1.0"
-MAX_FILE_BYTES=250*1024*1024
+MAX_FILE_BYTES=2*1024*1024*1024
+MAX_SESSION_FILE_BYTES=250*1024*1024
+
+def _file_limit(path):
+    return MAX_FILE_BYTES if path.suffix.lower()==".json" else MAX_SESSION_FILE_BYTES
+
+def _file_sha256(path):
+    digest=hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda:stream.read(1024*1024),b""): digest.update(block)
+    return digest.hexdigest()
 
 
 def _now(): return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -150,12 +161,17 @@ def _safe_root(value):
 def preview(provider,path):
     if provider not in PROVIDERS: raise ValueError("Unsupported SeedBridge provider")
     root=_safe_root(path); items=[]
-    for source in _candidate_files(root):
-        if source.suffix.lower() not in {".json",".jsonl"}: continue
+    for source in _candidate_files(root,provider):
+        if not eligible_file(source,provider): continue
         stat=source.stat()
-        if stat.st_size>MAX_FILE_BYTES: continue
+        if stat.st_size>_file_limit(source): continue
+        count=messages=0
+        for conversation in iter_conversations_from_file(source,root,provider):
+            count+=1; messages+=conversation_message_count(conversation) or 0
+        if not count: continue
         items.append({"path":source.relative_to(root).as_posix(),"bytes":stat.st_size,
-            "sha256":hashlib.sha256(source.read_bytes()).hexdigest(),"modified_at":datetime.fromtimestamp(stat.st_mtime,timezone.utc).isoformat()})
+            "sha256":_file_sha256(source),"modified_at":datetime.fromtimestamp(stat.st_mtime,timezone.utc).isoformat(),
+            "conversation_count":count,"message_count":messages})
     return {"provider":provider,"root_path":str(root),"eligible":items,"count":len(items)}
 
 
@@ -179,17 +195,6 @@ def _state_db():
         db.close()
 
 
-def _payload(path,root,provider):
-    if path.suffix.lower()==".jsonl":
-        conversation=_jsonl_conversation(path,root,provider)
-        if not conversation: raise ValueError("No conversation messages found")
-        return {"conversation":conversation}
-    data=json.loads(path.read_text(encoding="utf-8-sig",errors="replace"))
-    if isinstance(data,list): return {"conversations":data}
-    if isinstance(data,dict) and any(key in data for key in ("conversations","conversation","messages")): return data
-    raise ValueError("JSON does not contain conversations, conversation, or messages")
-
-
 def sync(source_id=None):
     config=load_config()
     if config.get("token"): token=unprotect_token(config["token"])
@@ -202,14 +207,27 @@ def sync(source_id=None):
     with _state_db() as db:
         for source in sources:
             root=_safe_root(source["root_path"]); changed=unchanged=failed=0; errors=[]
-            for path in _candidate_files(root):
-                if path.suffix.lower() not in {".json",".jsonl"} or path.stat().st_size>MAX_FILE_BYTES: continue
-                relative=path.relative_to(root).as_posix(); digest=hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in _candidate_files(root,source["provider"]):
+                if not eligible_file(path,source["provider"]) or path.stat().st_size>_file_limit(path): continue
+                relative=path.relative_to(root).as_posix(); digest=_file_sha256(path)
                 prior=db.execute("SELECT sha256 FROM files WHERE source_id=? AND path=?",(source["id"],relative)).fetchone()
                 if prior and prior[0]==digest: unchanged+=1; continue
                 try:
-                    status,result=_request(config["server"],"/api/v2/integrations/import",token,_payload(path,root,source["provider"]))
-                    if status not in {200,201,202}: raise RuntimeError(result.get("error") or f"Delivery failed ({status})")
+                    batch=[]; batch_bytes=0; imported=0
+                    def flush_batch():
+                        nonlocal batch,batch_bytes,imported
+                        if not batch: return
+                        status,result=_request(config["server"],"/api/v2/integrations/import",token,{"conversations":batch})
+                        if status not in {200,201,202}: raise RuntimeError(result.get("error") or f"Delivery failed ({status})")
+                        imported+=int(result.get("conversation_count") or len(batch))
+                        batch=[]; batch_bytes=0
+                    for record in iter_conversations_from_file(path,root,source["provider"]):
+                        item_bytes=len(json.dumps(record,ensure_ascii=False).encode("utf-8"))
+                        if batch and (len(batch)>=50 or batch_bytes+item_bytes>2*1024*1024): flush_batch()
+                        batch.append(record); batch_bytes+=item_bytes
+                    flush_batch()
+                    if not imported: continue
+                    if _file_sha256(path)!=digest: raise ValueError("Source changed during sync; retry after it settles")
                     db.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?)",(source["id"],relative,digest,_now())); changed+=1
                 except Exception as exc:
                     failed+=1

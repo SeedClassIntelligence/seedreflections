@@ -197,6 +197,44 @@ class SeedBridgeAnywhereTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "SEEDBRIDGE_TOKEN"):
             sb_anywhere.push()
 
+    def test_batched_export_retry_does_not_duplicate_earlier_batches(self) -> None:
+        with patch.object(sb_anywhere, "_windows_protect", lambda raw: b"protected:" + raw), patch.object(
+            sb_anywhere, "_windows_unprotect", lambda raw: raw.removeprefix(b"protected:")
+        ):
+            paired = self._invoke("seedbridge", "create-token", "--name", "Batch test", "--provider", "folder", "--pair")
+            self.assertEqual(paired.exit_code, 0, paired.output)
+            source = self.base / "export"
+            source.mkdir()
+            (source / "conversations.json").write_text(json.dumps([
+                {"id": f"conversation-{i}", "title": f"Conversation {i}", "messages": [
+                    {"id": f"message-{i}", "role": "user", "content": f"Question {i}"}
+                ]} for i in range(7)
+            ]), encoding="utf-8")
+            connected = self._invoke("seedbridge", "connect", "folder", str(source), "--authorize")
+            self.assertEqual(connected.exit_code, 0, connected.output)
+            original = sb_anywhere._post_integration
+            calls = 0
+
+            def fail_second_batch(*args, **kwargs):
+                nonlocal calls
+                if args[1] == "/api/v2/integrations/import":
+                    calls += 1
+                    if calls == 2:
+                        return 503, {"error": "simulated interruption"}
+                return original(*args, **kwargs)
+
+            with patch.object(sb_anywhere, "BATCH_CONVERSATIONS", 3), patch.object(
+                sb_anywhere, "_post_integration", side_effect=fail_second_batch
+            ):
+                first = json.loads(self._invoke("seedbridge", "push").output)
+            self.assertEqual(first["total_failed"], 1)
+            self.assertEqual(len(archive_store.list_conversations()), 3)
+            with patch.object(sb_anywhere, "BATCH_CONVERSATIONS", 3):
+                second = json.loads(self._invoke("seedbridge", "push").output)
+            self.assertEqual(second["total_synced"], 1)
+            self.assertEqual(len(archive_store.list_conversations()), 7)
+            self.assertEqual(json.loads(self._invoke("seedbridge", "push").output)["total_unchanged"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

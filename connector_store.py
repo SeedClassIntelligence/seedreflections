@@ -8,20 +8,20 @@ from pathlib import Path
 
 from archive_store import DB_PATH, import_json
 from document_ingest import import_document_path
+from cli.cli_anything.seedreflections.core.source_formats import (
+    conversation_message_count, eligible_file, iter_conversations_from_file,
+    provider_catalog as shared_provider_catalog,
+)
 
 ARCHIVE_SUFFIXES={".json",".jsonl"}
 DOCUMENT_SUFFIXES={".pdf",".docx",".xlsx",".xlsm",".html",".htm",".rtf",".txt",".md",".csv",".tsv",".log",".xml",".zip"}
 SUPPORTED_SUFFIXES=ARCHIVE_SUFFIXES | DOCUMENT_SUFFIXES
+MAX_CONVERSATION_FILE_BYTES=2*1024*1024*1024
+MAX_DOCUMENT_FILE_BYTES=250*1024*1024
 ADAPTER_OPERATIONS=("discover","authorize","enumerate","preview","import","sync","reconcile","disconnect","health")
 BRIDGE_NAME="SeedBridge"
 BRIDGE_VERSION="1.0"
-PROVIDERS={
-    "codex":{"name":"Codex","paths":[Path(os.environ.get("CODEX_HOME",str(Path.home()/".codex")))/"sessions"]},
-    "claude_code":{"name":"Claude Code","paths":[Path.home()/".claude"/"projects"]},
-    "claude_cowork":{"name":"Claude Cowork","paths":[Path(os.environ.get("APPDATA",""))/"Claude",Path(os.environ.get("LOCALAPPDATA",""))/"AnthropicClaude"]},
-    "cursor":{"name":"Cursor","paths":[Path(os.environ.get("APPDATA",""))/"Cursor"/"User"/"workspaceStorage"]},
-    "folder":{"name":"AI or work folder","paths":[]},
-}
+PROVIDERS=shared_provider_catalog()
 
 def bridge_manifest(workspace_id="local"):
     """Describe the installed bridge without implying unsupported cloud access."""
@@ -40,6 +40,15 @@ def bridge_manifest(workspace_id="local"):
     }
 
 def _now(): return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+def _file_sha256(path):
+    digest=hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda:stream.read(1024*1024),b""): digest.update(block)
+    return digest.hexdigest()
+
+def _file_limit(path,provider):
+    return MAX_CONVERSATION_FILE_BYTES if path.suffix.lower()==".json" and eligible_file(path,provider) else MAX_DOCUMENT_FILE_BYTES
 
 @contextmanager
 def _connect():
@@ -77,13 +86,16 @@ def initialize():
 def adapter_catalog():
     return [{"provider":provider,"name":definition["name"],"transport":"local_filesystem",
         "operations":list(ADAPTER_OPERATIONS),"formats":[suffix.lstrip(".") for suffix in sorted(SUPPORTED_SUFFIXES)],"read_only":True,
-        "canonical_contract_version":"1.0","availability":"operational"} for provider,definition in PROVIDERS.items()]
+        "conversation_formats":["json","jsonl"]+(["md"] if provider=="aider" else []),
+        "canonical_contract_version":"1.0",
+        "availability":"format_supported" if provider in {"codex","claude_code","gemini_cli","jan","aider","open_webui","folder"} else "requires_sample_validation"}
+        for provider,definition in PROVIDERS.items()]
 
 def discover():
     """Report where each tool usually keeps its history and whether that folder exists on this computer."""
     found=[]
     for provider,definition in PROVIDERS.items():
-        if provider=="folder": continue
+        if not definition["paths"]: continue
         paths=[]; checked=[]
         candidates=list(definition["paths"])
         if provider=="claude_code" and os.environ.get("CLAUDE_CONFIG_DIR"): candidates.insert(0,Path(os.environ["CLAUDE_CONFIG_DIR"])/"projects")
@@ -130,49 +142,15 @@ def remove_connector(connector_id,workspace_id="local"):
     if not changed: raise KeyError("Connector not found")
     return {"status":"disconnected"}
 
-def _text(value):
-    if isinstance(value,str): return value
-    if isinstance(value,list): return "\n".join(filter(None,(_text(item.get("text") if isinstance(item,dict) else item) for item in value)))
-    if isinstance(value,dict): return _text(value.get("content") or value.get("text") or "")
-    return ""
-
-def _jsonl_conversation(path,root,provider):
-    messages=[]; session_id=None; title=None; cwd=None
-    with path.open("r",encoding="utf-8-sig",errors="replace") as stream:
-        for line_number,line in enumerate(stream):
-            line=line.strip()
-            if not line: continue
-            try: record=json.loads(line)
-            except json.JSONDecodeError: continue
-            if not isinstance(record,dict): continue
-            session_id=session_id or record.get("sessionId") or record.get("session_id")
-            cwd=cwd or record.get("cwd")
-            payload=record.get("payload") if isinstance(record.get("payload"),dict) else None
-            if payload and payload.get("type")=="session_meta" or (payload and record.get("type")=="session_meta"):
-                session_id=session_id or payload.get("id"); cwd=cwd or payload.get("cwd")
-            message=record.get("message") if isinstance(record.get("message"),dict) else (payload if payload and payload.get("type")=="message" else record)
-            role=message.get("role") or record.get("type") or "unknown"
-            if role in {"human"}: role="user"
-            if role not in {"user","assistant","system","tool"}: continue
-            content=_text(message.get("content") or record.get("content"))
-            if not content.strip(): continue
-            messages.append({"id":record.get("uuid") or record.get("id") or f"line-{line_number+1}","parent_id":record.get("parentUuid") or record.get("parent_id"),
-                "role":role,"content":content,"created_at":record.get("timestamp") or record.get("created_at")})
-            if not title and role=="user": title=" ".join(content.split())[:100]
-    if not messages: return None
-    relative=path.relative_to(root).as_posix()
-    return {"id":str(session_id or f"{provider}:{relative}"),"title":title or path.stem,"source_platform":provider,
-        "source_path":relative,"project_path":cwd,"messages":messages,"updated_at":datetime.fromtimestamp(path.stat().st_mtime,timezone.utc).isoformat()}
-
-def _candidate_files(root):
+def _candidate_files(root,provider="folder"):
     files=[]
     for path in root.rglob("*"):
-        if path.is_file() and path.suffix.lower() in SUPPORTED_SUFFIXES:
+        if path.is_file() and (eligible_file(path,provider) or path.suffix.lower() in DOCUMENT_SUFFIXES):
             try: inside=root in path.resolve().parents
             except OSError: inside=False
             if not inside: continue   # a link that points outside the chosen folder is never read
             files.append(path)
-            if len(files)>=10000: break
+            if len(files)>10000: raise ValueError("This folder has more than 10,000 supported files; choose a narrower source folder")
     return files
 
 def preview_source(provider,root_path,workspace_id="local"):
@@ -180,30 +158,31 @@ def preview_source(provider,root_path,workspace_id="local"):
     root=Path(str(root_path or "")).expanduser().resolve()
     if not root.is_dir(): raise ValueError("The selected source folder does not exist")
     if root==Path(root.anchor) or root==Path.home().resolve(): raise ValueError("Choose the specific AI application data folder, not an entire drive or home folder")
-    items=[]; total_bytes=0; unreadable=[]
-    for path in _candidate_files(root):
+    items=[]; total_bytes=0; unreadable=[]; unreadable_reasons={}
+    for path in _candidate_files(root,provider):
         try:
             stat=path.stat(); relative=path.relative_to(root).as_posix(); total_bytes+=stat.st_size
-            if stat.st_size>250*1024*1024:
-                unreadable.append(relative); continue
+            if stat.st_size>_file_limit(path,provider):
+                unreadable.append(relative); unreadable_reasons[relative]="File exceeds the configured size limit"; continue
             title=path.stem; conversation_count=1; message_count=None
-            if path.suffix.lower()==".jsonl":
-                conversation=_jsonl_conversation(path,root,provider)
-                if not conversation: unreadable.append(relative); continue
-                title=conversation["title"]; message_count=len(conversation["messages"])
-            elif path.suffix.lower()==".json":
-                data=json.loads(path.read_text(encoding="utf-8-sig",errors="replace"))
-                records=(data.get("conversations") or data.get("data") or [data]) if isinstance(data,dict) else data
-                conversation_count=len(records) if isinstance(records,list) else 0
-                if conversation_count==0: unreadable.append(relative); continue
+            if eligible_file(path,provider):
+                conversation_count=0; message_count=0
+                for item in iter_conversations_from_file(path,root,provider):
+                    if conversation_count==0: title=str(item.get("title") or path.stem)
+                    conversation_count+=1
+                    counted=conversation_message_count(item)
+                    message_count=None if counted is None or message_count is None else message_count+counted
+                if not conversation_count:
+                    unreadable.append(relative); unreadable_reasons[relative]="No readable conversations found"; continue
             else:
                 conversation_count=1
             items.append({"path":relative,"title":title,"format":path.suffix.lower().lstrip("."),"byte_count":stat.st_size,
                 "modified_at":datetime.fromtimestamp(stat.st_mtime,timezone.utc).isoformat(),"conversation_count":conversation_count,
-                "message_count":message_count,"sha256":hashlib.sha256(path.read_bytes()).hexdigest()})
-        except Exception: unreadable.append(str(path.relative_to(root)))
+                "message_count":message_count,"sha256":_file_sha256(path)})
+        except Exception as exc:
+            relative=str(path.relative_to(root)); unreadable.append(relative); unreadable_reasons[relative]=str(exc)
     preview_id=uuid.uuid4().hex; created=datetime.now(timezone.utc); expires=created.timestamp()+1800
-    manifest={"items":items,"unreadable":unreadable,"total_bytes":total_bytes}
+    manifest={"items":items,"unreadable":unreadable,"unreadable_reasons":unreadable_reasons,"total_bytes":total_bytes}
     initialize()
     with _connect() as db:
         db.execute("DELETE FROM source_connector_previews WHERE expires_at<?",(_now(),))
@@ -220,7 +199,7 @@ def connect_preview(preview_id,selected_paths=None,include_new=True,auto_sync=Tr
     for item in authorized:
         candidate=(root/item["path"]).resolve()
         if root not in candidate.parents or not candidate.is_file(): raise ValueError("A previewed source item is no longer available; review the source again")
-        if hashlib.sha256(candidate.read_bytes()).hexdigest()!=item["sha256"]: raise ValueError("Source content changed after preview; review it again before importing")
+        if _file_sha256(candidate)!=item["sha256"]: raise ValueError("Source content changed after preview; review it again before importing")
     scope={"mode":"all" if include_new else "selected","paths":selected}
     connector=add_connector(row["provider"],row["root_path"],auto_sync,workspace_id,scope)
     return {"connector":connector,"sync":sync_connector(connector["id"],workspace_id)}
@@ -232,27 +211,42 @@ def sync_connector(connector_id,workspace_id="local"):
     root=Path(row["root_path"]); provider=row["provider"]; scope=json.loads(row["scope_json"] or '{"mode":"all","paths":[]}')
     if not root.is_dir(): raise ValueError("Connected source folder is unavailable")
     scanned=changed=conversations=messages=skipped=0; errors=[]; reconciliation={"added":0,"updated":0,"unchanged":0}
-    files=_candidate_files(root)
+    files=_candidate_files(root,provider)
     if scope.get("mode")=="selected":
         selected=set(scope.get("paths") or []); files=[path for path in files if path.relative_to(root).as_posix() in selected]
     for path in files:
         scanned+=1
         try:
             stat=path.stat()
-            if stat.st_size>250*1024*1024: skipped+=1; continue
+            if stat.st_size>_file_limit(path,provider): skipped+=1; continue
             relative=path.relative_to(root).as_posix()
-            digest=hashlib.sha256(path.read_bytes()).hexdigest()
+            digest=_file_sha256(path)
             with _connect() as db: prior=db.execute("SELECT sha256 FROM source_connector_files WHERE connector_id=? AND relative_path=?",(connector_id,relative)).fetchone()
             if prior and prior["sha256"]==digest: continue
-            if path.suffix.lower()==".jsonl":
-                conversation=_jsonl_conversation(path,root,provider)
-                if not conversation: skipped+=1; continue
-                result=import_json(json.dumps([conversation],ensure_ascii=False),f"{provider}-{path.stem}.json")
-            elif path.suffix.lower()==".json":
-                result=import_json(path.read_text(encoding="utf-8-sig",errors="replace"),path.name)
+            if eligible_file(path,provider):
+                batch=[]; batch_bytes=0; imported=0; message_total=0; totals={"added":0,"updated":0,"unchanged":0}
+                def flush_batch():
+                    nonlocal batch,batch_bytes,imported,message_total
+                    if not batch: return
+                    outcome=import_json(json.dumps(batch,ensure_ascii=False),f"{provider}-{path.stem}.json")
+                    imported+=len(outcome.get("conversations") or [])
+                    message_total+=int(outcome.get("message_count") or 0)
+                    for key in totals: totals[key]+=int(outcome.get("reconciliation",{}).get(key,0) or 0)
+                    batch=[]; batch_bytes=0
+                for record in iter_conversations_from_file(path,root,provider):
+                    item_bytes=len(json.dumps(record,ensure_ascii=False).encode("utf-8"))
+                    if batch and (len(batch)>=50 or batch_bytes+item_bytes>2*1024*1024): flush_batch()
+                    batch.append(record)
+                    batch_bytes+=item_bytes
+                flush_batch()
+                if not imported: skipped+=1; continue
+                if _file_sha256(path)!=digest: raise ValueError("Source changed during sync; retry after it settles")
+                result={"message_count":message_total,"reconciliation":totals}
+                result_conversations=imported
             else:
                 result=import_document_path(path,path.name)
-            changed+=1; conversations+=len(result.get("conversations",[])); messages+=int(result.get("message_count",result.get("messages",0)) or 0)
+                result_conversations=len(result.get("conversations",[]))
+            changed+=1; conversations+=result_conversations; messages+=int(result.get("message_count",result.get("messages",0)) or 0)
             for outcome in reconciliation: reconciliation[outcome]+=int(result.get("reconciliation",{}).get(outcome,0) or 0)
             with _connect() as db: db.execute("INSERT OR REPLACE INTO source_connector_files VALUES(?,?,?,?,?,?)",(connector_id,relative,digest,stat.st_size,stat.st_mtime_ns,_now()))
         except Exception as exc:
