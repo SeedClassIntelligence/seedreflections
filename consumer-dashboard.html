@@ -18,8 +18,24 @@
 })();
 </script>
 <link id="seed-agent-workspace-css" rel="stylesheet" href="/assets/agent-workspace.css">
-<link rel="preload" as="script" href="/assets/agent-workspace.js">
+<script defer src="/assets/agent-workspace.js"></script>
 <style>
+html.aw-booting .section:not(#section-workspace),
+html.aw-booting #section-workspace .section-head,
+html.aw-booting #section-workspace .cockpit-shelf,
+html.aw-booting #section-workspace .cockpit-chat > .cockpit-panel-head,
+html.aw-booting #section-workspace .cockpit-chat > .chat-wrap {
+  display: none !important;
+}
+html.aw-booting #section-workspace .cockpit-layout {
+  border: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+html.aw-booting #section-workspace .cockpit-chat {
+  border-color: transparent !important;
+  background: transparent !important;
+}
 @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500&display=swap');
 /* ── Reset & Variables ──────────────────────────────────────────────── */
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -2217,7 +2233,7 @@ body {
 
 
 <!-- ── Intake: the clear beginning of the product lifecycle ─────── -->
-<div class="section" id="section-intake">
+<div class="section" id="section-intake" style="display:none">
   <div class="journey-shell">
     <button class="btn btn-ghost workspace-source-close" style="display:none;float:right" onclick="closeWorkspaceSources()">Close</button>
     <div class="journey-kicker">Sources</div>
@@ -2559,7 +2575,7 @@ body {
 </div>
 
 <!-- ── Idea Garden ────────────────────────────────────────────────── -->
-<div class="section" id="section-garden">
+<div class="section" id="section-garden" style="display:none">
   <div class="section-head">
     <div><div class="journey-kicker">Overview</div><div class="section-title">The state of your work.</div><p class="workspace-intro">What needs you, what you have saved, and what the archive holds. Each button opens the place where you act on it.</p></div>
   </div>
@@ -2583,7 +2599,7 @@ body {
 </div>
 
 <!-- ── Cross-Platform Intelligence ────────────────────────────────── -->
-<div class="section" id="section-platforms">
+<div class="section" id="section-platforms" style="display:none">
   <div class="section-head">
     <div><div class="section-title">Source coverage</div><p class="workspace-intro">Providers actually represented in your archive. Connected services and available AI models are managed separately.</p></div>
   </div>
@@ -2604,7 +2620,7 @@ body {
 </div>
 
 <!-- ── Idea Browser ───────────────────────────────────────────────── -->
-<div class="section" id="section-browser">
+<div class="section" id="section-browser" style="display:none">
   <div class="section-head review-only"><div><div class="journey-kicker">Review</div><div class="section-title">Confirm what becomes part of your work</div><p class="workspace-intro">Seed Reflections proposes ideas and relationships from source evidence. Nothing becomes accepted knowledge until you decide.</p></div></div>
   <div class="inbox review-only" id="review-inbox">
     <div class="inbox-toolbar">
@@ -7746,11 +7762,39 @@ function toggleProjectMemoryDrawer(force) {
   shelf.classList.remove('collapsed');
 }
 
+function _mountAgentWorkspaceNow(host, panel, wsSection) {
+  if (!window.SeedAgentWorkspace || host.dataset.mounted === '1') return false;
+  host.hidden = false;
+  host.dataset.mounted = '1';
+  panel.classList.add('agent-workspace-mounted');
+  if (wsSection) wsSection.classList.add('playground-active');
+  try { localStorage.setItem('seed_agent_workspace_ready', '1'); } catch (e) {}
+  var shelfBtn = document.getElementById('shelf-toggle-btn');
+  if (shelfBtn) {
+    shelfBtn.textContent = '×';
+    shelfBtn.title = 'Close Project memory';
+    shelfBtn.onclick = function() { toggleProjectMemoryDrawer(false); };
+  }
+  window.SeedAgentWorkspace.mount(host, {
+    onOpenSources: function(subtab) { openWorkspaceSources(subtab || 'upload'); },
+    onArtifactSaved: function() { if (typeof loadArtifacts === 'function') loadArtifacts(); },
+    onToggleMemory: function() { toggleProjectMemoryDrawer(); },
+    onOpenTools: function() { openToolsManager(); },
+    onOpenSettings: function() { switchDashTab('account'); }
+  });
+  document.documentElement.classList.remove('aw-booting');
+  return true;
+}
+
 async function mountAgentWorkspaceIfAvailable() {
   var host = document.getElementById('workspace-agent-root');
   var panel = document.getElementById('cockpit-chat-panel');
   var wsSection = document.getElementById('section-workspace');
   if (!host || !panel || host.dataset.mounted === '1') return;
+  if (window.SeedAgentWorkspace) {
+    _mountAgentWorkspaceNow(host, panel, wsSection);
+    return;
+  }
   try {
     if (!document.getElementById('seed-agent-workspace-css')) {
       var link = document.createElement('link');
@@ -7767,27 +7811,7 @@ async function mountAgentWorkspaceIfAvailable() {
       script.onerror = reject;
       document.body.appendChild(script);
     });
-    if (window.SeedAgentWorkspace) {
-      host.hidden = false;
-      host.dataset.mounted = '1';
-      panel.classList.add('agent-workspace-mounted');
-      if (wsSection) wsSection.classList.add('playground-active');
-      try { localStorage.setItem('seed_agent_workspace_ready', '1'); } catch (e) {}
-      document.documentElement.classList.remove('aw-booting');
-      var shelfBtn = document.getElementById('shelf-toggle-btn');
-      if (shelfBtn) {
-        shelfBtn.textContent = '×';
-        shelfBtn.title = 'Close Project memory';
-        shelfBtn.onclick = function() { toggleProjectMemoryDrawer(false); };
-      }
-      window.SeedAgentWorkspace.mount(host, {
-        onOpenSources: function(subtab) { openWorkspaceSources(subtab || 'upload'); },
-        onArtifactSaved: function() { if (typeof loadArtifacts === 'function') loadArtifacts(); },
-        onToggleMemory: function() { toggleProjectMemoryDrawer(); },
-        onOpenTools: function() { openToolsManager(); },
-        onOpenSettings: function() { switchDashTab('account'); }
-      });
-    } else {
+    if (!_mountAgentWorkspaceNow(host, panel, wsSection)) {
       document.documentElement.classList.remove('aw-booting');
     }
   } catch (err) {
@@ -7829,6 +7853,13 @@ function setupChatInput() {
 /* ── Init ──────────────────────────────────────────────────────────── */
 document.addEventListener('DOMContentLoaded', function() {
   try { applyDashboardTheme(localStorage.getItem('seed_dashboard_theme') || 'dark'); } catch (e) { applyDashboardTheme('dark'); }
+  var journeyVersion = localStorage.getItem('seed_reflections_journey_version');
+  var savedTab = journeyVersion === '4' ? (localStorage.getItem('active_dash_tab') || 'workspace') : 'workspace';
+  localStorage.setItem('seed_reflections_journey_version', '4');
+  if (window.SeedAgentWorkspace) {
+    mountAgentWorkspaceIfAvailable();
+  }
+  switchDashTab(savedTab);
   setupChatInput();
   enableCompanionIfConfigured();
   restoreRailStates();
@@ -7836,10 +7867,6 @@ document.addEventListener('DOMContentLoaded', function() {
   loadAccountSettings();
   loadTeamSettings();
   acceptPendingTeamInvitation();
-  var journeyVersion = localStorage.getItem('seed_reflections_journey_version');
-  var savedTab = journeyVersion === '4' ? (localStorage.getItem('active_dash_tab') || 'workspace') : 'workspace';
-  localStorage.setItem('seed_reflections_journey_version', '4');
-  switchDashTab(savedTab);
 });
 </script>
 <script src="assets/prompt-engine.js"></script>
