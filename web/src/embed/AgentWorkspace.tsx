@@ -6,6 +6,7 @@ export interface WorkspaceHostCallbacks {
   onArtifactSaved?: () => void;
   onToggleMemory?: () => void;
   onOpenTools?: () => void;
+  onOpenSettings?: () => void;
 }
 
 export interface WorkspaceBridgeHandle {
@@ -144,6 +145,34 @@ interface CanvasSourceView {
   loading: boolean;
 }
 
+interface ModelOptionsCatalog {
+  platform_ai: {
+    label: string;
+    available: boolean;
+    cloud_configured: boolean;
+    default_provider: string;
+    default_model: string;
+    providers: Array<{
+      provider: string;
+      label: string;
+      available: boolean;
+      models: string[];
+      note?: string;
+    }>;
+  };
+  own_key: {
+    label: string;
+    any_connected: boolean;
+    providers: Array<{
+      provider: string;
+      label: string;
+      connected: boolean;
+      models: string[];
+    }>;
+  };
+  connection_note: string;
+}
+
 type PopoverKind = null | "sessions" | "sources" | "runtime" | "model" | "scope";
 type CanvasTab = "preview" | "edit" | "diff" | "source";
 type RecentFilter = "all" | "artifacts" | "sources";
@@ -248,6 +277,7 @@ export const AgentWorkspace: React.FC<{
 
   // Compact composer controls (hidden inside sleek popovers)
   const [openPopover, setOpenPopover] = useState<PopoverKind>(null);
+  const [modelOptions, setModelOptions] = useState<ModelOptionsCatalog | null>(null);
   const [provider, setProvider] = useState("ollama");
   const [model, setModel] = useState("qwen2.5:7b");
   const [billed, setBilled] = useState<"platform" | "own_key">("platform");
@@ -354,6 +384,15 @@ export const AgentWorkspace: React.FC<{
     void loadCompanionState();
     apiJson<{ runners?: RunnerSpec[] }>("/api/v2/runners")
       .then((d) => setRunners(d.runners || []))
+      .catch(() => {});
+    apiJson<ModelOptionsCatalog>("/api/v2/work/model-options")
+      .then((opts) => {
+        setModelOptions(opts);
+        if (opts.platform_ai?.default_provider) {
+          setProvider(opts.platform_ai.default_provider);
+          setModel(opts.platform_ai.default_model || MODEL_PRESETS[opts.platform_ai.default_provider]?.defaultModel || "qwen2.5:7b");
+        }
+      })
       .catch(() => {});
     apiJson<{ user_name?: string }>("/api/v2/settings")
       .then((s) => {
@@ -992,7 +1031,7 @@ export const AgentWorkspace: React.FC<{
   const runtimeLabel = runnerId === "builtin" ? "Built-in" : runnerId === "opencode" ? "OpenCode" : "Goose";
   const scopeLabel =
     scope === "read_only" ? "Read-only" : scope === "draft_and_propose" ? "Draft & Propose" : "Project Sandbox";
-  const shortModelLabel = `${MODEL_PRESETS[provider]?.label || provider} · ${model}`;
+  const shortModelLabel = `${billed === "platform" ? "SeedReflections AI" : "My Account"} · ${model}`;
 
   // Reusable clean composer (rendered centered in Hero state, pinned at bottom during active thread)
   const renderComposer = (isHero: boolean) => (
@@ -1114,7 +1153,7 @@ export const AgentWorkspace: React.FC<{
 
           {/* @-Source Picker Popover */}
           {openPopover === "sources" && (
-            <div className="aw-popover">
+            <div className={`aw-popover ${isHero ? "aw-popover-down" : ""}`}>
               <div className="aw-popover-title">Attach source from archive / SeedBridge</div>
               <input
                 type="text"
@@ -1153,7 +1192,7 @@ export const AgentWorkspace: React.FC<{
 
           {/* Scope Popover */}
           {openPopover === "scope" && (
-            <div className="aw-popover">
+            <div className={`aw-popover ${isHero ? "aw-popover-down" : ""}`}>
               <div className="aw-popover-title">Capability scope</div>
               {[
                 {
@@ -1212,7 +1251,7 @@ export const AgentWorkspace: React.FC<{
 
           {/* Runtime Popover */}
           {openPopover === "runtime" && (
-            <div className="aw-popover aw-popover-right">
+            <div className={`aw-popover aw-popover-right ${isHero ? "aw-popover-down" : ""}`}>
               <div className="aw-popover-title">Execution runtime</div>
               {[
                 {
@@ -1284,53 +1323,106 @@ export const AgentWorkspace: React.FC<{
             </div>
           )}
 
-          {/* Model Popover */}
+          {/* Model Popover — Aligned to SeedReflections AI vs Own Model Account doctrine */}
           {openPopover === "model" && (
-            <div className="aw-popover aw-popover-right">
-              <div className="aw-popover-title">Model & key mode</div>
-              <div className="aw-pop-field">
-                <label>Provider</label>
-                <select
-                  className="aw-pop-select"
-                  value={provider}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setProvider(next);
-                    setModel(MODEL_PRESETS[next]?.defaultModel || "");
-                  }}
-                >
-                  {Object.entries(MODEL_PRESETS).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="aw-pop-field">
-                <label>Model ID</label>
-                <input
-                  type="text"
-                  className="aw-pop-input"
-                  value={model}
-                  list="aw-model-datalist"
-                  onChange={(e) => setModel(e.target.value)}
-                />
-                <datalist id="aw-model-datalist">
-                  {(MODEL_PRESETS[provider]?.models || []).map((m) => (
-                    <option key={m} value={m} />
-                  ))}
-                </datalist>
-              </div>
-              <div className="aw-pop-field">
-                <label>Key mode</label>
-                <select
-                  className="aw-pop-select"
-                  value={billed}
-                  onChange={(e) => setBilled(e.target.value as "platform" | "own_key")}
-                >
-                  <option value="platform">Managed / Local</option>
-                  <option value="own_key">Own API Key (encrypted)</option>
-                </select>
+            <div className={`aw-popover aw-popover-right ${isHero ? "aw-popover-down" : ""}`} style={{ width: 340 }}>
+              <div className="aw-popover-title">AI Model Source</div>
+              <button
+                type="button"
+                className={`aw-pop-option ${billed === "platform" ? "selected" : ""}`}
+                onClick={() => {
+                  setBilled("platform");
+                  if (modelOptions?.platform_ai?.default_provider) {
+                    setProvider(modelOptions.platform_ai.default_provider);
+                    setModel(modelOptions.platform_ai.default_model);
+                  } else {
+                    setProvider("ollama");
+                    setModel("qwen2.5:7b");
+                  }
+                }}
+              >
+                <strong>Use SeedReflections AI</strong>
+                <small>Supplied by SeedReflections with plan allowances. No API key required.</small>
+              </button>
+              <button
+                type="button"
+                className={`aw-pop-option ${billed === "own_key" ? "selected" : ""}`}
+                onClick={() => {
+                  setBilled("own_key");
+                  const firstConnected = modelOptions?.own_key?.providers.find((p) => p.connected);
+                  if (firstConnected) {
+                    setProvider(firstConnected.provider);
+                    setModel(firstConnected.models[0] || MODEL_PRESETS[firstConnected.provider]?.defaultModel || "");
+                  } else if (provider === "ollama") {
+                    setProvider("gemini");
+                    setModel(MODEL_PRESETS.gemini.defaultModel);
+                  }
+                }}
+              >
+                <strong>Use my own model account</strong>
+                <small>Uses your encrypted key from Settings. Billed by your provider; archive & work stay here.</small>
+              </button>
+
+              <div style={{ borderTop: "1px solid var(--aw-border-subtle)", paddingTop: 8, display: "flex", flexDirection: "column", gap: 8 }}>
+                <div className="aw-pop-field">
+                  <label>Provider</label>
+                  <select
+                    className="aw-pop-select"
+                    value={provider}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setProvider(next);
+                      setModel(MODEL_PRESETS[next]?.defaultModel || "");
+                    }}
+                  >
+                    {billed === "platform"
+                      ? (modelOptions?.platform_ai?.providers || Object.entries(MODEL_PRESETS).map(([k, v]) => ({ provider: k, label: v.label, available: k === "ollama", models: v.models }))).map((item) => (
+                          <option key={item.provider} value={item.provider}>
+                            {item.label} {item.available ? "· Ready" : "· Not configured"}
+                          </option>
+                        ))
+                      : (modelOptions?.own_key?.providers || Object.entries(MODEL_PRESETS).filter(([k]) => k !== "ollama").map(([k, v]) => ({ provider: k, label: v.label, connected: false, models: v.models }))).map((item) => (
+                          <option key={item.provider} value={item.provider}>
+                            {item.label} {item.connected ? "· Connected" : "· Key not added"}
+                          </option>
+                        ))}
+                  </select>
+                </div>
+
+                <div className="aw-pop-field">
+                  <label>Model</label>
+                  <input
+                    type="text"
+                    className="aw-pop-input"
+                    value={model}
+                    list="aw-model-datalist"
+                    onChange={(e) => setModel(e.target.value)}
+                  />
+                  <datalist id="aw-model-datalist">
+                    {(MODEL_PRESETS[provider]?.models || []).map((m) => (
+                      <option key={m} value={m} />
+                    ))}
+                  </datalist>
+                </div>
+
+                {billed === "own_key" && (
+                  <button
+                    type="button"
+                    className="aw-btn-ghost"
+                    style={{ width: "100%" }}
+                    onClick={() => {
+                      setOpenPopover(null);
+                      callbacks?.onOpenSettings?.();
+                    }}
+                  >
+                    Manage my model keys in Settings →
+                  </button>
+                )}
+
+                <div style={{ fontSize: 11, lineHeight: 1.45, color: "var(--aw-text-muted)" }}>
+                  {modelOptions?.connection_note ||
+                    "A model key runs new tasks inside SeedReflections; it does not import past chats from that provider."}
+                </div>
               </div>
             </div>
           )}

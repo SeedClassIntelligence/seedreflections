@@ -2093,7 +2093,6 @@ body {
     <button class="app-primary-tab" data-primary="review" onclick="switchDashTab('review')"><span class="nav-glyph" aria-hidden="true">✓</span><span class="nav-label">Review</span></button>
     <button class="app-primary-tab" data-primary="library" onclick="switchDashTab('map')"><span class="nav-glyph" aria-hidden="true">≡</span><span class="nav-label">Library</span></button>
     <button class="app-primary-tab" data-primary="overview" onclick="switchDashTab('overview')"><span class="nav-glyph" aria-hidden="true">⌁</span><span class="nav-label">Overview</span></button>
-    <button class="app-primary-tab" data-primary="seedbridge" onclick="openWorkspaceSources('folder')"><span class="nav-glyph" aria-hidden="true">⇄</span><span class="nav-label">SeedBridge</span></button>
     <button class="app-primary-tab" data-primary="tools" onclick="openToolsManager()"><span class="nav-glyph" aria-hidden="true">⌘</span><span class="nav-label">Tools</span></button>
     <button class="app-primary-tab" data-primary="prompt" onclick="switchDashTab('prompt')"><span class="nav-glyph" aria-hidden="true">#</span><span class="nav-label">Prompts</span></button>
     <button class="app-primary-tab app-more-tab" id="app-more-btn" aria-expanded="false" aria-controls="app-more-sheet" onclick="toggleMoreNav()"><span class="nav-glyph" aria-hidden="true">⋯</span><span class="nav-label">More</span></button>
@@ -7755,7 +7754,8 @@ async function mountAgentWorkspaceIfAvailable() {
         onOpenSources: function(subtab) { openWorkspaceSources(subtab || 'upload'); },
         onArtifactSaved: function() { if (typeof loadArtifacts === 'function') loadArtifacts(); },
         onToggleMemory: function() { toggleProjectMemoryDrawer(); },
-        onOpenTools: function() { openToolsManager(); }
+        onOpenTools: function() { openToolsManager(); },
+        onOpenSettings: function() { switchDashTab('account'); }
       });
     }
   } catch (err) {

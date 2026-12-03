@@ -206,6 +206,33 @@ class UnifiedPlatformAndWorkspaceTests(unittest.TestCase):
             self.assertEqual(del_resp.status_code, 200)
             self.assertTrue(del_resp.json()["deleted"])
 
+    def test_model_options_separates_seedreflections_ai_platform_keys_from_user_keys(self):
+        app = create_app(
+            mode="local",
+            data_dir=self.root / "data",
+            legacy_platform_enabled=True,
+            legacy_data_bridge=True,
+        )
+        with (
+            patch.dict(os.environ, {"GEMINI_API_KEY": "PLATFORM_SECRET_SHOULD_NOT_LEAK"}, clear=False),
+            patch("scia_api.model_gateway_v2.secret_store.get_credential", return_value=""),
+        ):
+            with TestClient(app) as client:
+                resp = client.get("/api/v2/work/model-options")
+                self.assertEqual(resp.status_code, 200)
+                data = resp.json()
+                self.assertNotIn("PLATFORM_SECRET_SHOULD_NOT_LEAK", json.dumps(data))
+                self.assertEqual(data["platform_ai"]["label"], "Use SeedReflections AI")
+                self.assertTrue(data["platform_ai"]["cloud_configured"])
+                self.assertEqual(data["platform_ai"]["default_provider"], "gemini")
+                self.assertEqual(data["own_key"]["label"], "Use my own model account")
+                self.assertFalse(data["own_key"]["any_connected"])
+                self.assertIn("does not import past chats", data["connection_note"])
+                # Strict isolation: platform key resolves for platform, never for own_key
+                gw = app.state.runtime.gateway
+                self.assertEqual(gw.resolve_platform_key("gemini"), "PLATFORM_SECRET_SHOULD_NOT_LEAK")
+                self.assertEqual(gw.resolve_workspace_key("local", "gemini"), "")
+
 
 if __name__ == "__main__":
     unittest.main()

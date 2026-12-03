@@ -189,7 +189,103 @@ class ModelGatewayV2:
         self._transport_fn = transport_fn
 
     def resolve_workspace_key(self, workspace_id: str, provider: str) -> str:
+        """Resolve ONLY the user's encrypted workspace key (never falls back to platform keys)."""
         return secret_store.get_credential(workspace_id, provider)
+
+    def resolve_platform_key(self, provider: str) -> str:
+        """Resolve SeedReflections' server-configured platform API key (never reads user keys)."""
+        p = (provider or "ollama").strip().lower()
+        if p == "ollama":
+            return ""
+        env_map = {
+            "gemini": ("SEED_REFLECTIONS_GEMINI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"),
+            "google": ("SEED_REFLECTIONS_GEMINI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"),
+            "anthropic": ("SEED_REFLECTIONS_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"),
+            "openai": ("SEED_REFLECTIONS_OPENAI_API_KEY", "OPENAI_API_KEY"),
+        }
+        for name in env_map.get(p, ()):
+            val = (os.environ.get(name) or "").strip()
+            if val:
+                return val
+        managed_provider = (os.environ.get("SEED_REFLECTIONS_MANAGED_PROVIDER") or "").strip().lower()
+        managed_key = (os.environ.get("SEED_REFLECTIONS_MANAGED_API_KEY") or "").strip()
+        if managed_key and managed_provider in {p, "google" if p == "gemini" else p}:
+            return managed_key
+        return ""
+
+    def catalog_status(self, workspace_id: str, *, mode: str = "local") -> dict[str, Any]:
+        """Return honest availability for both 'Use SeedReflections AI' and 'Use my own model account'."""
+        presets = [
+            ("gemini", "Gemini", ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]),
+            ("anthropic", "Claude", ["claude-sonnet-4-20250514", "claude-3-5-haiku-20241022"]),
+            ("openai", "OpenAI", ["gpt-4o-mini", "gpt-4o", "o3-mini"]),
+            ("ollama", "Ollama (Local)", ["qwen2.5:7b", "llama3.1:8b", "deepseek-r1:8b", "mistral:7b"]),
+        ]
+        platform_providers: list[dict[str, Any]] = []
+        own_key_providers: list[dict[str, Any]] = []
+        default_provider = "ollama"
+        default_model = "qwen2.5:7b"
+
+        for pid, label, models in presets:
+            if pid == "ollama":
+                ollama_ready = mode == "local" or bool((os.environ.get("OLLAMA_HOST") or "").strip())
+                platform_providers.append(
+                    {
+                        "provider": pid,
+                        "label": label,
+                        "available": ollama_ready,
+                        "models": models,
+                        "note": "Local model runtime on this machine" if ollama_ready else "Not configured",
+                    }
+                )
+            else:
+                has_platform = bool(self.resolve_platform_key(pid))
+                platform_providers.append(
+                    {
+                        "provider": pid,
+                        "label": label,
+                        "available": has_platform,
+                        "models": models,
+                        "note": "Ready via SeedReflections AI" if has_platform else "Not configured on server",
+                    }
+                )
+                has_user_key = bool(self.resolve_workspace_key(workspace_id, pid))
+                own_key_providers.append(
+                    {
+                        "provider": pid,
+                        "label": label,
+                        "connected": has_user_key,
+                        "models": models,
+                    }
+                )
+
+        # Prefer first configured platform cloud provider when present; otherwise local Ollama.
+        for item in platform_providers:
+            if item["provider"] != "ollama" and item["available"]:
+                default_provider = item["provider"]
+                default_model = item["models"][0]
+                break
+
+        any_platform_cloud = any(p["provider"] != "ollama" and p["available"] for p in platform_providers)
+        return {
+            "platform_ai": {
+                "label": "Use SeedReflections AI",
+                "available": any_platform_cloud or (mode == "local"),
+                "cloud_configured": any_platform_cloud,
+                "default_provider": default_provider,
+                "default_model": default_model,
+                "providers": platform_providers,
+            },
+            "own_key": {
+                "label": "Use my own model account",
+                "providers": own_key_providers,
+                "any_connected": any(p["connected"] for p in own_key_providers),
+            },
+            "connection_note": (
+                "A model key runs new tasks inside SeedReflections; it does not import past chats "
+                "from that provider. Use SeedBridge or Upload Doc to bring in history."
+            ),
+        }
 
     def _enforce_budget_and_reserve(self, route: ModelRoute, messages: list[dict[str, Any]], caller: str) -> tuple[str, float]:
         if self._kill_switch_fn():

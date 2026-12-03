@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Any, Iterator
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
@@ -159,6 +160,15 @@ async def workspace_events(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@router.get("/work/model-options")
+def get_work_model_options(
+    session: SessionContext = Depends(require_authenticated),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Honest status of 'Use SeedReflections AI' (platform keys) vs 'Use my own model account' (user keys)."""
+    return runtime.gateway.catalog_status(session.workspace_id, mode=runtime.mode)
 
 
 @router.get("/work/sessions")
@@ -333,11 +343,16 @@ def work_stream(
     prior_turns = (persisted or {}).get("turns", [])[-6:]
     work_repo.append_turn(ws_id, session_id, "user", body.prompt)
 
-    api_key = runtime.gateway.resolve_workspace_key(ws_id, body.provider) if body.billed == "own_key" else ""
+    api_key = (
+        runtime.gateway.resolve_workspace_key(ws_id, body.provider)
+        if body.billed == "own_key"
+        else runtime.gateway.resolve_platform_key(body.provider)
+    )
+    resolved_api_url = body.api_url or (os.environ.get("OLLAMA_HOST", "") if body.provider.lower() == "ollama" else "")
     route = ModelRoute(
         provider=body.provider,
         model=body.model,
-        api_url=body.api_url,
+        api_url=resolved_api_url,
         api_key=api_key,
         billed=body.billed,
     )
