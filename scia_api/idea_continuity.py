@@ -20,6 +20,7 @@ from scia_api.deps import AppRuntime
 from scia_api.model_gateway_v2 import ModelRoute
 
 _WORD_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9_-]{2,}")
+_UUID_LIKE_RE = re.compile(r"^[a-f0-9_-]{8,}$|^[a-z]{2,5}_[a-f0-9-]{8,}$", re.IGNORECASE)
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
 
 _STOPWORDS = frozenset(
@@ -37,6 +38,9 @@ _STOPWORDS = frozenset(
         "okay", "right", "good", "great", "think", "know", "really", "actually",
         "maybe", "something", "anything", "everything", "user", "assistant",
         "system", "message", "conversation", "chat", "untitled",
+        "received", "retained", "instructions", "instruction", "tool", "exec",
+        "stdout", "stderr", "output", "exit", "code", "command", "call", "result",
+        "null", "true", "false", "utf", "http", "https", "json", "jsonl",
     }
 )
 
@@ -103,7 +107,17 @@ def _parse_iso(ts: str | None) -> datetime | None:
 
 
 def _extract_tokens(text: str) -> list[str]:
-    words = [w.lower() for w in _WORD_RE.findall(text or "") if w.lower() not in _STOPWORDS and not w.isdigit()]
+    words = []
+    for raw in _WORD_RE.findall(text or ""):
+        w = raw.lower()
+        if w in _STOPWORDS or w.isdigit() or len(w) > 36:
+            continue
+        if _UUID_LIKE_RE.match(w):
+            continue
+        # Skip machine hashes/IDs that contain 4+ hex digits mixed with separators
+        if sum(ch.isdigit() for ch in w) >= 4 and ("-" in w or "_" in w or len(w) >= 12):
+            continue
+        words.append(w)
     if not words:
         return []
     tokens = list(words)
