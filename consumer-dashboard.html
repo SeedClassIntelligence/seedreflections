@@ -5,6 +5,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Seed Reflections — Idea Intelligence</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='28' font-size='28'>🌱</text></svg>">
+<script>
+(function(){
+  try {
+    var t = localStorage.getItem('seed_dashboard_theme') || 'dark';
+    document.documentElement.setAttribute('data-theme', t === 'light' ? 'light' : 'dark');
+    if (localStorage.getItem('seed_agent_workspace_ready') !== '0') {
+      document.documentElement.classList.add('aw-booting');
+      setTimeout(function(){ document.documentElement.classList.remove('aw-booting'); }, 1800);
+    }
+  } catch (e) {}
+})();
+</script>
+<link id="seed-agent-workspace-css" rel="stylesheet" href="/assets/agent-workspace.css">
+<link rel="preload" as="script" href="/assets/agent-workspace.js">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500&display=swap');
 /* ── Reset & Variables ──────────────────────────────────────────────── */
@@ -2003,8 +2017,22 @@ body {
     min-height: calc(100vh - 56px) !important;
     background: var(--pg-bg) !important;
   }
-  #section-workspace.playground-active .section-head {
+  #section-workspace.playground-active .section-head,
+  html.aw-booting #section-workspace .section-head,
+  html.aw-booting #section-workspace .cockpit-shelf,
+  html.aw-booting #section-workspace .cockpit-chat > .cockpit-panel-head,
+  html.aw-booting #section-workspace .cockpit-chat > .chat-wrap {
     display: none !important;
+  }
+  html.aw-booting #section-workspace .cockpit-layout {
+    border: 0 !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    min-height: calc(100vh - 78px) !important;
+  }
+  html.aw-booting #section-workspace .cockpit-chat {
+    border-color: transparent !important;
+    background: transparent !important;
   }
   #section-workspace.playground-active .cockpit-layout {
     position: relative;
@@ -7744,6 +7772,8 @@ async function mountAgentWorkspaceIfAvailable() {
       host.dataset.mounted = '1';
       panel.classList.add('agent-workspace-mounted');
       if (wsSection) wsSection.classList.add('playground-active');
+      try { localStorage.setItem('seed_agent_workspace_ready', '1'); } catch (e) {}
+      document.documentElement.classList.remove('aw-booting');
       var shelfBtn = document.getElementById('shelf-toggle-btn');
       if (shelfBtn) {
         shelfBtn.textContent = '×';
@@ -7757,12 +7787,16 @@ async function mountAgentWorkspaceIfAvailable() {
         onOpenTools: function() { openToolsManager(); },
         onOpenSettings: function() { switchDashTab('account'); }
       });
+    } else {
+      document.documentElement.classList.remove('aw-booting');
     }
   } catch (err) {
     // Graceful fallback to built-in legacy chat panel if bundle is not present
     host.hidden = true;
     panel.classList.remove('agent-workspace-mounted');
     if (wsSection) wsSection.classList.remove('playground-active');
+    try { localStorage.setItem('seed_agent_workspace_ready', '0'); } catch (e) {}
+    document.documentElement.classList.remove('aw-booting');
   }
 }
 
@@ -7772,9 +7806,15 @@ async function enableCompanionIfConfigured() {
     companionEnabled = !!(response.ok && caps.local_companion);
     document.getElementById('companion-open').hidden = !companionEnabled;
     if (response.ok && caps.agent_workspace) {
-      mountAgentWorkspaceIfAvailable();
+      await mountAgentWorkspaceIfAvailable();
+    } else {
+      try { localStorage.setItem('seed_agent_workspace_ready', '0'); } catch (e) {}
+      document.documentElement.classList.remove('aw-booting');
     }
-  } catch (error) { companionEnabled = false; }
+  } catch (error) {
+    companionEnabled = false;
+    document.documentElement.classList.remove('aw-booting');
+  }
 }
 
 /* ── Auto-resize chat input ────────────────────────────────────────── */
