@@ -27,11 +27,19 @@ seedreflections --json archive search "<query>"
 seedreflections --json archive show <conversation_id>
 seedreflections --json archive import /path/to/export_or_doc.json
 
-# SeedBridge (local consented read-only folder discovery & sync)
-seedreflections --json seedbridge manifest
-seedreflections --json seedbridge discover
+# SeedBridge Anywhere (local OR hosted CLI-to-Cloud consented read-only sync)
+seedreflections --json seedbridge status
+seedreflections --json seedbridge discover --local
+seedreflections --json seedbridge preview <provider> "<folder_path>" --local
+seedreflections --json seedbridge create-token --name "My Laptop" --provider codex --pair
+seedreflections --json seedbridge pair --server https://seedreflections.com --token sr_live_...
+seedreflections --json seedbridge connect <provider> "<folder_path>" --authorize
+seedreflections --json seedbridge push --dry-run
+seedreflections --json seedbridge push
+seedreflections --json seedbridge watch --interval 15
+seedreflections --json seedbridge disconnect <source_id>
+seedreflections --json seedbridge unpair
 seedreflections --json seedbridge list
-seedreflections --json seedbridge preview <provider> "<folder_path>"
 seedreflections --json seedbridge sync <connector_id>
 
 # Human Review Inbox
