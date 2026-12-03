@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import click
+import httpx
 
 from cli_anything.seedreflections import __version__
 from cli_anything.seedreflections.core import (
@@ -18,6 +19,7 @@ from cli_anything.seedreflections.core import (
     artifacts as artifacts_core,
     companion as companion_core,
     review as review_core,
+    seedbridge_anywhere as sb_anywhere,
     work as work_core,
 )
 from cli_anything.seedreflections.core.session import CLISession
@@ -313,9 +315,109 @@ def archive_import(ctx: click.Context, file_path: str) -> None:
     _run(ctx, _do)
 
 
+def _bridge_http_client(obj: CLIContext) -> httpx.Client | None:
+    if obj.backend._transport is not None:
+        return httpx.Client(transport=obj.backend._transport, timeout=obj.backend.timeout)
+    return None
+
+
 @cli.group("seedbridge")
 def seedbridge_group() -> None:
-    """Discover, preview, list, and sync local read-only SeedBridge AI folders."""
+    """Discover, preview, authorize, push, and live-watch local AI folders (local OR hosted)."""
+
+
+@seedbridge_group.command("status")
+@click.pass_context
+def sb_status(ctx: click.Context) -> None:
+    """Show SeedBridge Anywhere pairing status, token protection, and authorized local folders."""
+    def _do(obj: CLIContext):
+        data = sb_anywhere.bridge_status()
+        if obj.as_json:
+            _emit_json(data)
+            return
+        if data["paired"]:
+            obj.skin.success(f"SeedBridge Anywhere paired -> {data['server']}")
+        else:
+            obj.skin.warning("SeedBridge Anywhere not paired yet (run `seedbridge pair --server <url> --token sr_live_...`)")
+        obj.skin.status("Token protection", str(data.get("token_storage") or "(none)"))
+        obj.skin.status("Synced files tracked", str(data.get("synced_files_tracked", 0)))
+        obj.skin.status("Bridge home", str(data.get("home") or ""))
+        sources = data.get("sources") or []
+        if sources:
+            obj.skin.table(
+                ["Source ID", "Provider", "Read-Only", "Root Path"],
+                [[s.get("id", "")[:12], s.get("provider", ""), str(s.get("read_only", True)), s.get("root_path", "")] for s in sources],
+                max_col=58,
+            )
+    _run(ctx, _do)
+
+
+@seedbridge_group.command("create-token")
+@click.option("--name", default="SeedBridge Laptop", show_default=True, help="Human label for this connection token.")
+@click.option("--provider", default="codex", show_default=True, help="Primary provider label (codex, claude_code, claude_cowork, cursor, folder).")
+@click.option("--pair", "auto_pair", is_flag=True, help="Immediately pair this laptop with the newly created token.")
+@click.pass_context
+def sb_create_token(ctx: click.Context, name: str, provider: str, auto_pair: bool) -> None:
+    """Mint a scoped sr_live_ SeedBridge connection token on the active SeedReflections server."""
+    def _do(obj: CLIContext):
+        created = obj.backend.post("/api/v2/integrations", json_body={"name": name, "provider": provider})
+        paired_info = None
+        if auto_pair and created.get("token"):
+            client = _bridge_http_client(obj)
+            try:
+                paired_info = sb_anywhere.pair(obj.backend.base_url, created["token"], client=client)
+            finally:
+                if client is not None:
+                    client.close()
+        out = {"integration": created, "paired": paired_info} if auto_pair else created
+        if obj.as_json:
+            _emit_json(out)
+            return
+        obj.skin.success(f"Created SeedBridge token for '{name}' ({provider})")
+        obj.skin.status("Token (shown once)", str(created.get("token", "")))
+        if paired_info:
+            obj.skin.success(f"Paired automatically -> {paired_info['server']} ({paired_info['token_storage']})")
+        else:
+            obj.skin.info(f"Pair any machine with: seedreflections seedbridge pair --server {obj.backend.base_url} --token <token>")
+    _run(ctx, _do)
+
+
+@seedbridge_group.command("pair")
+@click.option("--server", required=True, help="SeedReflections URL (https://seedreflections.com or http://127.0.0.1:8476).")
+@click.option("--token", required=True, help="Scoped SeedReflections connection token (sr_live_...).")
+@click.pass_context
+def sb_pair(ctx: click.Context, server: str, token: str) -> None:
+    """Pair this machine with a local or hosted SeedReflections workspace using OS-protected token storage."""
+    def _do(obj: CLIContext):
+        client = _bridge_http_client(obj)
+        try:
+            data = sb_anywhere.pair(server, token, client=client)
+        except (ValueError, RuntimeError) as exc:
+            raise BackendError(str(exc)) from None
+        finally:
+            if client is not None:
+                client.close()
+        if obj.as_json:
+            _emit_json(data)
+            return
+        obj.skin.success(f"Paired SeedBridge Anywhere -> {data['server']}")
+        obj.skin.status("Token storage", str(data.get("token_storage", "")))
+        if data.get("environment_required"):
+            obj.skin.warning("OS token protection was unavailable; export SEEDBRIDGE_TOKEN before running `push` or `watch`.")
+    _run(ctx, _do)
+
+
+@seedbridge_group.command("unpair")
+@click.pass_context
+def sb_unpair(ctx: click.Context) -> None:
+    """Remove local SeedBridge Anywhere pairing credentials from this machine."""
+    def _do(obj: CLIContext):
+        data = sb_anywhere.unpair()
+        if obj.as_json:
+            _emit_json(data)
+            return
+        obj.skin.success("SeedBridge Anywhere unpaired on this machine.")
+    _run(ctx, _do)
 
 
 @seedbridge_group.command("manifest")
@@ -333,14 +435,30 @@ def sb_manifest(ctx: click.Context) -> None:
 
 
 @seedbridge_group.command("discover")
+@click.option("--local", "local_only", is_flag=True, help="Scan folders directly on this computer without calling the server.")
 @click.pass_context
-def sb_discover(ctx: click.Context) -> None:
+def sb_discover(ctx: click.Context, local_only: bool) -> None:
     """Auto-discover local Codex, Claude Code, Claude Cowork, and Cursor history folders."""
     def _do(obj: CLIContext):
-        data = archive_core.seedbridge_connectors(obj.backend)
-        discovered = data.get("discovered") or []
+        source_mode = "local_cli"
+        desktop_required = False
+        if local_only:
+            discovered = sb_anywhere.local_discover()
+        else:
+            try:
+                data = archive_core.seedbridge_connectors(obj.backend)
+                desktop_required = bool(data.get("desktop_bridge_required"))
+                discovered = data.get("discovered") or []
+                if desktop_required or not discovered:
+                    discovered = sb_anywhere.local_discover()
+                    source_mode = "local_cli_fallback"
+                else:
+                    source_mode = "server"
+            except BackendError:
+                discovered = sb_anywhere.local_discover()
+                source_mode = "local_cli_offline"
         if obj.as_json:
-            _emit_json({"discovered": discovered, "desktop_bridge_required": data.get("desktop_bridge_required", False)})
+            _emit_json({"discovered": discovered, "source": source_mode, "desktop_bridge_required": desktop_required})
             return
         rows = []
         for src in discovered:
@@ -353,29 +471,58 @@ def sb_discover(ctx: click.Context) -> None:
 @seedbridge_group.command("list")
 @click.pass_context
 def sb_list(ctx: click.Context) -> None:
-    """List connected SeedBridge folders."""
+    """List connected SeedBridge folders (both local bridge sources and server connectors)."""
     def _do(obj: CLIContext):
-        data = archive_core.seedbridge_connectors(obj.backend)
-        conns = data.get("seedbridge_connectors") or []
+        local_sources = sb_anywhere.bridge_status().get("sources") or []
+        server_conns: list[dict[str, Any]] = []
+        try:
+            data = archive_core.seedbridge_connectors(obj.backend)
+            server_conns = data.get("seedbridge_connectors") or []
+        except BackendError:
+            pass
         if obj.as_json:
-            _emit_json({"connectors": conns})
+            _emit_json({"anywhere_sources": local_sources, "connectors": server_conns})
             return
-        obj.skin.table(
-            ["ID", "Provider", "Status", "Root Path"],
-            [[c.get("id", "")[:12], c.get("provider", ""), c.get("status", ""), c.get("root_path", "")] for c in conns],
-            max_col=55,
-        )
+        if local_sources:
+            obj.skin.info("SeedBridge Anywhere (CLI-to-Server authorized folders)")
+            obj.skin.table(
+                ["Source ID", "Provider", "Mode", "Root Path"],
+                [[s.get("id", "")[:12], s.get("provider", ""), "read-only", s.get("root_path", "")] for s in local_sources],
+                max_col=55,
+            )
+        if server_conns:
+            obj.skin.info("Local Server SeedBridge Connectors")
+            obj.skin.table(
+                ["ID", "Provider", "Status", "Root Path"],
+                [[c.get("id", "")[:12], c.get("provider", ""), c.get("status", ""), c.get("root_path", "")] for c in server_conns],
+                max_col=55,
+            )
+        if not local_sources and not server_conns:
+            obj.skin.info("No SeedBridge folders connected yet. Run `seedbridge discover` then `seedbridge connect <provider> <path> --authorize`.")
     _run(ctx, _do)
 
 
 @seedbridge_group.command("preview")
 @click.argument("provider")
 @click.argument("folder_path")
+@click.option("--local", "local_only", is_flag=True, help="Preview locally on this computer (works offline or with hosted servers).")
 @click.pass_context
-def sb_preview(ctx: click.Context, provider: str, folder_path: str) -> None:
-    """Preview supported conversations in a local folder before authorizing import."""
+def sb_preview(ctx: click.Context, provider: str, folder_path: str, local_only: bool) -> None:
+    """Preview supported conversations in a local folder before authorizing sync."""
     def _do(obj: CLIContext):
-        data = archive_core.seedbridge_preview(obj.backend, provider, folder_path)
+        if local_only:
+            try:
+                data = sb_anywhere.local_preview(provider, folder_path)
+            except ValueError as exc:
+                raise BackendError(str(exc)) from None
+        else:
+            try:
+                data = archive_core.seedbridge_preview(obj.backend, provider, folder_path)
+            except BackendError:
+                try:
+                    data = sb_anywhere.local_preview(provider, folder_path)
+                except ValueError as exc:
+                    raise BackendError(str(exc)) from None
         if obj.as_json:
             _emit_json(data)
             return
@@ -388,11 +535,150 @@ def sb_preview(ctx: click.Context, provider: str, folder_path: str) -> None:
     _run(ctx, _do)
 
 
+@seedbridge_group.command("connect")
+@click.argument("provider")
+@click.argument("folder_path")
+@click.option("--authorize", is_flag=True, help="Explicitly authorize read-only incremental sync for this folder.")
+@click.pass_context
+def sb_connect(ctx: click.Context, provider: str, folder_path: str, authorize: bool) -> None:
+    """Authorize a local AI folder for SeedBridge Anywhere push/watch sync (preview-first by default)."""
+    def _do(obj: CLIContext):
+        try:
+            data = sb_anywhere.authorize_source(provider, folder_path, authorize=authorize)
+        except (ValueError, RuntimeError) as exc:
+            raise BackendError(str(exc)) from None
+        if obj.as_json:
+            _emit_json(data)
+            return
+        if not data.get("connected"):
+            obj.skin.warning(f"Preview only ({data.get('count', 0)} eligible file(s)) — nothing uploaded or authorized yet.")
+            obj.skin.info(f"Re-run with --authorize to grant read-only consent: seedbridge connect {provider} \"{data['root_path']}\" --authorize")
+            return
+        src = data["source"]
+        obj.skin.success(f"Authorized read-only SeedBridge source: {src['id'][:12]} ({src['provider']})")
+        obj.skin.status("Folder", src["root_path"])
+        obj.skin.info("Run `seedbridge push` to sync now or `seedbridge watch` for live continuous sync.")
+    _run(ctx, _do)
+
+
+@seedbridge_group.command("disconnect")
+@click.argument("source_id")
+@click.pass_context
+def sb_disconnect(ctx: click.Context, source_id: str) -> None:
+    """Disconnect an authorized SeedBridge Anywhere folder by its source ID (or unique prefix)."""
+    def _do(obj: CLIContext):
+        status_info = sb_anywhere.bridge_status()
+        matches = [s["id"] for s in status_info.get("sources") or [] if s["id"].startswith(source_id)]
+        resolved = matches[0] if len(matches) == 1 else source_id
+        try:
+            data = sb_anywhere.disconnect_source(resolved)
+        except (KeyError, RuntimeError) as exc:
+            raise BackendError(str(exc)) from None
+        if obj.as_json:
+            _emit_json(data)
+            return
+        obj.skin.success(f"Disconnected SeedBridge source {resolved[:12]}")
+    _run(ctx, _do)
+
+
+@seedbridge_group.command("push")
+@click.option("--source-id", default=None, help="Sync only a single authorized source ID (or unique prefix).")
+@click.option("--dry-run", is_flag=True, help="Check which files changed without uploading anything.")
+@click.pass_context
+def sb_push(ctx: click.Context, source_id: str | None, dry_run: bool) -> None:
+    """Incrementally push new or changed conversations from authorized local folders to your paired server."""
+    def _do(obj: CLIContext):
+        resolved = source_id
+        if source_id:
+            sources = sb_anywhere.bridge_status().get("sources") or []
+            matches = [s["id"] for s in sources if s["id"].startswith(source_id)]
+            if len(matches) == 1:
+                resolved = matches[0]
+        client = _bridge_http_client(obj)
+        try:
+            data = sb_anywhere.push(source_id=resolved, dry_run=dry_run, client=client)
+        except (KeyError, ValueError, RuntimeError) as exc:
+            raise BackendError(str(exc)) from None
+        finally:
+            if client is not None:
+                client.close()
+        if obj.as_json:
+            _emit_json(data)
+            return
+        if dry_run:
+            pending_total = sum(int(s.get("files_pending", 0)) for s in data.get("sources") or [])
+            obj.skin.info(f"Dry run -> {pending_total} file(s) ready to push, {data['total_unchanged']} unchanged ({data['server']})")
+        elif data["total_failed"] == 0:
+            obj.skin.success(f"Synced {data['total_synced']} changed file(s), {data['total_unchanged']} unchanged -> {data['server']}")
+        else:
+            obj.skin.warning(f"Synced {data['total_synced']} file(s), {data['total_failed']} failed -> {data['server']}")
+        obj.skin.table(
+            ["Source", "Provider", "Synced", "Unchanged", "Failed"],
+            [
+                [s["source_id"][:12], s["provider"], s["files_synced"], s["files_unchanged"], s["files_failed"]]
+                for s in data.get("sources") or []
+            ],
+        )
+    _run(ctx, _do)
+
+
+@seedbridge_group.command("watch")
+@click.option("--source-id", default=None, help="Watch only a single authorized source ID.")
+@click.option("--interval", default=15.0, show_default=True, type=float, help="Polling interval in seconds.")
+@click.option("--once", is_flag=True, help="Run a single watch cycle and exit.")
+@click.option("--max-cycles", default=None, type=int, hidden=True)
+@click.pass_context
+def sb_watch(ctx: click.Context, source_id: str | None, interval: float, once: bool, max_cycles: int | None) -> None:
+    """Continuously watch authorized local folders and stream changed AI sessions to your paired server."""
+    def _do(obj: CLIContext):
+        resolved = source_id
+        if source_id:
+            sources = sb_anywhere.bridge_status().get("sources") or []
+            matches = [s["id"] for s in sources if s["id"].startswith(source_id)]
+            if len(matches) == 1:
+                resolved = matches[0]
+        cycles_limit = 1 if once else max_cycles
+        if not obj.as_json:
+            obj.skin.info(f"SeedBridge Anywhere watch started (interval={interval}s; Ctrl+C to stop)")
+
+        def _on_cycle(cycle: int, res: dict[str, Any]) -> None:
+            if obj.as_json:
+                return
+            synced = res.get("total_synced", 0)
+            failed = res.get("total_failed", 0)
+            if synced > 0:
+                obj.skin.success(f"[cycle {cycle}] pushed {synced} changed file(s) -> {res.get('server')}")
+            elif failed > 0:
+                obj.skin.warning(f"[cycle {cycle}] {failed} file(s) failed")
+            elif cycle == 1:
+                obj.skin.info(f"[cycle {cycle}] up to date ({res.get('total_unchanged', 0)} unchanged)")
+
+        client = _bridge_http_client(obj)
+        try:
+            summary = sb_anywhere.watch(
+                source_id=resolved,
+                interval=interval,
+                max_cycles=cycles_limit,
+                on_cycle=_on_cycle,
+                client=client,
+            )
+        except (KeyError, ValueError, RuntimeError) as exc:
+            raise BackendError(str(exc)) from None
+        finally:
+            if client is not None:
+                client.close()
+        if obj.as_json:
+            _emit_json(summary)
+            return
+        obj.skin.info(f"Watch stopped ({summary['cycles']} cycle(s), {summary['total_synced']} file(s) synced).")
+    _run(ctx, _do)
+
+
 @seedbridge_group.command("sync")
 @click.argument("connector_id")
 @click.pass_context
 def sb_sync(ctx: click.Context, connector_id: str) -> None:
-    """Run an incremental read-only sync for a connected SeedBridge folder."""
+    """Run an incremental read-only sync for a local server SeedBridge connector."""
     def _do(obj: CLIContext):
         data = archive_core.seedbridge_sync(obj.backend, connector_id)
         if obj.as_json:

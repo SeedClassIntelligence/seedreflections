@@ -230,12 +230,40 @@ def create_app(
 
         @api.api_route("/{full_path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"])
         async def legacy_catchall(request: Request, full_path: str):
-            return await proxy_to_legacy(
+            resp = await proxy_to_legacy(
                 request,
                 mode=runtime.mode,
                 public_origin=runtime.public_origin,
                 companion_enabled=runtime.companion_enabled,
             )
+            if (
+                request.method == "POST"
+                and request.url.path == "/api/v2/integrations/import"
+                and resp.status_code in {200, 201, 202}
+            ):
+                try:
+                    import json as _json
+                    import integration_store as _integration_store
+
+                    auth_hdr = request.headers.get("authorization", "")
+                    bearer = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
+                    integration = _integration_store.authenticate(bearer) if bearer else None
+                    if integration:
+                        payload = _json.loads(resp.body.decode("utf-8", errors="ignore") or "{}")
+                        runtime.event_bus.publish(
+                            integration["workspace_id"],
+                            "archive.updated",
+                            {
+                                "source": "seedbridge_anywhere",
+                                "provider": integration.get("provider"),
+                                "integration_id": integration.get("id"),
+                                "conversation_count": payload.get("conversation_count", 0),
+                                "message_count": payload.get("message_count", 0),
+                            },
+                        )
+                except Exception:
+                    pass
+            return resp
 
     return api
 
