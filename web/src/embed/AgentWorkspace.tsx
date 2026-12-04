@@ -309,6 +309,30 @@ export const AgentWorkspace: React.FC<{
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  // Voice-to-Seed live mic recording & API transcription state
+  const [recordingVoice, setRecordingVoice] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [transcribingVoice, setTranscribingVoice] = useState(false);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const mediaChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current !== null) window.clearInterval(recordTimerRef.current);
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
   const loadSourcesAndArtifacts = useCallback(async () => {
     try {
       const [convData, artData] = await Promise.all([
@@ -630,6 +654,86 @@ export const AgentWorkspace: React.FC<{
       ]);
     } finally {
       setUploadingFile(false);
+    }
+  };
+
+  const toggleVoiceRecording = async () => {
+    setVoiceNotice(null);
+    if (recordingVoice) {
+      if (recordTimerRef.current !== null) {
+        window.clearInterval(recordTimerRef.current);
+        recordTimerRef.current = null;
+      }
+      setRecordingVoice(false);
+      try {
+        mediaRecorderRef.current?.stop();
+      } catch {
+        mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+      }
+      return;
+    }
+
+    if (typeof window === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setVoiceNotice("Browser voice recording is unavailable here. You can still upload .mp3, .wav, .m4a, or .webm audio via +.");
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      const mimeCandidate = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm")
+          ? "audio/webm"
+          : MediaRecorder.isTypeSupported("audio/mp4")
+            ? "audio/mp4"
+            : "";
+      const recorder = mimeCandidate ? new MediaRecorder(stream, { mimeType: mimeCandidate }) : new MediaRecorder(stream);
+      mediaChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) mediaChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
+        const mime = (recorder.mimeType || mimeCandidate || "audio/webm").split(";")[0];
+        const ext = mime.includes("mp4") ? "m4a" : "webm";
+        const blob = new Blob(mediaChunksRef.current, { type: mime });
+        mediaChunksRef.current = [];
+        if (!blob.size) return;
+
+        setTranscribingVoice(true);
+        try {
+          const fd = new FormData();
+          fd.append("file", blob, `voice-note-${Date.now()}.${ext}`);
+          if (provider === "openai" || provider === "gemini") {
+            fd.append("provider", provider);
+          }
+          const data = await apiJson<{ transcript: string; provider: string; model: string }>("/api/v2/work/transcribe", {
+            method: "POST",
+            body: fd,
+          });
+          if (data.transcript) {
+            setPrompt((prev) => (prev.trim() ? `${prev.trim()} ${data.transcript}` : data.transcript));
+            setVoiceNotice(`Transcribed via ${data.provider} (${data.model}) — review and press Enter.`);
+            textareaRef.current?.focus();
+          }
+        } catch (err) {
+          setVoiceNotice(`Transcription unavailable: ${(err as Error).message}`);
+        } finally {
+          setTranscribingVoice(false);
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      setRecordingSeconds(0);
+      setRecordingVoice(true);
+      recorder.start();
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordingSeconds((s) => s + 1);
+      }, 1000);
+    } catch (err) {
+      setVoiceNotice(`Microphone access denied or unavailable: ${(err as Error).message}`);
     }
   };
 
@@ -1085,7 +1189,7 @@ export const AgentWorkspace: React.FC<{
                   alt={f.filename}
                 />
               ) : (
-                <span aria-hidden="true">📎</span>
+                <span aria-hidden="true">{f.kind === "audio" ? "🎙️" : "📎"}</span>
               )}
               <span>{f.filename}</span>
               <button
@@ -1135,13 +1239,35 @@ export const AgentWorkspace: React.FC<{
         }}
       />
 
+      {(recordingVoice || transcribingVoice || voiceNotice) && (
+        <div className={`aw-voice-banner ${recordingVoice ? "recording" : ""}`}>
+          {recordingVoice ? (
+            <>
+              <span className="aw-voice-dot" aria-hidden="true" />
+              <span>
+                Recording voice note ({Math.floor(recordingSeconds / 60)}:{String(recordingSeconds % 60).padStart(2, "0")}) — click the mic button to stop &amp; transcribe
+              </span>
+            </>
+          ) : transcribingVoice ? (
+            <span>Transcribing audio…</span>
+          ) : (
+            <>
+              <span>{voiceNotice}</span>
+              <button type="button" className="aw-voice-dismiss" onClick={() => setVoiceNotice(null)} aria-label="Dismiss voice notice">
+                ×
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
       <div className="aw-composer-foot">
         <div className="aw-composer-left">
           <input
             ref={fileInputRef}
             type="file"
             multiple
-            accept=".json,.pdf,.docx,.xlsx,.xlsm,.html,.htm,.txt,.md,.rtf,.csv,.tsv,.zip,.xml,.log,.png,.jpg,.jpeg,.webp,.gif,image/*"
+            accept=".json,.pdf,.docx,.xlsx,.xlsm,.html,.htm,.txt,.md,.rtf,.csv,.tsv,.zip,.xml,.log,.png,.jpg,.jpeg,.webp,.gif,.mp3,.wav,.m4a,.webm,.ogg,.flac,image/*,audio/*"
             style={{ display: "none" }}
             onChange={(e) => {
               if (e.target.files?.length) {
@@ -1153,7 +1279,7 @@ export const AgentWorkspace: React.FC<{
           <button
             type="button"
             className="aw-icon-btn"
-            title="Upload any document, export, or image"
+            title="Upload any document, export, image, or audio file"
             disabled={uploadingFile}
             onClick={() => fileInputRef.current?.click()}
           >
@@ -1182,6 +1308,22 @@ export const AgentWorkspace: React.FC<{
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M5.5 2.5h5a1 1 0 0 1 1 1v1h-7v-1a1 1 0 0 1 1-1Z" />
               <path d="M4.5 3.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1h-1" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            className={`aw-icon-btn ${recordingVoice ? "recording" : ""}`}
+            title={recordingVoice ? "Stop recording & transcribe" : "Record a voice note (Voice-to-Seed)"}
+            aria-label={recordingVoice ? "Stop voice recording" : "Record voice note"}
+            disabled={transcribingVoice}
+            onClick={() => void toggleVoiceRecording()}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="5.5" y="1.75" width="5" height="8" rx="2.5" />
+              <path d="M3.25 7.75a4.75 4.75 0 0 0 9.5 0" />
+              <path d="M8 12.5v2" />
+              <path d="M5.75 14.5h4.5" />
             </svg>
           </button>
 

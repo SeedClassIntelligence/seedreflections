@@ -7,13 +7,14 @@ import os
 from pathlib import Path
 from typing import Any, Iterator
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 import document_ingest
 from model_invoke import ModelCallError
 from scia_api import archive_bridge
+from scia_api.audio_transcribe import detect_audio_mime, transcribe_audio_bytes
 from scia_api.deps import AppRuntime, SessionContext, get_runtime, require_authenticated, require_editor
 from scia_api.model_gateway_v2 import (
     MAX_IMAGE_BYTES,
@@ -230,14 +231,41 @@ def delete_work_session(
 async def extract_workspace_attachment(
     file: UploadFile = File(...),
     session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
 ):
-    """Extract readable text from an uploaded document/export/note to attach to a Workspace turn."""
+    """Extract readable text from an uploaded document/export/note/image/audio file to attach to a Workspace turn."""
     raw = await file.read()
     filename = (file.filename or "attachment.txt").strip()
     if not raw:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
     if len(raw) > 15 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Attachment exceeds 15 MB limit")
+
+    audio_mime = detect_audio_mime(filename, file.content_type)
+    if audio_mime:
+        try:
+            res = transcribe_audio_bytes(
+                runtime.gateway,
+                session.workspace_id,
+                raw,
+                filename=filename,
+                content_type=audio_mime,
+                transport_fn=getattr(runtime, "audio_transport_fn", None),
+            )
+        except ModelCallError as exc:
+            status_code = 413 if "exceeds" in str(exc).lower() else 422
+            raise HTTPException(status_code=status_code, detail=str(exc)) from None
+        return {
+            "filename": res.filename,
+            "kind": "audio",
+            "mime_type": res.mime_type,
+            "bytes": res.bytes_size,
+            "provider": res.provider,
+            "model": res.model,
+            "sha256": res.sha256,
+            "preview": res.transcript[:240],
+            "text": res.transcript[:16000],
+        }
 
     content_type = (file.content_type or "").split(";", 1)[0].strip().lower()
     if content_type == "image/jpg":
@@ -300,6 +328,85 @@ async def extract_workspace_attachment(
         "bytes": len(raw),
         "preview": cleaned[:240],
         "text": cleaned[:16000],
+    }
+
+
+@router.post("/work/transcribe")
+async def transcribe_voice_to_seed(
+    file: UploadFile = File(...),
+    provider: str = Form(default=""),
+    save_as_source: bool = Form(default=False),
+    title: str = Form(default=""),
+    session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Transcribe a voice recording or audio file via OpenAI or Gemini API and optionally save it as an archive source."""
+    raw = await file.read()
+    filename = file.filename or "voice-note.webm"
+    try:
+        res = transcribe_audio_bytes(
+            runtime.gateway,
+            session.workspace_id,
+            raw,
+            filename=filename,
+            content_type=file.content_type,
+            preferred_provider=provider,
+            transport_fn=getattr(runtime, "audio_transport_fn", None),
+        )
+    except ModelCallError as exc:
+        msg = str(exc)
+        status_code = 413 if "exceeds" in msg.lower() else (400 if "empty" in msg.lower() or "unsupported" in msg.lower() else 422)
+        raise HTTPException(status_code=status_code, detail=msg) from None
+
+    saved_conversation_id: str | None = None
+    if save_as_source:
+        conv_title = (title or "").strip() or f"Voice note — {Path(res.filename).stem}"
+        imp = runtime.repo.import_conversations(
+            session.workspace_id,
+            [
+                {
+                    "title": conv_title[:160],
+                    "platform": "voice_memo",
+                    "messages": [
+                        {
+                            "ordinal": 0,
+                            "role": "user",
+                            "content": res.transcript,
+                        }
+                    ],
+                    "metadata": {
+                        "source_kind": "voice_memo",
+                        "filename": res.filename,
+                        "mime_type": res.mime_type,
+                        "bytes": res.bytes_size,
+                        "audio_sha256": res.sha256,
+                        "transcription_provider": res.provider,
+                        "transcription_model": res.model,
+                    },
+                }
+            ],
+            filename=res.filename,
+            platform="voice_memo",
+        )
+        ids = imp.get("conversation_ids") or []
+        saved_conversation_id = ids[0] if ids else None
+        if saved_conversation_id:
+            runtime.event_bus.publish(
+                session.workspace_id,
+                "archive.updated",
+                {"source": "voice_memo", "conversation_id": saved_conversation_id, "title": conv_title[:160]},
+            )
+
+    return {
+        "transcript": res.transcript,
+        "provider": res.provider,
+        "model": res.model,
+        "billed": res.billed,
+        "filename": res.filename,
+        "mime_type": res.mime_type,
+        "bytes": res.bytes_size,
+        "sha256": res.sha256,
+        "saved_conversation_id": saved_conversation_id,
     }
 
 

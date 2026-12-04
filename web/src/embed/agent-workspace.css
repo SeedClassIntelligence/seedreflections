@@ -1273,3 +1273,53 @@
   margin-bottom: 5px;
   font-family: var(--aw-mono);
 }
+
+.aw-icon-btn.recording {
+  color: var(--aw-red);
+  border-color: var(--aw-red);
+  background: rgba(248, 81, 73, 0.14);
+}
+
+.aw-voice-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 10px 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--aw-border);
+  background: var(--aw-surface);
+  color: var(--aw-text-muted);
+  font-size: 12px;
+}
+
+.aw-voice-banner.recording {
+  border-color: var(--aw-red);
+  background: rgba(248, 81, 73, 0.1);
+  color: var(--aw-text);
+}
+
+.aw-voice-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--aw-red);
+  flex-shrink: 0;
+  animation: aw-voice-pulse 1.2s ease-in-out infinite;
+}
+
+.aw-voice-dismiss {
+  border: 0;
+  background: transparent;
+  color: var(--aw-text-muted);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 4px;
+}
+
+@keyframes aw-voice-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.85); }
+}
