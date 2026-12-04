@@ -4,12 +4,22 @@ Zero local Whisper / PyTorch / ffmpeg Docker footprint: delegates speech-to-text
 to OpenAI or Google Gemini strictly honoring the caller's chosen billing mode
 ('platform' managed keys vs 'own_key' workspace BYOK keys), the AI kill switch,
 and usage-based spend ledger accounting.
+
+Managed ('platform') spending-cap guarantee:
+- Managed calls require a genuinely decodable PCM WAV recording verified frame-by-frame
+  with Python's stdlib `wave` decoder and capped at MAX_MANAGED_AUDIO_SECONDS (10 minutes).
+- Because duration is decoded from real PCM frames (not guessed from compressed file size
+  or unverified headers), the pre-call reservation covers the true worst-case provider charge
+  (including OpenAI fallback to whisper-1 at $0.006/min and Gemini's hard output-token cap).
+- Compressed formats (.webm, .mp3, .m4a, .ogg, .flac) remain supported under 'own_key'
+  (where the user's own OpenAI or Gemini API account is billed directly).
 """
 from __future__ import annotations
 
 import base64
 import hashlib
 import io
+import math
 import os
 import struct
 import wave
@@ -24,9 +34,10 @@ from model_invoke import ModelCallError
 from scia_api.model_gateway_v2 import ModelGatewayV2, estimate_cost_usd
 
 MAX_AUDIO_BYTES = 15 * 1024 * 1024  # 15 MB per audio upload or voice clip
+MAX_MANAGED_AUDIO_SECONDS = 600.0   # 10-minute hard ceiling per managed platform audio call
 
 # Documented provider transcription pricing (USD)
-# - OpenAI gpt-4o-mini-transcribe: ~$0.003/min (or token pricing $2.50/1M audio-in, $5.00/1M out)
+# - OpenAI gpt-4o-mini-transcribe: ~$0.003/min (or token pricing)
 # - OpenAI whisper-1: $0.006/min
 # - Gemini 2.5 Flash: token-metered via usageMetadata + estimate_cost_usd("gemini", ...)
 OPENAI_AUDIO_USD_PER_MIN: dict[str, float] = {
@@ -35,15 +46,8 @@ OPENAI_AUDIO_USD_PER_MIN: dict[str, float] = {
 }
 OPENAI_TRANSCRIBE_TOKEN_RATES_PER_M: tuple[float, float] = (3.0, 5.0)
 
-# Defensible pre-call budget bounds for compressed audio where duration is not container-verified:
-# - Unverified compressed clips reserve at least 15 minutes (900s) of worst-case model rate
-#   ($0.090 on OpenAI whisper-1; full 16,384 output-token ceiling + 15 min audio input on Gemini)
-#   AND scale upward at an ultra-low 4 kbps (500 bytes/sec) floor for larger files.
-# - Verified container durations (WAV, FLAC, Ogg-Opus) reserve exact duration at worst-case rate.
-UNVERIFIED_AUDIO_CEILING_SECONDS = 900.0
-ULTRA_LOW_SPEECH_BYTES_PER_SEC = 500.0  # 4 kbps extreme compressed speech floor
-GEMINI_TOKENS_PER_AUDIO_SEC = 32.0      # Google documented ~32 tokens/sec of audio input
-GEMINI_MAX_OUTPUT_TOKENS = 16384        # Hard API output cap (Gemini 2.5 Flash supports up to 65k)
+GEMINI_TOKENS_PER_AUDIO_SEC = 32.0  # Google documented ~32 tokens/sec of audio input
+GEMINI_MAX_OUTPUT_TOKENS = 16384    # Hard API output cap (Gemini 2.5 Flash supports up to 65k)
 
 EXT_TO_AUDIO_MIME: dict[str, str] = {
     ".webm": "audio/webm",
@@ -95,7 +99,7 @@ class TranscriptionResult:
     completion_tokens: int = 0
     duration_seconds: float | None = None
     cost_usd: float = 0.0
-    cost_basis: str = "own_key"  # "provider_usage" | "estimated_upper_bound" | "own_key"
+    cost_basis: str = "own_key"  # "provider_usage" | "decoded_duration_bound" | "own_key"
 
 
 # Optional test hook: (provider, model, api_key, filename, mime_type, raw_bytes) -> str | dict
@@ -146,7 +150,6 @@ def resolve_audio_provider(
             charge_unknown=False,
         )
 
-    # mode == "platform": strictly server-configured platform keys only
     for prov in order:
         key = gateway.resolve_platform_key(prov)
         if key:
@@ -158,140 +161,104 @@ def resolve_audio_provider(
     )
 
 
-def probe_audio_duration_seconds(raw: bytes, mime_type: str = "") -> float | None:
-    """Extract verified audio duration (seconds) from standard container headers when possible.
+def decode_verified_wav_duration_seconds(raw: bytes) -> float | None:
+    """Decode a PCM WAV stream frame-by-frame with stdlib `wave` and return exact verified duration.
 
-    Supports WAV (stdlib wave), FLAC (STREAMINFO), and Ogg-Opus (last page granule position).
-    Returns None for unverified / streaming / headerless compressed containers so callers fall
-    back to the defensible per-call reservation ceiling.
+    Verifies:
+    - Exact RIFF/WAVE header size matches buffer length (no hidden trailing/polyglot audio streams)
+    - Uncompressed PCM (`comptype == "NONE"`), valid channels (1-2), sample width (1-4), sample rate (4k-96k Hz)
+    - Actual decoded PCM frames read via `readframes(nframes)` equal `nframes * sampwidth * nchannels`
+    Returns None for any non-WAV, compressed, truncated, or spoofed input.
     """
-    if not raw or len(raw) < 16:
+    if not raw or len(raw) < 44 or raw[:4] != b"RIFF" or raw[8:12] != b"WAVE":
         return None
-
-    # 1. WAV (RIFF....WAVE) via Python stdlib wave
-    if raw[:4] == b"RIFF" and raw[8:12] == b"WAVE":
-        try:
-            with wave.open(io.BytesIO(raw), "rb") as wf:
-                framerate = wf.getframerate()
-                nframes = wf.getnframes()
-                sampwidth = wf.getsampwidth()
-                nchannels = wf.getnchannels()
-            if framerate > 0 and nframes > 0 and sampwidth > 0 and nchannels > 0:
-                expected_pcm = nframes * sampwidth * nchannels
-                # Guard against spoofed tiny-duration WAV headers carrying large hidden payloads
-                if len(raw) <= expected_pcm + 65536:
-                    return float(nframes) / float(framerate)
-        except Exception:
-            return None
-
-    # 2. FLAC (fLaC + STREAMINFO metadata block)
-    if raw[:4] == b"fLaC" and len(raw) >= 42:
-        block_type = raw[4] & 0x7F
-        block_len = int.from_bytes(raw[5:8], "big")
-        if block_type == 0 and block_len >= 34:
-            # Bytes 18..25 of STREAMINFO: 20-bit sample_rate, 3-bit channels, 5-bit bps, 36-bit total_samples
-            info = raw[8:42]
-            val = int.from_bytes(info[10:18], "big")
-            sample_rate = (val >> 44) & 0xFFFFF
-            total_samples = val & 0xFFFFFFFFF
-            if sample_rate > 0 and total_samples > 0:
-                return float(total_samples) / float(sample_rate)
-
-    # 3. Ogg-Opus (OggS pages with OpusHead + final page 48 kHz granule position)
-    if raw[:4] == b"OggS" and b"OpusHead" in raw[:128]:
-        opus_idx = raw.find(b"OpusHead")
-        pre_skip = 0
-        if opus_idx >= 0 and len(raw) >= opus_idx + 12:
-            pre_skip = struct.unpack_from("<H", raw, opus_idx + 10)[0]
-        last_page = raw.rfind(b"OggS")
-        if last_page >= 0 and len(raw) >= last_page + 14:
-            granule = struct.unpack_from("<q", raw, last_page + 6)[0]
-            if granule > pre_skip:
-                duration = float(granule - pre_skip) / 48_000.0
-                # Opus max spec bitrate is ~510 kbps (~64 KB/s); reject spoofed tiny-duration headers
-                if duration > 0 and (len(raw) / duration) <= 100_000.0:
-                    return duration
-
-    return None
+    riff_declared_size = struct.unpack_from("<I", raw, 4)[0] + 8
+    # Allow 1-byte RIFF word-alignment pad, reject trailing hidden payloads
+    if riff_declared_size > len(raw) or (len(raw) - riff_declared_size) > 1:
+        return None
+    try:
+        with wave.open(io.BytesIO(raw), "rb") as wf:
+            if wf.getcomptype() != "NONE":
+                return None
+            nchannels = wf.getnchannels()
+            sampwidth = wf.getsampwidth()
+            framerate = wf.getframerate()
+            nframes = wf.getnframes()
+            if nchannels not in (1, 2) or sampwidth not in (1, 2, 3, 4):
+                return None
+            if not (4_000 <= framerate <= 96_000) or nframes <= 0:
+                return None
+            expected_pcm_bytes = nframes * sampwidth * nchannels
+            if expected_pcm_bytes > len(raw):
+                return None
+            frames = wf.readframes(nframes)
+            if len(frames) != expected_pcm_bytes:
+                return None
+            # Reject bloated non-audio metadata/chunk payloads hiding extra data inside RIFF
+            if (len(raw) - expected_pcm_bytes) > 65536:
+                return None
+            return float(nframes) / float(framerate)
+    except (wave.Error, EOFError, ValueError, struct.error):
+        return None
 
 
 def estimate_audio_reservation_usd(
     provider: str,
     model: str,
-    raw_bytes_len: int,
-    *,
-    verified_duration_seconds: float | None = None,
+    verified_duration_seconds: float,
 ) -> float:
-    """Compute a defensible worst-case USD reservation before sending a platform-billed audio call.
+    """Compute a mathematically bounded worst-case USD reservation from verified decoded duration.
 
-    - When container duration is verified (WAV/FLAC/Ogg-Opus), reserves exact duration at the
-      highest possible fallback rate (OpenAI whisper-1 $0.006/min; Gemini audio input + full
-      GEMINI_MAX_OUTPUT_TOKENS cap).
-    - When duration cannot be verified from container headers (e.g. compressed streaming WebM,
-      low-bitrate MP3/M4A, or headerless bytes), reserves at least UNVERIFIED_AUDIO_CEILING_SECONDS
-      (15 minutes = $0.090 on OpenAI; full 15 min + 16,384 output tokens on Gemini) scaled up at
-      4 kbps for larger files so low-bitrate clips and whisper-1 fallbacks cannot bypass the cap.
+    - OpenAI: rounds up to whole seconds and prices at the highest fallback model rate
+      (`whisper-1` = $0.006/min), so fallback from `gpt-4o-mini-transcribe` can never exceed reservation.
+    - Gemini: prices verified audio input tokens (~32 tokens/sec + prompt overhead) plus the
+      hard `GEMINI_MAX_OUTPUT_TOKENS` (16,384) ceiling.
     """
-    if verified_duration_seconds is not None and verified_duration_seconds > 0:
-        bound_seconds = max(1.0, float(verified_duration_seconds))
-    else:
-        bound_seconds = max(
-            UNVERIFIED_AUDIO_CEILING_SECONDS,
-            float(raw_bytes_len) / ULTRA_LOW_SPEECH_BYTES_PER_SEC,
-        )
-
+    if verified_duration_seconds <= 0:
+        raise ValueError("verified_duration_seconds must be positive")
+    bound_seconds = float(math.ceil(verified_duration_seconds))
     if provider == "openai":
         worst_case_per_min = max(OPENAI_AUDIO_USD_PER_MIN.values())
-        return round(max(0.001, (bound_seconds / 60.0) * worst_case_per_min), 6)
+        return round(max(0.0001, (bound_seconds / 60.0) * worst_case_per_min), 6)
 
-    # Gemini: audio input tokens (~32 tokens/sec) + hard GEMINI_MAX_OUTPUT_TOKENS output ceiling
-    est_prompt_tokens = max(64, int(bound_seconds * GEMINI_TOKENS_PER_AUDIO_SEC) + 64)
-    return round(max(0.001, estimate_cost_usd("gemini", est_prompt_tokens, GEMINI_MAX_OUTPUT_TOKENS)), 6)
+    est_prompt_tokens = max(64, int(math.ceil(bound_seconds * GEMINI_TOKENS_PER_AUDIO_SEC)) + 128)
+    return round(max(0.0005, estimate_cost_usd("gemini", est_prompt_tokens, GEMINI_MAX_OUTPUT_TOKENS)), 6)
 
 
 def compute_audio_settlement(
     provider: str,
     model: str,
-    raw_bytes_len: int,
+    verified_duration_seconds: float,
     transcript: str,
     *,
     prompt_tokens: int = 0,
     completion_tokens: int = 0,
     duration_seconds: float | None = None,
-    verified_duration_seconds: float | None = None,
 ) -> tuple[float, int, int, str]:
     """Compute (cost_usd, prompt_tokens, completion_tokens, cost_basis) from provider usage when available."""
     if provider == "openai":
         if duration_seconds is not None and duration_seconds > 0:
             rate = OPENAI_AUDIO_USD_PER_MIN.get(model, max(OPENAI_AUDIO_USD_PER_MIN.values()))
             cost = round(max(0.0001, (float(duration_seconds) / 60.0) * rate), 6)
-            return cost, prompt_tokens or int(duration_seconds), completion_tokens or max(1, len(transcript) // 4), "provider_usage"
+            return cost, prompt_tokens or int(math.ceil(duration_seconds)), completion_tokens or max(1, len(transcript) // 4), "provider_usage"
         if prompt_tokens > 0 or completion_tokens > 0:
             in_rate, out_rate = OPENAI_TRANSCRIBE_TOKEN_RATES_PER_M
             cost = round(max(0.0001, (prompt_tokens * in_rate + completion_tokens * out_rate) / 1_000_000.0), 6)
             return cost, prompt_tokens, completion_tokens, "provider_usage"
-        est_cost = estimate_audio_reservation_usd(
-            provider,
-            model,
-            raw_bytes_len,
-            verified_duration_seconds=verified_duration_seconds,
-        )
-        return est_cost, max(1, int(verified_duration_seconds or UNVERIFIED_AUDIO_CEILING_SECONDS)), max(1, len(transcript) // 4), "estimated_upper_bound"
+        # Fallback to verified decoded duration at the used model's rate
+        rate = OPENAI_AUDIO_USD_PER_MIN.get(model, max(OPENAI_AUDIO_USD_PER_MIN.values()))
+        bound_secs = float(math.ceil(verified_duration_seconds))
+        cost = round(max(0.0001, (bound_secs / 60.0) * rate), 6)
+        return cost, int(bound_secs), max(1, len(transcript) // 4), "decoded_duration_bound"
 
     # Gemini
     if prompt_tokens > 0 or completion_tokens > 0:
         cost = round(max(0.00005, estimate_cost_usd("gemini", prompt_tokens, completion_tokens)), 6)
         return cost, prompt_tokens, completion_tokens, "provider_usage"
-    est_cost = estimate_audio_reservation_usd(
-        provider,
-        model,
-        raw_bytes_len,
-        verified_duration_seconds=verified_duration_seconds,
-    )
-    bound_secs = verified_duration_seconds if (verified_duration_seconds and verified_duration_seconds > 0) else UNVERIFIED_AUDIO_CEILING_SECONDS
-    est_in = max(64, int(bound_secs * GEMINI_TOKENS_PER_AUDIO_SEC))
+    est_cost = estimate_audio_reservation_usd("gemini", model, verified_duration_seconds)
+    est_in = max(64, int(math.ceil(verified_duration_seconds * GEMINI_TOKENS_PER_AUDIO_SEC)) + 128)
     est_out = max(1, len(transcript) // 4)
-    return est_cost, est_in, est_out, "estimated_upper_bound"
+    return est_cost, est_in, est_out, "decoded_duration_bound"
 
 
 def _transcribe_via_openai(api_key: str, filename: str, mime_type: str, raw: bytes) -> dict[str, Any]:
@@ -310,7 +277,7 @@ def _transcribe_via_openai(api_key: str, filename: str, mime_type: str, raw: byt
                     url,
                     headers=headers,
                     data={"model": model, "response_format": resp_fmt},
-                    files={"file": (filename or "voice.webm", raw, mime_type)},
+                    files={"file": (filename or "voice.wav", raw, mime_type)},
                 )
         except httpx.ConnectError:
             raise ModelCallError("OpenAI audio transcription endpoint could not be reached.", charge_unknown=False) from None
@@ -407,13 +374,13 @@ def transcribe_audio_bytes(
     workspace_id: str,
     raw: bytes,
     *,
-    filename: str = "voice-note.webm",
+    filename: str = "voice-note.wav",
     content_type: str | None = None,
     billed: str = "platform",
     preferred_provider: str = "",
     transport_fn: AudioTransportFn | None = None,
 ) -> TranscriptionResult:
-    """Validate audio bytes, strictly enforce billing mode/kill-switch/budget, and transcribe."""
+    """Validate audio bytes, enforce strict billing mode/duration/budget/kill-switch, and transcribe."""
     if not raw:
         raise ModelCallError("Audio recording is empty.", charge_unknown=False)
     if len(raw) > MAX_AUDIO_BYTES:
@@ -426,7 +393,7 @@ def transcribe_audio_bytes(
     if not mime:
         raise ModelCallError(
             f"Unsupported audio format '{content_type or Path(filename).suffix or 'unknown'}'. "
-            "Use WEBM, MP3, WAV, M4A, OGG, or FLAC.",
+            "Use WAV, WEBM, MP3, M4A, OGG, or FLAC.",
             charge_unknown=False,
         )
 
@@ -439,21 +406,34 @@ def transcribe_audio_bytes(
         billed=billed,
         preferred_provider=preferred_provider,
     )
+
+    verified_duration: float | None = decode_verified_wav_duration_seconds(raw)
+    if resolved_billed == "platform":
+        if verified_duration is None:
+            raise ModelCallError(
+                "SeedReflections managed audio transcription requires a decodable PCM WAV recording "
+                f"(up to {int(MAX_MANAGED_AUDIO_SECONDS // 60)} minutes) so duration and spending caps "
+                "are strictly verified. Upload a .wav file, record from the Workspace mic, or switch to "
+                "'Use my own model account' for compressed formats (.mp3, .m4a, .webm, .ogg, .flac).",
+                charge_unknown=False,
+            )
+        if verified_duration > MAX_MANAGED_AUDIO_SECONDS:
+            raise ModelCallError(
+                f"Managed audio transcription is capped at {int(MAX_MANAGED_AUDIO_SECONDS // 60)} minutes "
+                f"per recording (received {verified_duration / 60.0:.1f} minutes). Split the recording or "
+                "switch to 'Use my own model account'.",
+                charge_unknown=False,
+            )
+
     call_id = spend_ledger.new_call_id()
     model_hint = (
         "gpt-4o-mini-transcribe"
         if provider == "openai"
         else (os.environ.get("SEED_REFLECTIONS_GEMINI_AUDIO_MODEL") or "gemini-2.5-flash").strip()
     )
-    verified_duration = probe_audio_duration_seconds(raw, mime)
     reserved_usd = (
-        estimate_audio_reservation_usd(
-            provider,
-            model_hint,
-            len(raw),
-            verified_duration_seconds=verified_duration,
-        )
-        if resolved_billed == "platform"
+        estimate_audio_reservation_usd(provider, model_hint, verified_duration)
+        if (resolved_billed == "platform" and verified_duration is not None)
         else 0.0
     )
     if resolved_billed == "platform" and reserved_usd > 0:
@@ -520,16 +500,15 @@ def transcribe_audio_bytes(
     duration_seconds = out.get("duration_seconds")
     finish_reason = str(out.get("finish_reason") or "").strip().upper()
 
-    if resolved_billed == "platform":
+    if resolved_billed == "platform" and verified_duration is not None:
         settled_usd, settled_in, settled_out, cost_basis = compute_audio_settlement(
             provider,
             used_model,
-            len(raw),
+            verified_duration,
             transcript,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             duration_seconds=duration_seconds,
-            verified_duration_seconds=verified_duration,
         )
         try:
             spend_ledger.settle(
@@ -585,18 +564,23 @@ def transcribe_audio_bytes(
     if not transcript:
         raise ModelCallError("No speech was detected in the audio recording.", charge_unknown=False)
 
+    final_duration = (
+        float(duration_seconds)
+        if isinstance(duration_seconds, (int, float))
+        else verified_duration
+    )
     return TranscriptionResult(
         transcript=transcript,
         provider=provider,
         model=used_model,
         billed=resolved_billed,
-        filename=filename or "voice-note.webm",
+        filename=filename or "voice-note.wav",
         mime_type=mime,
         bytes_size=len(raw),
         sha256=digest,
         prompt_tokens=settled_in,
         completion_tokens=settled_out,
-        duration_seconds=float(duration_seconds) if isinstance(duration_seconds, (int, float)) else None,
+        duration_seconds=final_duration,
         cost_usd=settled_usd,
         cost_basis=cost_basis,
     )

@@ -1,7 +1,10 @@
 """Tests for lightweight API-backed Audio & Voice-to-Seed transcription:
 - Strict billing mode isolation ('platform' vs 'own_key', no silent cross-billing)
-- Real provider usage-based spend settlement and defensible worst-case budget cap enforcement
-  (including verified container duration probing and 60 KB low-bitrate whisper-1 fallback)
+- Frame-by-frame PCM WAV decoding & 10-minute ceiling on managed ('platform') calls so
+  spending caps are mathematically enforced (no bitrate guesses or spoofed headers)
+- Compressed formats (.mp3, .m4a, .webm, .ogg, .flac) fail closed on managed billing and
+  work cleanly under 'own_key'
+- OpenAI gpt-4o-mini-transcribe -> whisper-1 fallback cap verified on real decodable 2-min WAV
 - Bounded upload reads (HTTP 413 fail-closed)
 - Strict Gemini finishReason=='STOP' certification (rejecting MAX_TOKENS and missing/empty finishReason)
 - Voice Seed archive import (transcript + audio SHA-256 hash)
@@ -9,6 +12,7 @@
 from __future__ import annotations
 
 import io
+import math
 import os
 import struct
 import sys
@@ -29,10 +33,10 @@ import secret_store
 import spend_ledger
 from scia_api.app import create_app
 from scia_api.audio_transcribe import (
-    MAX_AUDIO_BYTES,
+    MAX_MANAGED_AUDIO_SECONDS,
+    decode_verified_wav_duration_seconds,
     detect_audio_mime,
     estimate_audio_reservation_usd,
-    probe_audio_duration_seconds,
 )
 from scia_api.model_gateway_v2 import ModelGatewayV2
 
@@ -46,25 +50,24 @@ _CLEAR_AUDIO_ENV = {
 }
 
 
-def _make_wav_bytes(duration_seconds: float, sample_rate: int = 8000) -> bytes:
-    """Create a real, valid PCM WAV container of exact duration using Python stdlib wave."""
+def _make_decodable_pcm_wav(duration_seconds: float, sample_rate: int = 8000, freq_hz: float = 440.0) -> bytes:
+    """Synthesize a real, decodable PCM WAV recording (audible sine wave) via Python stdlib wave."""
     buf = io.BytesIO()
-    nframes = int(duration_seconds * sample_rate)
+    nframes = int(round(duration_seconds * sample_rate))
+    # Build one 1-second period and tile cleanly so 2–11 minute WAVs generate in <5 ms
+    one_sec = min(sample_rate, nframes)
+    cycle = bytes(
+        int(128 + 40 * math.sin(2.0 * math.pi * freq_hz * i / sample_rate))
+        for i in range(one_sec)
+    )
+    full_repeats, rem = divmod(nframes, one_sec)
+    pcm = (cycle * full_repeats) + cycle[:rem]
     with wave.open(buf, "wb") as wf:
         wf.setnchannels(1)
-        wf.setsampwidth(1)  # 8-bit PCM keeps test payloads compact
+        wf.setsampwidth(1)  # 8-bit unsigned PCM
         wf.setframerate(sample_rate)
-        wf.writeframes(b"\x80" * nframes)
+        wf.writeframes(pcm)
     return buf.getvalue()
-
-
-def _make_ogg_opus_bytes(duration_seconds: float, total_bytes: int = 60_000, pre_skip: int = 312) -> bytes:
-    """Build minimal valid Ogg-Opus page headers carrying exact 48 kHz granule duration at a target byte size."""
-    head_page = b"OggS" + b"\x00\x02" + struct.pack("<q", 0) + b"\x00" * 13 + b"OpusHead\x01\x01" + struct.pack("<H", pre_skip) + b"\x00" * 8
-    granule = pre_skip + int(duration_seconds * 48_000)
-    tail_page = b"OggS" + b"\x00\x04" + struct.pack("<q", granule) + b"\x00" * 16
-    pad_len = max(0, total_bytes - len(head_page) - len(tail_page))
-    return head_page + (b"\x00" * pad_len) + tail_page
 
 
 class VoiceToSeedTests(unittest.TestCase):
@@ -84,7 +87,7 @@ class VoiceToSeedTests(unittest.TestCase):
             p.stop()
         self.temp.cleanup()
 
-    def test_detect_audio_mime_and_duration_probing(self):
+    def test_detect_audio_mime_and_strict_pcm_wav_decoder(self):
         self.assertEqual(detect_audio_mime("memo.webm", "audio/webm;codecs=opus"), "audio/webm")
         self.assertEqual(detect_audio_mime("clip.webm", "video/webm"), "audio/webm")
         self.assertEqual(detect_audio_mime("note.m4a", None), "audio/mp4")
@@ -94,28 +97,82 @@ class VoiceToSeedTests(unittest.TestCase):
         self.assertEqual(detect_audio_mime("studio.flac", None), "audio/flac")
         self.assertEqual(detect_audio_mime("notes.pdf", "application/pdf"), "")
 
-        wav_30s = _make_wav_bytes(30.0)
-        self.assertAlmostEqual(probe_audio_duration_seconds(wav_30s, "audio/wav") or 0.0, 30.0, places=2)
+        # Real decodable 30s PCM WAV -> exact 30.0s & exact $0.003 worst-case reservation
+        wav_30s = _make_decodable_pcm_wav(30.0)
+        self.assertAlmostEqual(decode_verified_wav_duration_seconds(wav_30s) or 0.0, 30.0, places=3)
         self.assertAlmostEqual(
-            estimate_audio_reservation_usd("openai", "gpt-4o-mini-transcribe", len(wav_30s), verified_duration_seconds=30.0),
+            estimate_audio_reservation_usd("openai", "gpt-4o-mini-transcribe", 30.0),
             0.003,
             places=6,
         )
 
-        ogg_60kb_2min = _make_ogg_opus_bytes(120.0, total_bytes=60_000)
-        self.assertAlmostEqual(probe_audio_duration_seconds(ogg_60kb_2min, "audio/ogg") or 0.0, 120.0, places=2)
-        self.assertAlmostEqual(
-            estimate_audio_reservation_usd("openai", "gpt-4o-mini-transcribe", len(ogg_60kb_2min), verified_duration_seconds=120.0),
-            0.012,
-            places=6,
-        )
+        # Truncated WAV (header claims 30s, payload cut in half) MUST be rejected (None)
+        self.assertIsNone(decode_verified_wav_duration_seconds(wav_30s[: len(wav_30s) // 2]))
 
-        # Unverified compressed bytes reserve the defensible 15-min ceiling ($0.090 on OpenAI)
-        self.assertIsNone(probe_audio_duration_seconds(b"ID3" + b"\x00" * 60_000, "audio/mpeg"))
-        self.assertGreaterEqual(
-            estimate_audio_reservation_usd("openai", "gpt-4o-mini-transcribe", 60_000, verified_duration_seconds=None),
-            0.090,
-        )
+        # Spoofed WAV with trailing hidden data appended after RIFF chunk MUST be rejected (None)
+        self.assertIsNone(decode_verified_wav_duration_seconds(wav_30s + b"HIDDEN_STREAM" * 100))
+
+        # Hand-constructed Ogg/MP3 headers without real WAV PCM frames MUST be rejected (None)
+        fake_ogg = b"OggS" + b"\x00\x02" + struct.pack("<q", 0) + b"\x00" * 13 + b"OpusHead" + b"\x00" * 100
+        self.assertIsNone(decode_verified_wav_duration_seconds(fake_ogg))
+        self.assertIsNone(decode_verified_wav_duration_seconds(b"ID3" + b"\x00" * 60_000))
+
+    def test_managed_refuses_unverified_compressed_and_overlong_audio_while_own_key_allows_compressed(self):
+        """Managed ('platform') calls fail closed on compressed/unverified formats and >10 min WAVs;
+        'own_key' allows compressed audio directly on the user's own API account."""
+        seen_calls: list[tuple[str, str]] = []
+
+        def fake_transport(provider, model, api_key, filename, mime, raw):
+            seen_calls.append((provider, filename))
+            return {
+                "transcript": "Compressed audio transcribed cleanly via own key.",
+                "prompt_tokens": 500,
+                "completion_tokens": 15,
+                "duration_seconds": 45.0,
+                "finish_reason": "STOP" if provider == "gemini" else "",
+            }
+
+        with patch.dict(os.environ, {**_CLEAR_AUDIO_ENV, "OPENAI_API_KEY": "plat-oai-key"}, clear=False):
+            gw = ModelGatewayV2(monthly_budget_usd=25.0, kill_switch_fn=lambda: False)
+            with patch.object(gw, "resolve_workspace_key", side_effect=lambda ws, p: "user-byok-oai" if p == "openai" else ""):
+                app = create_app(mode="local", data_dir=self.root / "data_fmt", gateway=gw, legacy_platform_enabled=False)
+                app.state.runtime.audio_transport_fn = fake_transport
+                with TestClient(app) as client:
+                    # 1. Compressed MP3 / Ogg / WebM on managed billing -> 422 fail-closed (never reaches provider)
+                    for fname, payload, mime in (
+                        ("compressed-60kb.mp3", b"ID3" + b"\x00" * 60_000, "audio/mpeg"),
+                        ("compressed-60kb.ogg", b"OggS" + b"\x00" * 60_000, "audio/ogg"),
+                        ("recording.webm", b"\x1a\x45\xdf\xa3" + b"\x00" * 4096, "audio/webm"),
+                    ):
+                        r = client.post(
+                            "/api/v2/work/transcribe",
+                            files={"file": (fname, payload, mime)},
+                            data={"billed": "platform", "provider": "openai"},
+                        )
+                        self.assertEqual(r.status_code, 422, f"{fname}: {r.text}")
+                        self.assertIn("PCM WAV", r.json()["detail"])
+
+                    # 2. Valid decodable WAV exceeding MAX_MANAGED_AUDIO_SECONDS (660s = 11 min) -> 422 fail-closed
+                    wav_11min = _make_decodable_pcm_wav(MAX_MANAGED_AUDIO_SECONDS + 60.0, sample_rate=4000)
+                    r_long = client.post(
+                        "/api/v2/work/transcribe",
+                        files={"file": ("eleven-min.wav", wav_11min, "audio/wav")},
+                        data={"billed": "platform", "provider": "openai"},
+                    )
+                    self.assertEqual(r_long.status_code, 422, r_long.text)
+                    self.assertIn("capped at 10 minutes", r_long.json()["detail"])
+                    self.assertEqual(seen_calls, [], "No refused managed call may reach provider")
+
+                    # 3. Same 60 KB compressed MP3 under billed='own_key' succeeds cleanly ($0 platform spend)
+                    r_own = client.post(
+                        "/api/v2/work/transcribe",
+                        files={"file": ("compressed-60kb.mp3", b"ID3" + b"\x00" * 60_000, "audio/mpeg")},
+                        data={"billed": "own_key", "provider": "openai"},
+                    )
+                    self.assertEqual(r_own.status_code, 200, r_own.text)
+                    self.assertEqual(r_own.json()["billed"], "own_key")
+                    self.assertEqual(r_own.json()["cost_usd"], 0.0)
+                    self.assertEqual(seen_calls, [("openai", "compressed-60kb.mp3")])
 
     def test_billing_mode_strictly_isolates_platform_and_own_key_on_both_audio_routes(self):
         seen_keys: list[tuple[str, str]] = []
@@ -126,9 +183,11 @@ class VoiceToSeedTests(unittest.TestCase):
                 "transcript": "Strictly respect the selected billing mode for every voice note.",
                 "prompt_tokens": 1200,
                 "completion_tokens": 25,
-                "duration_seconds": 30.0 if provider == "openai" else None,
+                "duration_seconds": 10.0 if provider == "openai" else None,
                 "finish_reason": "STOP" if provider == "gemini" else "",
             }
+
+        wav_10s = _make_decodable_pcm_wav(10.0)
 
         with patch.dict(os.environ, {**_CLEAR_AUDIO_ENV, "GEMINI_API_KEY": "plat-gem-key"}, clear=False):
             gw = ModelGatewayV2(monthly_budget_usd=25.0, kill_switch_fn=lambda: False)
@@ -137,7 +196,7 @@ class VoiceToSeedTests(unittest.TestCase):
             with TestClient(app) as client:
                 r_own_t = client.post(
                     "/api/v2/work/transcribe",
-                    files={"file": ("clip.webm", b"OggS-audio-a", "audio/webm")},
+                    files={"file": ("clip.wav", wav_10s, "audio/wav")},
                     data={"billed": "own_key"},
                 )
                 self.assertEqual(r_own_t.status_code, 422, r_own_t.text)
@@ -153,7 +212,7 @@ class VoiceToSeedTests(unittest.TestCase):
 
                 r_plat = client.post(
                     "/api/v2/work/transcribe",
-                    files={"file": ("clip.webm", b"OggS-audio-a", "audio/webm")},
+                    files={"file": ("clip.wav", wav_10s, "audio/wav")},
                     data={"billed": "platform"},
                 )
                 self.assertEqual(r_plat.status_code, 200, r_plat.text)
@@ -169,7 +228,7 @@ class VoiceToSeedTests(unittest.TestCase):
                 with TestClient(app) as client:
                     r_plat_t = client.post(
                         "/api/v2/work/transcribe",
-                        files={"file": ("clip.webm", b"OggS-audio-b", "audio/webm")},
+                        files={"file": ("clip.wav", wav_10s, "audio/wav")},
                         data={"billed": "platform"},
                     )
                     self.assertEqual(r_plat_t.status_code, 422, r_plat_t.text)
@@ -177,7 +236,7 @@ class VoiceToSeedTests(unittest.TestCase):
 
                     r_plat_a = client.post(
                         "/api/v2/work/extract-attachment",
-                        files={"file": ("clip.m4a", b"ftypM4A-audio-b", "audio/mp4")},
+                        files={"file": ("clip.wav", wav_10s, "audio/wav")},
                         data={"billed": "platform"},
                     )
                     self.assertEqual(r_plat_a.status_code, 422, r_plat_a.text)
@@ -198,72 +257,18 @@ class VoiceToSeedTests(unittest.TestCase):
                     with patch.dict(os.environ, {"OPENAI_API_KEY": "plat-oai-key"}, clear=False):
                         r_both_plat = client.post(
                             "/api/v2/work/extract-attachment",
-                            files={"file": ("memo.wav", _make_wav_bytes(10.0), "audio/wav")},
+                            files={"file": ("memo.wav", wav_10s, "audio/wav")},
                             data={"billed": "platform", "provider": "openai"},
                         )
                         self.assertEqual(r_both_plat.status_code, 200, r_both_plat.text)
                         self.assertEqual(r_both_plat.json()["billed"], "platform")
                         self.assertEqual(seen_keys[-1], ("openai", "plat-oai-key"))
 
-    def test_usage_based_spend_settlement_and_monthly_budget_cap(self):
-        calls = {"n": 0}
-
-        def metered_openai_transport(provider, model, api_key, filename, mime, raw):
-            calls["n"] += 1
-            return {
-                "transcript": "Two-minute planning voice memo saved as a seed.",
-                "model": "gpt-4o-mini-transcribe",
-                "duration_seconds": 120.0,
-                "prompt_tokens": 0,
-                "completion_tokens": 0,
-            }
-
-        wav_2min = _make_wav_bytes(120.0, sample_rate=4000)  # valid 120s WAV (~480 KB)
-        with patch.dict(os.environ, {**_CLEAR_AUDIO_ENV, "OPENAI_API_KEY": "plat-oai-key"}, clear=False):
-            gw = ModelGatewayV2(monthly_budget_usd=0.05, kill_switch_fn=lambda: False)
-            app = create_app(mode="local", data_dir=self.root / "data_cap", gateway=gw, legacy_platform_enabled=False)
-            app.state.runtime.audio_transport_fn = metered_openai_transport
-            with TestClient(app) as client:
-                r1 = client.post(
-                    "/api/v2/work/transcribe",
-                    files={"file": ("two-min.wav", wav_2min, "audio/wav")},
-                    data={"billed": "platform", "save_as_source": "true", "title": "Founder Voice Architecture Note"},
-                )
-                self.assertEqual(r1.status_code, 200, r1.text)
-                d1 = r1.json()
-                self.assertEqual(d1["cost_basis"], "provider_usage")
-                self.assertAlmostEqual(d1["cost_usd"], 0.006, places=6)
-                self.assertEqual(d1["duration_seconds"], 120.0)
-                self.assertTrue(d1["saved_conversation_id"])
-                self.assertEqual(len(d1["sha256"]), 64)
-
-                ledger_tot = spend_ledger.month_total("platform")
-                self.assertAlmostEqual(ledger_tot["cost_usd"], 0.006, places=6)
-                self.assertEqual(spend_ledger.pending_calls(), [])
-
-                loaded = app.state.runtime.repo.get_conversation("local", d1["saved_conversation_id"])
-                self.assertIsNotNone(loaded)
-                self.assertEqual(loaded["conversation"]["platform"], "voice_memo")
-                self.assertIn("Two-minute planning voice memo", loaded["messages"][0]["content"])
-
-            # Remaining budget $0.004 ($0.010 cap - $0.006 spent) cannot cover 120s worst-case $0.012 reservation
-            tight_gw = ModelGatewayV2(monthly_budget_usd=0.010, kill_switch_fn=lambda: False)
-            app2 = create_app(mode="local", data_dir=self.root / "data_cap2", gateway=tight_gw, legacy_platform_enabled=False)
-            app2.state.runtime.audio_transport_fn = metered_openai_transport
-            before_calls = calls["n"]
-            with TestClient(app2) as client2:
-                r_cap = client2.post(
-                    "/api/v2/work/transcribe",
-                    files={"file": ("over-cap.wav", wav_2min, "audio/wav")},
-                    data={"billed": "platform"},
-                )
-                self.assertEqual(r_cap.status_code, 422, r_cap.text)
-                self.assertIn("budget cap", r_cap.json()["detail"].lower())
-                self.assertEqual(calls["n"], before_calls, "Over-budget audio call must NOT reach provider")
-
-    def test_low_bitrate_60kb_two_minute_whisper_fallback_blocked_by_cap(self):
-        """A 60 KB, two-minute recording (both unverified compressed MP3 AND verified Ogg-Opus)
-        with $0.010 remaining budget MUST fail closed before calling OpenAI / falling back to whisper-1 ($0.012)."""
+    def test_usage_based_spend_settlement_and_whisper_fallback_cap_on_decodable_wav(self):
+        """Real decodable 2-minute PCM WAV reserves exact $0.012 (covering whisper-1 fallback):
+        - Blocked BEFORE calling OpenAI when only $0.010 remains on the monthly cap
+        - Settles exact $0.012 on whisper-1 fallback when $0.015 is available
+        - Saves transcript + SHA-256 hash into the Library cleanly."""
         http_calls: list[str] = []
 
         class _FakeResp:
@@ -292,45 +297,37 @@ class VoiceToSeedTests(unittest.TestCase):
                 return _FakeResp(
                     200,
                     {
-                        "text": "Complete two-minute low-bitrate Whisper fallback transcript.",
+                        "text": "Complete two-minute decodable WAV Whisper fallback transcript.",
                         "duration": 120.0,
                     },
                 )
 
-        unverified_60kb = b"ID3" + (b"\x00" * (60_000 - 3))
-        verified_ogg_60kb = _make_ogg_opus_bytes(120.0, total_bytes=60_000)
+        wav_2min = _make_decodable_pcm_wav(120.0, sample_rate=4000)
+        self.assertAlmostEqual(decode_verified_wav_duration_seconds(wav_2min) or 0.0, 120.0, places=3)
 
         with patch.dict(os.environ, {**_CLEAR_AUDIO_ENV, "OPENAI_API_KEY": "plat-oai-key"}, clear=False):
             with patch("scia_api.audio_transcribe.httpx.Client", _FakeOpenAIClient):
-                # 1. Nearly exhausted budget ($0.010): BOTH 60 KB recordings fail closed BEFORE calling OpenAI
+                # 1. Nearly exhausted budget ($0.010): real 2-min WAV ($0.012 reservation) fails closed BEFORE OpenAI call
                 tight_gw = ModelGatewayV2(monthly_budget_usd=0.010, kill_switch_fn=lambda: False)
                 app_tight = create_app(mode="local", data_dir=self.root / "data_fb_tight", gateway=tight_gw, legacy_platform_enabled=False)
                 with TestClient(app_tight) as c_tight:
-                    r_unv = c_tight.post(
+                    r_block = c_tight.post(
                         "/api/v2/work/transcribe",
-                        files={"file": ("voice-60kb-2min.mp3", unverified_60kb, "audio/mpeg")},
+                        files={"file": ("two-min.wav", wav_2min, "audio/wav")},
                         data={"billed": "platform", "provider": "openai"},
                     )
-                    self.assertEqual(r_unv.status_code, 422, r_unv.text)
-                    self.assertIn("budget cap", r_unv.json()["detail"].lower())
+                    self.assertEqual(r_block.status_code, 422, r_block.text)
+                    self.assertIn("budget cap", r_block.json()["detail"].lower())
+                    self.assertEqual(http_calls, [], "Budget cap must block before OpenAI request/fallback")
 
-                    r_ogg = c_tight.post(
-                        "/api/v2/work/transcribe",
-                        files={"file": ("voice-60kb-2min.ogg", verified_ogg_60kb, "audio/ogg")},
-                        data={"billed": "platform", "provider": "openai"},
-                    )
-                    self.assertEqual(r_ogg.status_code, 422, r_ogg.text)
-                    self.assertIn("budget cap", r_ogg.json()["detail"].lower())
-                    self.assertEqual(http_calls, [], "Neither 60 KB recording may bypass the $0.010 remaining budget cap")
-
-                # 2. Budget $0.015 covers verified 120s Ogg-Opus ($0.012 reservation); fallback succeeds and settles $0.012
+                # 2. Sufficient budget ($0.015): 404 -> whisper-1 fallback succeeds, settles $0.012, and saves Voice Seed
                 ok_gw = ModelGatewayV2(monthly_budget_usd=0.015, kill_switch_fn=lambda: False)
                 app_ok = create_app(mode="local", data_dir=self.root / "data_fb_ok", gateway=ok_gw, legacy_platform_enabled=False)
                 with TestClient(app_ok) as c_ok:
                     r_ok = c_ok.post(
                         "/api/v2/work/transcribe",
-                        files={"file": ("voice-60kb-2min.ogg", verified_ogg_60kb, "audio/ogg")},
-                        data={"billed": "platform", "provider": "openai"},
+                        files={"file": ("two-min.wav", wav_2min, "audio/wav")},
+                        data={"billed": "platform", "provider": "openai", "save_as_source": "true", "title": "Decodable Two-Min Voice Seed"},
                     )
                     self.assertEqual(r_ok.status_code, 200, r_ok.text)
                     d_ok = r_ok.json()
@@ -339,6 +336,14 @@ class VoiceToSeedTests(unittest.TestCase):
                     self.assertEqual(d_ok["cost_basis"], "provider_usage")
                     self.assertAlmostEqual(d_ok["cost_usd"], 0.012, places=6)
                     self.assertAlmostEqual(spend_ledger.month_total("platform")["cost_usd"], 0.012, places=6)
+                    self.assertEqual(spend_ledger.pending_calls(), [])
+                    self.assertTrue(d_ok["saved_conversation_id"])
+                    self.assertEqual(len(d_ok["sha256"]), 64)
+
+                    loaded = app_ok.state.runtime.repo.get_conversation("local", d_ok["saved_conversation_id"])
+                    self.assertIsNotNone(loaded)
+                    self.assertEqual(loaded["conversation"]["platform"], "voice_memo")
+                    self.assertIn("Whisper fallback transcript", loaded["messages"][0]["content"])
 
     def test_gemini_requires_explicit_stop_and_rejects_max_tokens_or_missing_finish_reason(self):
         """Gemini MUST explicitly certify finishReason=='STOP' before returning or saving a transcript.
@@ -378,6 +383,7 @@ class VoiceToSeedTests(unittest.TestCase):
                     },
                 )
 
+        wav_15s = _make_decodable_pcm_wav(15.0)
         with patch.dict(os.environ, {**_CLEAR_AUDIO_ENV, "GEMINI_API_KEY": "plat-gem-key"}, clear=False):
             with patch("scia_api.audio_transcribe.httpx.Client", _FakeGeminiClient):
                 gw = ModelGatewayV2(monthly_budget_usd=25.0, kill_switch_fn=lambda: False)
@@ -387,7 +393,7 @@ class VoiceToSeedTests(unittest.TestCase):
                     case_state.update({"include_key": True, "reason": "MAX_TOKENS"})
                     r_max = client.post(
                         "/api/v2/work/transcribe",
-                        files={"file": ("memo1.webm", b"OggS-audio", "audio/webm")},
+                        files={"file": ("memo1.wav", wav_15s, "audio/wav")},
                         data={"billed": "platform", "provider": "gemini", "save_as_source": "true"},
                     )
                     self.assertEqual(r_max.status_code, 422, r_max.text)
@@ -397,7 +403,7 @@ class VoiceToSeedTests(unittest.TestCase):
                     case_state.update({"include_key": False, "reason": ""})
                     r_missing = client.post(
                         "/api/v2/work/transcribe",
-                        files={"file": ("memo2.webm", b"OggS-audio", "audio/webm")},
+                        files={"file": ("memo2.wav", wav_15s, "audio/wav")},
                         data={"billed": "platform", "provider": "gemini", "save_as_source": "true"},
                     )
                     self.assertEqual(r_missing.status_code, 422, r_missing.text)
@@ -407,7 +413,7 @@ class VoiceToSeedTests(unittest.TestCase):
                     case_state.update({"include_key": True, "reason": ""})
                     r_empty = client.post(
                         "/api/v2/work/transcribe",
-                        files={"file": ("memo3.webm", b"OggS-audio", "audio/webm")},
+                        files={"file": ("memo3.wav", wav_15s, "audio/wav")},
                         data={"billed": "platform", "provider": "gemini", "save_as_source": "true"},
                     )
                     self.assertEqual(r_empty.status_code, 422, r_empty.text)
@@ -417,13 +423,12 @@ class VoiceToSeedTests(unittest.TestCase):
                     case_state.update({"include_key": True, "reason": "FINISH_REASON_UNSPECIFIED"})
                     r_unspec = client.post(
                         "/api/v2/work/transcribe",
-                        files={"file": ("memo4.webm", b"OggS-audio", "audio/webm")},
+                        files={"file": ("memo4.wav", wav_15s, "audio/wav")},
                         data={"billed": "platform", "provider": "gemini", "save_as_source": "true"},
                     )
                     self.assertEqual(r_unspec.status_code, 422, r_unspec.text)
                     self.assertIn("FINISH_REASON_UNSPECIFIED", r_unspec.json()["detail"])
 
-                    # None of the 4 uncertified responses were saved; real spend was settled with zero pending calls
                     self.assertEqual(app.state.runtime.repo.list_conversations("local", limit=10), [])
                     self.assertGreater(spend_ledger.month_total("platform")["cost_usd"], 0.0)
                     self.assertEqual(spend_ledger.pending_calls(), [])
@@ -432,7 +437,7 @@ class VoiceToSeedTests(unittest.TestCase):
                     case_state.update({"include_key": True, "reason": "STOP"})
                     r_ok = client.post(
                         "/api/v2/work/transcribe",
-                        files={"file": ("memo5.webm", b"OggS-audio", "audio/webm")},
+                        files={"file": ("memo5.wav", wav_15s, "audio/wav")},
                         data={"billed": "platform", "provider": "gemini", "save_as_source": "true", "title": "Certified Gemini Seed"},
                     )
                     self.assertEqual(r_ok.status_code, 200, r_ok.text)
@@ -446,7 +451,7 @@ class VoiceToSeedTests(unittest.TestCase):
                 with TestClient(app) as client:
                     r_t = client.post(
                         "/api/v2/work/transcribe",
-                        files={"file": ("huge.webm", b"A" * 2048, "audio/webm")},
+                        files={"file": ("huge.wav", b"A" * 2048, "audio/wav")},
                         data={"billed": "platform"},
                     )
                     self.assertEqual(r_t.status_code, 413)
@@ -465,7 +470,7 @@ class VoiceToSeedTests(unittest.TestCase):
             with TestClient(app) as client:
                 r = client.post(
                     "/api/v2/work/transcribe",
-                    files={"file": ("blocked.wav", _make_wav_bytes(2.0), "audio/wav")},
+                    files={"file": ("blocked.wav", _make_decodable_pcm_wav(2.0), "audio/wav")},
                     data={"billed": "platform"},
                 )
                 self.assertEqual(r.status_code, 422)
