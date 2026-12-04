@@ -1,4 +1,9 @@
-"""Tests for lightweight API-backed Audio & Voice-to-Seed transcription (zero local Whisper bloat)."""
+"""Tests for lightweight API-backed Audio & Voice-to-Seed transcription:
+- Strict billing mode isolation ('platform' vs 'own_key', no silent cross-billing)
+- Real provider usage-based spend settlement and monthly cap enforcement
+- Bounded upload reads (HTTP 413 fail-closed)
+- Voice Seed archive import (transcript + audio SHA-256 hash)
+"""
 from __future__ import annotations
 
 import os
@@ -16,9 +21,19 @@ if str(ROOT) not in sys.path:
 
 import archive_store
 import secret_store
+import spend_ledger
 from scia_api.app import create_app
-from scia_api.audio_transcribe import MAX_AUDIO_BYTES, detect_audio_mime
+from scia_api.audio_transcribe import MAX_AUDIO_BYTES, detect_audio_mime, estimate_audio_reservation_usd
 from scia_api.model_gateway_v2 import ModelGatewayV2
+
+_CLEAR_AUDIO_ENV = {
+    "OPENAI_API_KEY": "",
+    "SEED_REFLECTIONS_OPENAI_API_KEY": "",
+    "GEMINI_API_KEY": "",
+    "GOOGLE_API_KEY": "",
+    "SEED_REFLECTIONS_GEMINI_API_KEY": "",
+    "SEED_REFLECTIONS_MANAGED_API_KEY": "",
+}
 
 
 class VoiceToSeedTests(unittest.TestCase):
@@ -48,108 +63,190 @@ class VoiceToSeedTests(unittest.TestCase):
         self.assertEqual(detect_audio_mime("studio.flac", None), "audio/flac")
         self.assertEqual(detect_audio_mime("notes.pdf", "application/pdf"), "")
 
-    def test_transcribe_fails_closed_without_openai_or_gemini_key(self):
-        clean_env = {
-            k: ""
-            for k in (
-                "OPENAI_API_KEY",
-                "SEED_REFLECTIONS_OPENAI_API_KEY",
-                "GEMINI_API_KEY",
-                "GOOGLE_API_KEY",
-                "SEED_REFLECTIONS_GEMINI_API_KEY",
-                "SEED_REFLECTIONS_MANAGED_API_KEY",
-            )
-        }
-        with patch.dict(os.environ, clean_env, clear=False):
-            app = create_app(mode="local", data_dir=self.root / "data", legacy_platform_enabled=False)
-            with TestClient(app) as client:
-                resp = client.post(
-                    "/api/v2/work/transcribe",
-                    files={"file": ("idea.webm", b"RIFF-fake-audio-bytes", "audio/webm")},
-                )
-                self.assertEqual(resp.status_code, 422)
-                self.assertIn("OpenAI or Gemini", resp.json()["detail"])
+    def test_billing_mode_strictly_isolates_platform_and_own_key_on_both_audio_routes(self):
+        seen_keys: list[tuple[str, str]] = []
 
-    def test_transcribe_uses_byok_and_saves_voice_seed_to_library(self):
-        seen_calls: list[tuple[str, str, str, int]] = []
+        def recording_transport(provider, model, api_key, filename, mime, raw):
+            seen_keys.append((provider, api_key))
+            return {
+                "transcript": "Strictly respect the selected billing mode for every voice note.",
+                "prompt_tokens": 1200,
+                "completion_tokens": 25,
+                "duration_seconds": 30.0 if provider == "openai" else None,
+            }
 
-        def fake_audio_transport(provider, model, api_key, filename, mime, raw):
-            seen_calls.append((provider, model, mime, len(raw)))
-            return "Build a single searchable archive across every AI platform and verify every quote."
-
-        with patch.dict(
-            os.environ,
-            {
-                "OPENAI_API_KEY": "",
-                "SEED_REFLECTIONS_OPENAI_API_KEY": "",
-                "GEMINI_API_KEY": "gem-platform-test-key",
-            },
-            clear=False,
-        ):
+        # Case A: ONLY platform key is configured (NO workspace BYOK key).
+        # - billed="own_key" MUST fail closed (never silently charge SeedReflections' platform key!)
+        # - billed="platform" MUST succeed using ONLY the platform key.
+        with patch.dict(os.environ, {**_CLEAR_AUDIO_ENV, "GEMINI_API_KEY": "plat-gem-key"}, clear=False):
             gw = ModelGatewayV2(monthly_budget_usd=25.0, kill_switch_fn=lambda: False)
-            app = create_app(mode="local", data_dir=self.root / "data", gateway=gw, legacy_platform_enabled=False)
-            app.state.runtime.audio_transport_fn = fake_audio_transport
-
+            app = create_app(mode="local", data_dir=self.root / "data_a", gateway=gw, legacy_platform_enabled=False)
+            app.state.runtime.audio_transport_fn = recording_transport
             with TestClient(app) as client:
-                # 1. Dictation only (save_as_source=false)
+                r_own_t = client.post(
+                    "/api/v2/work/transcribe",
+                    files={"file": ("clip.webm", b"OggS-audio-a", "audio/webm")},
+                    data={"billed": "own_key"},
+                )
+                self.assertEqual(r_own_t.status_code, 422, r_own_t.text)
+                self.assertIn("Use my own model account", r_own_t.json()["detail"])
+
+                r_own_a = client.post(
+                    "/api/v2/work/extract-attachment",
+                    files={"file": ("clip.mp3", b"ID3-audio-a", "audio/mpeg")},
+                    data={"billed": "own_key"},
+                )
+                self.assertEqual(r_own_a.status_code, 422, r_own_a.text)
+                self.assertEqual(seen_keys, [], "Platform key must NEVER be invoked when billed='own_key'")
+
+                r_plat = client.post(
+                    "/api/v2/work/transcribe",
+                    files={"file": ("clip.webm", b"OggS-audio-a", "audio/webm")},
+                    data={"billed": "platform"},
+                )
+                self.assertEqual(r_plat.status_code, 200, r_plat.text)
+                self.assertEqual(r_plat.json()["billed"], "platform")
+                self.assertEqual(seen_keys[-1], ("gemini", "plat-gem-key"))
+
+        # Case B: ONLY workspace BYOK key is saved (NO platform keys configured).
+        # - billed="platform" MUST fail closed (never silently charge user's own key!)
+        # - billed="own_key" MUST succeed using ONLY the user's BYOK key with $0 platform spend.
+        seen_keys.clear()
+        with patch.dict(os.environ, _CLEAR_AUDIO_ENV, clear=False):
+            gw = ModelGatewayV2(monthly_budget_usd=25.0, kill_switch_fn=lambda: False)
+            with patch.object(gw, "resolve_workspace_key", side_effect=lambda ws, p: "user-byok-oai" if p == "openai" else ""):
+                app = create_app(mode="local", data_dir=self.root / "data_b", gateway=gw, legacy_platform_enabled=False)
+                app.state.runtime.audio_transport_fn = recording_transport
+                with TestClient(app) as client:
+                    r_plat_t = client.post(
+                        "/api/v2/work/transcribe",
+                        files={"file": ("clip.webm", b"OggS-audio-b", "audio/webm")},
+                        data={"billed": "platform"},
+                    )
+                    self.assertEqual(r_plat_t.status_code, 422, r_plat_t.text)
+                    self.assertIn("platform audio transcription is not configured", r_plat_t.json()["detail"].lower())
+
+                    r_plat_a = client.post(
+                        "/api/v2/work/extract-attachment",
+                        files={"file": ("clip.m4a", b"ftypM4A-audio-b", "audio/mp4")},
+                        data={"billed": "platform"},
+                    )
+                    self.assertEqual(r_plat_a.status_code, 422, r_plat_a.text)
+                    self.assertEqual(seen_keys, [], "User BYOK key must NEVER be invoked when billed='platform'")
+
+                    r_own_ok = client.post(
+                        "/api/v2/work/transcribe",
+                        files={"file": ("clip.m4a", b"ftypM4A-audio-b", "audio/mp4")},
+                        data={"billed": "own_key", "provider": "openai"},
+                    )
+                    self.assertEqual(r_own_ok.status_code, 200, r_own_ok.text)
+                    d_own = r_own_ok.json()
+                    self.assertEqual(d_own["billed"], "own_key")
+                    self.assertEqual(d_own["cost_usd"], 0.0)
+                    self.assertEqual(d_own["cost_basis"], "own_key")
+                    self.assertEqual(seen_keys[-1], ("openai", "user-byok-oai"))
+
+                    # Both keys present simultaneously: billed="platform" MUST still pick platform key, not user BYOK.
+                    with patch.dict(os.environ, {"OPENAI_API_KEY": "plat-oai-key"}, clear=False):
+                        r_both_plat = client.post(
+                            "/api/v2/work/extract-attachment",
+                            files={"file": ("memo.wav", b"RIFF-audio-c", "audio/wav")},
+                            data={"billed": "platform", "provider": "openai"},
+                        )
+                        self.assertEqual(r_both_plat.status_code, 200, r_both_plat.text)
+                        self.assertEqual(r_both_plat.json()["billed"], "platform")
+                        self.assertEqual(seen_keys[-1], ("openai", "plat-oai-key"))
+
+    def test_usage_based_spend_settlement_and_monthly_budget_cap(self):
+        calls = {"n": 0}
+
+        def metered_openai_transport(provider, model, api_key, filename, mime, raw):
+            calls["n"] += 1
+            # 120 seconds (2.0 minutes) of gpt-4o-mini-transcribe @ $0.003/min = $0.006 exact
+            return {
+                "transcript": "Two-minute planning voice memo saved as a seed.",
+                "model": "gpt-4o-mini-transcribe",
+                "duration_seconds": 120.0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+            }
+
+        with patch.dict(os.environ, {**_CLEAR_AUDIO_ENV, "OPENAI_API_KEY": "plat-oai-key"}, clear=False):
+            # 1. Exact usage settlement differs from naive file-size reservation
+            gw = ModelGatewayV2(monthly_budget_usd=0.05, kill_switch_fn=lambda: False)
+            app = create_app(mode="local", data_dir=self.root / "data_cap", gateway=gw, legacy_platform_enabled=False)
+            app.state.runtime.audio_transport_fn = metered_openai_transport
+            with TestClient(app) as client:
+                small_bytes = b"RIFF" + (b"x" * 1024)
+                res_usd = estimate_audio_reservation_usd("openai", "gpt-4o-mini-transcribe", len(small_bytes))
                 r1 = client.post(
                     "/api/v2/work/transcribe",
-                    files={"file": ("quick-idea.webm", b"OggS-fake-voice-clip-1234", "audio/webm")},
-                    data={"save_as_source": "false"},
+                    files={"file": ("two-min.wav", small_bytes, "audio/wav")},
+                    data={"billed": "platform", "save_as_source": "true", "title": "Founder Voice Architecture Note"},
                 )
                 self.assertEqual(r1.status_code, 200, r1.text)
                 d1 = r1.json()
-                self.assertEqual(d1["provider"], "gemini")
-                self.assertEqual(d1["billed"], "platform")
-                self.assertIsNone(d1["saved_conversation_id"])
-                self.assertIn("single searchable archive", d1["transcript"])
+                self.assertEqual(d1["cost_basis"], "provider_usage")
+                self.assertAlmostEqual(d1["cost_usd"], 0.006, places=6)
+                self.assertNotAlmostEqual(d1["cost_usd"], res_usd, places=6)
+                self.assertEqual(d1["duration_seconds"], 120.0)
+                self.assertTrue(d1["saved_conversation_id"])
+                self.assertEqual(len(d1["sha256"]), 64)
 
-                # 2. Save directly as a Voice Seed in the searchable Library (save_as_source=true)
-                r2 = client.post(
-                    "/api/v2/work/transcribe",
-                    files={"file": ("founder-memo.m4a", b"ftypM4A-fake-voice-memo-5678", "audio/mp4")},
-                    data={"save_as_source": "true", "title": "Founder Voice Architecture Note"},
-                )
-                self.assertEqual(r2.status_code, 200, r2.text)
-                d2 = r2.json()
-                self.assertTrue(d2["saved_conversation_id"])
-                self.assertEqual(len(d2["sha256"]), 64)
+                # Ledger settled to exact provider usage ($0.006), no pending holds left behind
+                ledger_tot = spend_ledger.month_total("platform")
+                self.assertAlmostEqual(ledger_tot["cost_usd"], 0.006, places=6)
+                self.assertEqual(spend_ledger.pending_calls(), [])
 
-                # Verify saved voice memo is retrievable from the Library
-                loaded = app.state.runtime.repo.get_conversation("local", d2["saved_conversation_id"])
+                # Verify saved Voice Seed is retrievable in the Library
+                loaded = app.state.runtime.repo.get_conversation("local", d1["saved_conversation_id"])
                 self.assertIsNotNone(loaded)
-                conv = loaded["conversation"]
-                self.assertEqual(conv.get("platform"), "voice_memo")
-                self.assertEqual(conv["title"], "Founder Voice Architecture Note")
-                self.assertIn("verify every quote", loaded["messages"][0]["content"])
+                self.assertEqual(loaded["conversation"]["platform"], "voice_memo")
+                self.assertIn("Two-minute planning voice memo", loaded["messages"][0]["content"])
 
-                # 3. Uploading an audio file via /api/v2/work/extract-attachment returns kind="audio"
-                r3 = client.post(
-                    "/api/v2/work/extract-attachment",
-                    files={"file": ("meeting-snippet.mp3", b"ID3-fake-mp3-audio", "audio/mpeg")},
-                )
-                self.assertEqual(r3.status_code, 200, r3.text)
-                d3 = r3.json()
-                self.assertEqual(d3["kind"], "audio")
-                self.assertIn("single searchable archive", d3["text"])
-
-                # 4. Empty audio fails with 400
-                r4 = client.post(
+            # 2. Monthly budget cap blocks BEFORE sending when reservation exceeds remaining cap
+            tight_gw = ModelGatewayV2(monthly_budget_usd=0.0065, kill_switch_fn=lambda: False)
+            app2 = create_app(mode="local", data_dir=self.root / "data_cap2", gateway=tight_gw, legacy_platform_enabled=False)
+            app2.state.runtime.audio_transport_fn = metered_openai_transport
+            before_calls = calls["n"]
+            with TestClient(app2) as client2:
+                r_cap = client2.post(
                     "/api/v2/work/transcribe",
-                    files={"file": ("empty.webm", b"", "audio/webm")},
+                    files={"file": ("over-cap.wav", b"RIFF" + (b"y" * 60_000), "audio/wav")},
+                    data={"billed": "platform"},
                 )
-                self.assertEqual(r4.status_code, 400)
+                self.assertEqual(r_cap.status_code, 422, r_cap.text)
+                self.assertIn("budget cap", r_cap.json()["detail"].lower())
+                self.assertEqual(calls["n"], before_calls, "Over-budget audio call must NOT reach provider")
 
-        self.assertEqual(len(seen_calls), 3)
+    def test_bounded_upload_rejects_oversized_audio_with_413(self):
+        with patch.dict(os.environ, {**_CLEAR_AUDIO_ENV, "OPENAI_API_KEY": "plat-oai-key"}, clear=False):
+            app = create_app(mode="local", data_dir=self.root / "data_big", legacy_platform_enabled=False)
+            with patch("scia_api.routers.work.MAX_AUDIO_BYTES", 1024), patch("scia_api.routers.work.MAX_ATTACHMENT_BYTES", 1024):
+                with TestClient(app) as client:
+                    r_t = client.post(
+                        "/api/v2/work/transcribe",
+                        files={"file": ("huge.webm", b"A" * 2048, "audio/webm")},
+                        data={"billed": "platform"},
+                    )
+                    self.assertEqual(r_t.status_code, 413)
+
+                    r_a = client.post(
+                        "/api/v2/work/extract-attachment",
+                        files={"file": ("huge.mp3", b"B" * 2048, "audio/mpeg")},
+                        data={"billed": "platform"},
+                    )
+                    self.assertEqual(r_a.status_code, 413)
 
     def test_kill_switch_blocks_audio_transcription(self):
-        with patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test-key"}, clear=False):
+        with patch.dict(os.environ, {**_CLEAR_AUDIO_ENV, "OPENAI_API_KEY": "sk-test-key"}, clear=False):
             gw = ModelGatewayV2(monthly_budget_usd=25.0, kill_switch_fn=lambda: True)
-            app = create_app(mode="local", data_dir=self.root / "data", gateway=gw, legacy_platform_enabled=False)
+            app = create_app(mode="local", data_dir=self.root / "data_ks", gateway=gw, legacy_platform_enabled=False)
             with TestClient(app) as client:
                 r = client.post(
                     "/api/v2/work/transcribe",
                     files={"file": ("blocked.wav", b"RIFF-audio", "audio/wav")},
+                    data={"billed": "platform"},
                 )
                 self.assertEqual(r.status_code, 422)
                 self.assertIn("kill switch", r.json()["detail"].lower())

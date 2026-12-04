@@ -39,12 +39,16 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def _write_runner_shim(directory: Path, name: str, mode: str) -> Path:
-    """Create a real executable shim that reads the generated config, calls /mcp, and emits output."""
+def _write_runner_shim(directory: Path, name: str, mode: str, *, version: str = "1.19.6") -> Path:
+    """Create a real executable shim that supports --version, reads the generated config, calls /mcp, and emits output."""
     py_script = directory / f"{name}_shim.py"
     py_script.write_text(
         f"""
 import json, os, re, sys, urllib.request
+
+if "--version" in sys.argv[1:]:
+    print({version!r})
+    sys.exit(0)
 
 mode = {mode!r}
 assert "OPENAI_API_KEY" not in os.environ, "Host OPENAI_API_KEY leaked into runner subprocess!"
@@ -354,12 +358,32 @@ class CompanionRealSubprocessE2ETests(unittest.TestCase):
                             worker_proc.wait(timeout=5)
                         except subprocess.TimeoutExpired:
                             worker_proc.kill()
+                            worker_proc.wait(timeout=5)
+                        if worker_proc.stdout is not None:
+                            worker_proc.stdout.close()
+                        if worker_proc.stderr is not None:
+                            worker_proc.stderr.close()
                 http.close()
             finally:
                 server.should_exit = True
                 thread.join(timeout=5)
                 for p in reversed(patches):
                     p.stop()
+
+    def test_opencode_adapter_enforces_pinned_version_range(self) -> None:
+        from scia_runtime.opencode_adapter import OpenCodeAdapter
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ok_bin = _write_runner_shim(root, "oc_119", "opencode", version="1.19.6")
+            v2_bin = _write_runner_shim(root, "oc_200", "opencode", version="2.0.0")
+            old_bin = _write_runner_shim(root, "oc_118", "opencode", version="1.18.9")
+
+            self.assertEqual(OpenCodeAdapter(binary=str(ok_bin)).verify_binary_version(root / "w_ok"), "1.19.6")
+            with self.assertRaises(RuntimeError):
+                OpenCodeAdapter(binary=str(v2_bin)).verify_binary_version(root / "w_v2")
+            with self.assertRaises(RuntimeError):
+                OpenCodeAdapter(binary=str(old_bin)).verify_binary_version(root / "w_old")
 
     @unittest.skipUnless(shutil.which("opencode"), "Upstream opencode binary not installed on PATH")
     def test_live_upstream_opencode_binary_end_to_end(self) -> None:
@@ -517,6 +541,7 @@ class CompanionRealSubprocessE2ETests(unittest.TestCase):
                 http.close()
             finally:
                 llm_srv.shutdown()
+                llm_srv.server_close()
                 server.should_exit = True
                 thread.join(timeout=5)
                 for p in reversed(patches):

@@ -635,6 +635,10 @@ export const AgentWorkspace: React.FC<{
       for (const file of arr) {
         const fd = new FormData();
         fd.append("file", file);
+        fd.append("billed", billed);
+        if (provider === "openai" || provider === "gemini") {
+          fd.append("provider", provider);
+        }
         const extracted = await apiJson<AttachedFile>("/api/v2/work/extract-attachment", {
           method: "POST",
           body: fd,
@@ -706,6 +710,7 @@ export const AgentWorkspace: React.FC<{
         try {
           const fd = new FormData();
           fd.append("file", blob, `voice-note-${Date.now()}.${ext}`);
+          fd.append("billed", billed);
           if (provider === "openai" || provider === "gemini") {
             fd.append("provider", provider);
           }

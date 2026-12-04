@@ -15,6 +15,7 @@ permission schema (https://opencode.ai/docs/permissions, last-match-wins):
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import uuid
@@ -37,12 +38,70 @@ class OpenCodeAdapter:
     runner_id = "opencode"
     license = "MIT"
     verified_opencode_version = "1.19.6"
+    MIN_SUPPORTED_VERSION = (1, 19, 0)
+    MAX_SUPPORTED_VERSION_EXCLUSIVE = (2, 0, 0)
 
     def __init__(self, binary: str = "opencode"):
         self.binary = binary
 
     def is_available(self) -> bool:
         return bool(shutil.which(self.binary))
+
+    @staticmethod
+    def _isolated_home_env(work_dir: Path) -> dict[str, str]:
+        """Confine OpenCode config/data/cache/state dirs inside the per-job work_dir."""
+        home_dir = work_dir / ".opencode_home"
+        cfg_dir = home_dir / "config"
+        data_dir = home_dir / "data"
+        cache_dir = home_dir / "cache"
+        state_dir = home_dir / "state"
+        appdata_dir = home_dir / "appdata"
+        localappdata_dir = home_dir / "localappdata"
+        for d in (home_dir, cfg_dir, data_dir, cache_dir, state_dir, appdata_dir, localappdata_dir):
+            d.mkdir(parents=True, exist_ok=True)
+        return {
+            "HOME": str(home_dir),
+            "USERPROFILE": str(home_dir),
+            "XDG_CONFIG_HOME": str(cfg_dir),
+            "XDG_DATA_HOME": str(data_dir),
+            "XDG_CACHE_HOME": str(cache_dir),
+            "XDG_STATE_HOME": str(state_dir),
+            "APPDATA": str(appdata_dir),
+            "LOCALAPPDATA": str(localappdata_dir),
+        }
+
+    def verify_binary_version(self, work_dir: Path) -> str:
+        """Probe the installed OpenCode binary and fail closed if outside the verified 1.19.x schema range."""
+        resolved = shutil.which(self.binary)
+        if not resolved:
+            raise RuntimeError(
+                f"OpenCode CLI '{self.binary}' is not installed on PATH. "
+                "Install OpenCode 1.19.x (https://opencode.ai) to run real local OpenCode jobs."
+            )
+        env = sanitized_subprocess_env(self._isolated_home_env(work_dir))
+        proc = subprocess.run(
+            [resolved, "--version"],
+            cwd=str(work_dir),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        raw = f"{proc.stdout or ''}\n{proc.stderr or ''}".strip()
+        if proc.returncode != 0:
+            raise RuntimeError(f"OpenCode version check failed (exit {proc.returncode}): {raw[:160]}")
+        match = re.search(r"(\d+)\.(\d+)\.(\d+)", raw)
+        if not match:
+            raise RuntimeError(f"Could not parse OpenCode CLI version from: {raw[:120]!r}")
+        parsed = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+        version_str = f"{parsed[0]}.{parsed[1]}.{parsed[2]}"
+        if not (self.MIN_SUPPORTED_VERSION <= parsed < self.MAX_SUPPORTED_VERSION_EXCLUSIVE):
+            raise RuntimeError(
+                f"Unsupported OpenCode CLI version '{version_str}'. "
+                "This SeedReflections adapter is verified for OpenCode >=1.19.0,<2.0.0."
+            )
+        return version_str
 
     def prepare_workspace(self, task: TaskRequest, work_dir: Path) -> dict[str, Any]:
         validate_runner_and_scope(self.runner_id, task.capability_scope)
@@ -136,11 +195,7 @@ class OpenCodeAdapter:
         on_event: EventCallback | None = None,
     ) -> TaskResult:
         prepared = self.prepare_workspace(task, work_dir)
-        if not shutil.which(self.binary):
-            raise RuntimeError(
-                f"OpenCode CLI '{self.binary}' is not installed on PATH. "
-                "Install OpenCode (https://opencode.ai) to run real local OpenCode jobs."
-            )
+        detected_version = self.verify_binary_version(work_dir)
 
         approved = on_permission(
             PermissionPrompt(
@@ -153,8 +208,9 @@ class OpenCodeAdapter:
         if not approved:
             raise PermissionError("User denied source read permission")
 
-        cwd = task.project_dir if (task.capability_scope == "project_sandbox" and task.project_dir) else work_dir
-        env = sanitized_subprocess_env(
+        cwd = work_dir
+        env_extra = self._isolated_home_env(work_dir)
+        env_extra.update(
             {
                 "OPENCODE_CONFIG": prepared["config_path"],
                 "OPENAI_BASE_URL": task.model_base_url,
@@ -162,9 +218,18 @@ class OpenCodeAdapter:
                 "no_proxy": "127.0.0.1,localhost",
             }
         )
+        env = sanitized_subprocess_env(env_extra)
         cmd = self.build_command(task, work_dir)
         if on_event:
-            on_event("runner.started", {"runner": self.runner_id, "scope": task.capability_scope, "profile": task.profile_id})
+            on_event(
+                "runner.started",
+                {
+                    "runner": self.runner_id,
+                    "version": detected_version,
+                    "scope": task.capability_scope,
+                    "profile": task.profile_id,
+                },
+            )
         proc = subprocess.run(
             cmd,
             cwd=str(cwd),
@@ -177,4 +242,8 @@ class OpenCodeAdapter:
         if proc.returncode != 0:
             detail = (proc.stderr or proc.stdout or "").strip()[:240]
             raise RuntimeError(f"OpenCode exited with status {proc.returncode}" + (f": {detail}" if detail else ""))
-        return extract_verified_result(proc.stdout, runner_version="opencode", is_opencode_json=True)
+        return extract_verified_result(
+            proc.stdout,
+            runner_version=f"opencode/{detected_version}",
+            is_opencode_json=True,
+        )

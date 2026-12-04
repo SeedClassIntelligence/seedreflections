@@ -20,6 +20,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "cli"))
 sys.path.insert(0, os.path.dirname(__file__))
 
+import archive_store
+import secret_store
 from cli_anything.seedreflections.core.session import CLISession
 from cli_anything.seedreflections.seedreflections_cli import cli
 from cli_anything.seedreflections.utils.repl_skin import ReplSkin
@@ -59,13 +61,16 @@ class CLIAnythingSeedReflectionsTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.session_file = self.root / "cli_session.json"
-        # Isolate SeedBridge Anywhere credential storage from host Windows DPAPI store.
-        self._env_patch = patch.dict(
-            os.environ,
-            {"SEEDBRIDGE_HOME": str(self.root / "seedbridge_home")},
-            clear=False,
-        )
-        self._env_patch.start()
+        isolated_db = self.root / "legacy_archive.db"
+        # Isolate both SeedBridge Anywhere credentials AND server secret_store/archive_store
+        # from host Windows DPAPI credentials and the repo's local data/archive.db.
+        self._patches = [
+            patch.dict(os.environ, {"SEEDBRIDGE_HOME": str(self.root / "seedbridge_home")}, clear=False),
+            patch.object(archive_store, "DB_PATH", isolated_db),
+            patch.object(secret_store, "DB_PATH", isolated_db),
+        ]
+        for p in self._patches:
+            p.start()
         self.gateway = _StubCLIGateway()
         self.app = create_app(
             mode="local",
@@ -81,7 +86,8 @@ class CLIAnythingSeedReflectionsTests(unittest.TestCase):
 
     def tearDown(self):
         self.client.__exit__(None, None, None)
-        self._env_patch.stop()
+        for p in reversed(self._patches):
+            p.stop()
         remove_temp(self.temp)
 
     def _invoke(self, args: list[str], *, input_text: str | None = None):
