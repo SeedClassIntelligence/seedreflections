@@ -251,6 +251,148 @@ class VoiceToSeedTests(unittest.TestCase):
                 self.assertEqual(r.status_code, 422)
                 self.assertIn("kill switch", r.json()["detail"].lower())
 
+    def test_openai_whisper_fallback_respects_budget_cap_on_120kb_recording(self):
+        """A 120 KB recording that falls back from gpt-4o-mini-transcribe to whisper-1 ($0.012 for 2 min)
+        must reserve at least $0.012 and fail closed when remaining budget is $0.010."""
+        http_calls: list[str] = []
+
+        class _FakeResp:
+            def __init__(self, status_code: int, payload: dict):
+                self.status_code = status_code
+                self._payload = payload
+
+            def json(self):
+                return self._payload
+
+        class _FakeOpenAIClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def post(self, url, headers=None, data=None, files=None, json=None):
+                model = (data or {}).get("model", "")
+                http_calls.append(model)
+                if model == "gpt-4o-mini-transcribe":
+                    return _FakeResp(404, {"error": {"message": "model not available"}})
+                return _FakeResp(
+                    200,
+                    {
+                        "text": "Complete two-minute Whisper fallback transcript.",
+                        "duration": 120.0,
+                    },
+                )
+
+        audio_120kb = b"OggS" + (b"z" * (120_000 - 4))
+        self.assertGreaterEqual(
+            estimate_audio_reservation_usd("openai", "gpt-4o-mini-transcribe", len(audio_120kb)),
+            0.012,
+        )
+
+        with patch.dict(os.environ, {**_CLEAR_AUDIO_ENV, "OPENAI_API_KEY": "plat-oai-key"}, clear=False):
+            with patch("scia_api.audio_transcribe.httpx.Client", _FakeOpenAIClient):
+                # 1. Nearly exhausted budget ($0.010): MUST fail closed BEFORE calling OpenAI
+                tight_gw = ModelGatewayV2(monthly_budget_usd=0.010, kill_switch_fn=lambda: False)
+                app_tight = create_app(mode="local", data_dir=self.root / "data_fb_tight", gateway=tight_gw, legacy_platform_enabled=False)
+                with TestClient(app_tight) as c_tight:
+                    r_block = c_tight.post(
+                        "/api/v2/work/transcribe",
+                        files={"file": ("voice-2min.ogg", audio_120kb, "audio/ogg")},
+                        data={"billed": "platform", "provider": "openai"},
+                    )
+                    self.assertEqual(r_block.status_code, 422, r_block.text)
+                    self.assertIn("budget cap", r_block.json()["detail"].lower())
+                    self.assertEqual(http_calls, [], "Budget cap must block before OpenAI request/fallback")
+
+                # 2. Sufficient budget ($0.015): fallback to whisper-1 succeeds and settles $0.012 exactly
+                ok_gw = ModelGatewayV2(monthly_budget_usd=0.015, kill_switch_fn=lambda: False)
+                app_ok = create_app(mode="local", data_dir=self.root / "data_fb_ok", gateway=ok_gw, legacy_platform_enabled=False)
+                with TestClient(app_ok) as c_ok:
+                    r_ok = c_ok.post(
+                        "/api/v2/work/transcribe",
+                        files={"file": ("voice-2min.ogg", audio_120kb, "audio/ogg")},
+                        data={"billed": "platform", "provider": "openai"},
+                    )
+                    self.assertEqual(r_ok.status_code, 200, r_ok.text)
+                    d_ok = r_ok.json()
+                    self.assertEqual(http_calls, ["gpt-4o-mini-transcribe", "whisper-1"])
+                    self.assertEqual(d_ok["model"], "whisper-1")
+                    self.assertEqual(d_ok["cost_basis"], "provider_usage")
+                    self.assertAlmostEqual(d_ok["cost_usd"], 0.012, places=6)
+                    self.assertAlmostEqual(spend_ledger.month_total("platform")["cost_usd"], 0.012, places=6)
+
+    def test_gemini_partial_max_tokens_transcript_fails_closed_without_saving_source(self):
+        """If Gemini stops with finishReason=MAX_TOKENS, never save a truncated transcript as a complete source,
+        while still settling actual provider usage on the spend ledger."""
+        finish_state = {"reason": "MAX_TOKENS"}
+
+        class _FakeResp:
+            def __init__(self, status_code: int, payload: dict):
+                self.status_code = status_code
+                self._payload = payload
+
+            def json(self):
+                return self._payload
+
+        class _FakeGeminiClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def post(self, url, headers=None, data=None, files=None, json=None):
+                return _FakeResp(
+                    200,
+                    {
+                        "candidates": [
+                            {
+                                "finishReason": finish_state["reason"],
+                                "content": {"parts": [{"text": "This transcript cut off mid-sentence because"}]},
+                            }
+                        ],
+                        "usageMetadata": {
+                            "promptTokenCount": 3200,
+                            "candidatesTokenCount": 4096 if finish_state["reason"] == "MAX_TOKENS" else 12,
+                        },
+                    },
+                )
+
+        with patch.dict(os.environ, {**_CLEAR_AUDIO_ENV, "GEMINI_API_KEY": "plat-gem-key"}, clear=False):
+            with patch("scia_api.audio_transcribe.httpx.Client", _FakeGeminiClient):
+                gw = ModelGatewayV2(monthly_budget_usd=25.0, kill_switch_fn=lambda: False)
+                app = create_app(mode="local", data_dir=self.root / "data_gem_trunc", gateway=gw, legacy_platform_enabled=False)
+                with TestClient(app) as client:
+                    # 1. MAX_TOKENS -> HTTP 422, zero saved conversations, spend settled accurately
+                    r_trunc = client.post(
+                        "/api/v2/work/transcribe",
+                        files={"file": ("long-memo.webm", b"OggS-long-audio", "audio/webm")},
+                        data={"billed": "platform", "provider": "gemini", "save_as_source": "true", "title": "Should Not Save"},
+                    )
+                    self.assertEqual(r_trunc.status_code, 422, r_trunc.text)
+                    self.assertIn("MAX_TOKENS", r_trunc.json()["detail"])
+                    self.assertEqual(app.state.runtime.repo.list_conversations("local", limit=10), [])
+                    self.assertGreater(spend_ledger.month_total("platform")["cost_usd"], 0.0)
+                    self.assertEqual(spend_ledger.pending_calls(), [])
+
+                    # 2. STOP -> succeeds and saves cleanly
+                    finish_state["reason"] = "STOP"
+                    r_ok = client.post(
+                        "/api/v2/work/transcribe",
+                        files={"file": ("short-memo.webm", b"OggS-short-audio", "audio/webm")},
+                        data={"billed": "platform", "provider": "gemini", "save_as_source": "true", "title": "Complete Gemini Seed"},
+                    )
+                    self.assertEqual(r_ok.status_code, 200, r_ok.text)
+                    self.assertTrue(r_ok.json()["saved_conversation_id"])
+                    self.assertEqual(r_ok.json()["cost_basis"], "provider_usage")
+
     def test_workspace_css_maintains_zero_important(self):
         css_text = (ROOT / "web" / "src" / "embed" / "agent-workspace.css").read_text(encoding="utf-8")
         self.assertNotIn("!important", css_text)

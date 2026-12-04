@@ -32,10 +32,12 @@ OPENAI_AUDIO_USD_PER_MIN: dict[str, float] = {
 }
 OPENAI_TRANSCRIBE_TOKEN_RATES_PER_M: tuple[float, float] = (3.0, 5.0)
 
-# Conservative minimum voice bitrate assumption (24 kbps = 3,000 bytes/sec) used ONLY
-# for pre-call budget reservation bounds and when a provider omits usage metadata.
-CONSERVATIVE_VOICE_BYTES_PER_SEC = 3_000.0
+# Conservative minimum speech bitrate floor (8 kbps = 1,000 bytes/sec, e.g. low-bitrate Opus voice)
+# used for pre-call budget reservation bounds and fallback upper-bound estimates so compressed
+# long clips and whisper-1 fallbacks cannot exceed the monthly platform AI cap.
+MIN_SPEECH_BYTES_PER_SEC = 1_000.0
 GEMINI_TOKENS_PER_AUDIO_SEC = 32.0  # Google documented ~32 tokens/sec of audio input
+GEMINI_MAX_OUTPUT_TOKENS = 16384    # Gemini 2.5 Flash supports up to 65k output tokens
 
 EXT_TO_AUDIO_MIME: dict[str, str] = {
     ".webm": "audio/webm",
@@ -151,18 +153,19 @@ def resolve_audio_provider(
 
 
 def estimate_audio_reservation_usd(provider: str, model: str, raw_bytes_len: int) -> float:
-    """Compute a conservative upper-bound USD reservation before sending an audio call.
+    """Compute a conservative worst-case USD reservation before sending an audio call.
 
-    Assumes worst-case compressed voice audio at 24 kbps (3,000 bytes/sec) so low-bitrate
-    long clips cannot silently exceed the monthly platform AI budget cap.
+    Uses an 8 kbps (1,000 bytes/sec) Opus voice floor AND the highest possible fallback model rate
+    (e.g. whisper-1 at $0.006/min for OpenAI) so low-bitrate recordings and model fallbacks cannot
+    exceed the monthly platform AI budget cap.
     """
-    est_seconds = max(5.0, float(raw_bytes_len) / CONSERVATIVE_VOICE_BYTES_PER_SEC)
+    est_seconds = max(5.0, float(raw_bytes_len) / MIN_SPEECH_BYTES_PER_SEC)
     if provider == "openai":
-        per_min = OPENAI_AUDIO_USD_PER_MIN.get(model, 0.006)
-        return round(max(0.001, (est_seconds / 60.0) * per_min), 6)
-    # Gemini audio input (~32 tokens/sec) + conservative transcript output (~4 tokens/sec)
+        worst_case_per_min = max(OPENAI_AUDIO_USD_PER_MIN.values())
+        return round(max(0.001, (est_seconds / 60.0) * worst_case_per_min), 6)
+    # Gemini audio input (~32 tokens/sec) + conservative dense speech output (~8 tokens/sec)
     est_prompt_tokens = max(64, int(est_seconds * GEMINI_TOKENS_PER_AUDIO_SEC) + 64)
-    est_output_tokens = max(64, int(est_seconds * 4.0))
+    est_output_tokens = max(64, int(est_seconds * 8.0))
     return round(max(0.0005, estimate_cost_usd("gemini", est_prompt_tokens, est_output_tokens)), 6)
 
 
@@ -179,7 +182,7 @@ def compute_audio_settlement(
     """Compute (cost_usd, prompt_tokens, completion_tokens, cost_basis) from provider usage when available."""
     if provider == "openai":
         if duration_seconds is not None and duration_seconds > 0:
-            rate = OPENAI_AUDIO_USD_PER_MIN.get(model, 0.006)
+            rate = OPENAI_AUDIO_USD_PER_MIN.get(model, max(OPENAI_AUDIO_USD_PER_MIN.values()))
             cost = round(max(0.0001, (float(duration_seconds) / 60.0) * rate), 6)
             return cost, prompt_tokens or int(duration_seconds), completion_tokens or max(1, len(transcript) // 4), "provider_usage"
         if prompt_tokens > 0 or completion_tokens > 0:
@@ -188,14 +191,14 @@ def compute_audio_settlement(
             return cost, prompt_tokens, completion_tokens, "provider_usage"
         # Fallback upper-bound if provider omitted usage/duration
         est_cost = estimate_audio_reservation_usd(provider, model, raw_bytes_len)
-        return est_cost, max(1, raw_bytes_len // 3000), max(1, len(transcript) // 4), "estimated_upper_bound"
+        return est_cost, max(1, int(raw_bytes_len // MIN_SPEECH_BYTES_PER_SEC)), max(1, len(transcript) // 4), "estimated_upper_bound"
 
     # Gemini
     if prompt_tokens > 0 or completion_tokens > 0:
         cost = round(max(0.00005, estimate_cost_usd("gemini", prompt_tokens, completion_tokens)), 6)
         return cost, prompt_tokens, completion_tokens, "provider_usage"
     est_cost = estimate_audio_reservation_usd(provider, model, raw_bytes_len)
-    est_in = max(64, int((raw_bytes_len / CONSERVATIVE_VOICE_BYTES_PER_SEC) * GEMINI_TOKENS_PER_AUDIO_SEC))
+    est_in = max(64, int((raw_bytes_len / MIN_SPEECH_BYTES_PER_SEC) * GEMINI_TOKENS_PER_AUDIO_SEC))
     est_out = max(1, len(transcript) // 4)
     return est_cost, est_in, est_out, "estimated_upper_bound"
 
@@ -269,7 +272,7 @@ def _transcribe_via_gemini(api_key: str, filename: str, mime_type: str, raw: byt
                 ],
             }
         ],
-        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 4096},
+        "generationConfig": {"temperature": 0.0, "maxOutputTokens": GEMINI_MAX_OUTPUT_TOKENS},
     }
     try:
         with httpx.Client(timeout=90.0) as client:
@@ -287,14 +290,16 @@ def _transcribe_via_gemini(api_key: str, filename: str, mime_type: str, raw: byt
         raise ModelCallError(f"Gemini audio transcription returned HTTP {resp.status_code}.", charge_unknown=False)
 
     data = resp.json()
+    candidates = data.get("candidates") or []
     parts: list[str] = []
-    for cand in data.get("candidates") or []:
+    finish_reason = ""
+    for cand in candidates:
+        if not finish_reason and cand.get("finishReason"):
+            finish_reason = str(cand.get("finishReason") or "").strip().upper()
         for part in (cand.get("content") or {}).get("parts") or []:
             if part.get("text"):
                 parts.append(str(part["text"]))
     text = "".join(parts).strip()
-    if not text:
-        raise ModelCallError("No speech was detected in the audio recording.", charge_unknown=False)
     usage = data.get("usageMetadata") if isinstance(data.get("usageMetadata"), dict) else {}
     return {
         "transcript": text,
@@ -302,6 +307,7 @@ def _transcribe_via_gemini(api_key: str, filename: str, mime_type: str, raw: byt
         "prompt_tokens": int(usage.get("promptTokenCount") or 0),
         "completion_tokens": int(usage.get("candidatesTokenCount") or 0),
         "duration_seconds": None,
+        "finish_reason": finish_reason,
     }
 
 
@@ -379,6 +385,7 @@ def transcribe_audio_bytes(
                     "prompt_tokens": int(raw_out.get("prompt_tokens") or 0),
                     "completion_tokens": int(raw_out.get("completion_tokens") or 0),
                     "duration_seconds": raw_out.get("duration_seconds"),
+                    "finish_reason": str(raw_out.get("finish_reason") or "").strip().upper(),
                 }
             else:
                 out = {
@@ -387,9 +394,8 @@ def transcribe_audio_bytes(
                     "prompt_tokens": 0,
                     "completion_tokens": 0,
                     "duration_seconds": None,
+                    "finish_reason": "",
                 }
-            if not out["transcript"]:
-                raise ModelCallError("No speech was detected in the audio recording.", charge_unknown=False)
         elif provider == "openai":
             out = _transcribe_via_openai(api_key, filename, mime, raw)
         else:
@@ -406,11 +412,12 @@ def transcribe_audio_bytes(
             spend_ledger.hold(provider, model_hint, 0, 0, reserved_usd, resolved_billed, "voice_transcribe", call_id=call_id)
         raise ModelCallError("Audio transcription failed unexpectedly.", charge_unknown=True) from None
 
-    transcript = out["transcript"]
-    used_model = out["model"]
+    transcript = str(out.get("transcript") or "").strip()
+    used_model = str(out.get("model") or model_hint)
     prompt_tokens = int(out.get("prompt_tokens") or 0)
     completion_tokens = int(out.get("completion_tokens") or 0)
     duration_seconds = out.get("duration_seconds")
+    finish_reason = str(out.get("finish_reason") or "").strip().upper()
 
     if resolved_billed == "platform":
         settled_usd, settled_in, settled_out, cost_basis = compute_audio_settlement(
@@ -449,6 +456,22 @@ def transcribe_audio_bytes(
         settled_in = prompt_tokens
         settled_out = completion_tokens
         cost_basis = "own_key"
+
+    # Fail closed on truncated/incomplete provider transcripts AFTER settling real provider spend
+    # so we never save a partial transcript as a complete source and never lose spend accounting.
+    if finish_reason and finish_reason != "STOP":
+        if finish_reason == "MAX_TOKENS":
+            raise ModelCallError(
+                "Audio transcription was incomplete because the model reached its output token limit "
+                "(finishReason=MAX_TOKENS). Split the recording into shorter clips so the complete source is preserved.",
+                charge_unknown=False,
+            )
+        raise ModelCallError(
+            f"Audio transcription did not finish cleanly (finishReason={finish_reason}); partial output was not saved.",
+            charge_unknown=False,
+        )
+    if not transcript:
+        raise ModelCallError("No speech was detected in the audio recording.", charge_unknown=False)
 
     return TranscriptionResult(
         transcript=transcript,
