@@ -191,8 +191,14 @@ class PluggableRunnerBusTests(unittest.TestCase):
     def test_runner_registry_validates_permissive_runners_and_scopes(self):
         ids = {r["id"] for r in list_runners()}
         self.assertTrue({"builtin", "opencode", "goose", "openmausbot", "hosted_sandbox"} <= ids)
-        self.assertEqual(validate_runner_and_scope("opencode", "project_sandbox"), ("opencode", "project_sandbox"))
-        self.assertEqual(validate_runner_and_scope("goose", "external_tools"), ("goose", "external_tools"))
+        self.assertEqual(validate_runner_and_scope("opencode", "archive_read_draft"), ("opencode", "archive_read_draft"))
+        self.assertEqual(validate_runner_and_scope("goose", "archive_read_draft"), ("goose", "archive_read_draft"))
+        self.assertEqual(validate_runner_and_scope("builtin", "external_tools"), ("builtin", "external_tools"))
+        # project_sandbox stays fail-closed until OS-level isolation and interactive approval relay exist
+        with self.assertRaises(ValueError):
+            validate_runner_and_scope("opencode", "project_sandbox")
+        with self.assertRaises(ValueError):
+            validate_runner_and_scope("goose", "project_sandbox")
         with self.assertRaises(ValueError):
             validate_runner_and_scope("openmausbot", "project_sandbox")
         with self.assertRaises(ValueError):
@@ -201,17 +207,23 @@ class PluggableRunnerBusTests(unittest.TestCase):
     def test_companion_jobs_accepts_opencode_and_goose_with_scopes(self):
         job_oc = companion_jobs.create(
             "ws-1", "owner-1", "dev-1", "conv-1", "Build prototype from recovered idea",
-            runner="opencode", capability_scope="project_sandbox",
+            runner="opencode", capability_scope="archive_read_draft", profile_id="seed_synthesizer",
         )
         job_goose = companion_jobs.create(
-            "ws-1", "owner-1", "dev-1", "conv-1", "Sync Google Drive notes",
-            runner="goose", capability_scope="external_tools",
+            "ws-1", "owner-1", "dev-1", "conv-1", "Summarize recovered notes",
+            runner="goose", capability_scope="archive_read_draft", profile_id="archive_analyst",
         )
-        self.assertEqual((job_oc["runner"], job_oc["capability_scope"]), ("opencode", "project_sandbox"))
-        self.assertEqual((job_goose["runner"], job_goose["capability_scope"]), ("goose", "external_tools"))
+        self.assertEqual((job_oc["runner"], job_oc["capability_scope"], job_oc["profile_id"]), ("opencode", "archive_read_draft", "seed_synthesizer"))
+        self.assertEqual((job_goose["runner"], job_goose["capability_scope"], job_goose["profile_id"]), ("goose", "archive_read_draft", "archive_analyst"))
         fetched = companion_jobs.get("ws-1", job_oc["id"])
         self.assertEqual(fetched["runner"], "opencode")
-        self.assertEqual(fetched["capability_scope"], "project_sandbox")
+        self.assertEqual(fetched["capability_scope"], "archive_read_draft")
+        self.assertEqual(fetched["profile_id"], "seed_synthesizer")
+        with self.assertRaises(ValueError):
+            companion_jobs.create(
+                "ws-1", "owner-1", "dev-1", "conv-1", "Invalid profile test",
+                runner="opencode", capability_scope="archive_read_draft", profile_id="nonexistent_profile",
+            )
 
 
 if __name__ == "__main__":

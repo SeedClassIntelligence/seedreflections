@@ -21,6 +21,7 @@ import httpx
 from scia_runtime.base import PermissionPrompt, RuntimeAdapter, TaskRequest
 from scia_runtime.goose_adapter import GooseAdapter
 from scia_runtime.opencode_adapter import OpenCodeAdapter
+from scia_runtime.profiles import validate_profile_and_scope
 
 
 class CompanionWorker:
@@ -133,20 +134,32 @@ class CompanionWorker:
             )
             return {"job_id": job_id, "status": "failed", "reason": "missing_adapter"}
 
+        job_scope = running_job.get("capability_scope", "archive_read_draft")
+        job_profile = running_job.get("profile_id") or self.profile_id
+        try:
+            validated_profile = validate_profile_and_scope(job_profile, job_scope)
+        except ValueError as exc:
+            self.client.post(
+                f"/api/v2/companion/device/jobs/{job_id}/fail",
+                headers=self._headers(),
+                json={"error": str(exc)[:200]},
+            )
+            return {"job_id": job_id, "status": "failed", "reason": "invalid_profile_or_scope", "error": str(exc)}
+
         task = TaskRequest(
             job_id=job_id,
             workspace_id=running_job["workspace_id"],
             conversation_id=running_job["conversation_id"],
             prompt=running_job["prompt"],
             runner=runner_id,
-            capability_scope=running_job.get("capability_scope", "archive_read_draft"),
+            capability_scope=job_scope,
             mcp_url=f"{self.server_url}/mcp",
             mcp_bearer_token=source_grant_token,
             model_provider=self.model_provider,
             model_id=self.model_id,
             model_base_url=self.model_base_url,
             project_dir=self.project_dir,
-            profile_id=running_job.get("profile_id") or self.profile_id,
+            profile_id=validated_profile.id,
         )
 
         with tempfile.TemporaryDirectory(prefix=f"scia-job-{job_id[:8]}-") as tmp:

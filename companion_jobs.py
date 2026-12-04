@@ -11,6 +11,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
+from scia_runtime.profiles import validate_profile_and_scope
 from scia_store.runner_registry import validate_runner_and_scope
 
 ROOT = Path(__file__).resolve().parent
@@ -42,7 +43,8 @@ def _connect():
             grant_expires_at TEXT, draft_text TEXT, source_message INTEGER, error TEXT,
             created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             generation INTEGER NOT NULL DEFAULT 0,
-            capability_scope TEXT NOT NULL DEFAULT 'archive_read_draft');
+            capability_scope TEXT NOT NULL DEFAULT 'archive_read_draft',
+            profile_id TEXT NOT NULL DEFAULT 'archive_analyst');
         CREATE INDEX IF NOT EXISTS companion_jobs_workspace
             ON companion_jobs(workspace_id, created_at DESC);
         CREATE TABLE IF NOT EXISTS companion_job_events(
@@ -57,6 +59,8 @@ def _connect():
     cols = {row[1] for row in db.execute("PRAGMA table_info(companion_jobs)")}
     if "capability_scope" not in cols:
         db.execute("ALTER TABLE companion_jobs ADD COLUMN capability_scope TEXT NOT NULL DEFAULT 'archive_read_draft'")
+    if "profile_id" not in cols:
+        db.execute("ALTER TABLE companion_jobs ADD COLUMN profile_id TEXT NOT NULL DEFAULT 'archive_analyst'")
     return db
 
 
@@ -64,7 +68,7 @@ def _job(row):
     return dict(row) if row is not None else None
 
 
-def create(workspace_id, owner_id, device_id, conversation_id, prompt, *, seed_id=None, runner="openmausbot", capability_scope="archive_read_draft"):
+def create(workspace_id, owner_id, device_id, conversation_id, prompt, *, seed_id=None, runner="openmausbot", capability_scope="archive_read_draft", profile_id="archive_analyst"):
     if not all(isinstance(value, str) and value.strip() for value in
                (workspace_id, owner_id, device_id, conversation_id, prompt)):
         raise ValueError("Workspace, owner, paired device, selected conversation, and prompt are required")
@@ -72,6 +76,7 @@ def create(workspace_id, owner_id, device_id, conversation_id, prompt, *, seed_i
                                    (workspace_id, owner_id, device_id, conversation_id)):
         raise ValueError("Unsupported prompt or identifier size")
     runner_id, validated_scope = validate_runner_and_scope(runner, capability_scope)
+    validated_profile = validate_profile_and_scope(profile_id, validated_scope)
     if seed_id is not None and (not isinstance(seed_id, str) or not seed_id.strip() or len(seed_id) > 200):
         raise ValueError("Invalid idea ID")
     now = _now()
@@ -81,16 +86,16 @@ def create(workspace_id, owner_id, device_id, conversation_id, prompt, *, seed_i
            "runner": runner_id, "state": "queued", "grant_id": None, "artifact_id": None,
            "grant_expires_at": None, "draft_text": None, "source_message": None,
            "error": None, "created_at": now, "updated_at": now, "generation": 0,
-           "capability_scope": validated_scope}
+           "capability_scope": validated_scope, "profile_id": validated_profile.id}
     with closing(_connect()) as db, db:
         db.execute("""INSERT INTO companion_jobs(
                        id, workspace_id, owner_id, device_id, seed_id, conversation_id,
                        prompt, runner, state, grant_id, artifact_id, grant_expires_at,
                        draft_text, source_message, error, created_at, updated_at, generation,
-                       capability_scope
+                       capability_scope, profile_id
                    ) VALUES(:id,:workspace_id,:owner_id,:device_id,:seed_id,
                    :conversation_id,:prompt,:runner,:state,:grant_id,:artifact_id,:grant_expires_at,:draft_text,:source_message,:error,
-                   :created_at,:updated_at,:generation,:capability_scope)""", job)
+                   :created_at,:updated_at,:generation,:capability_scope,:profile_id)""", job)
         db.execute("INSERT INTO companion_job_events VALUES(?,?,?,?,?)",
                    (job["id"], 1, "queued", "{}", now))
     return job

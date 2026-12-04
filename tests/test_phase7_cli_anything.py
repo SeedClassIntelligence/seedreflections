@@ -9,6 +9,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import httpx
 from click.testing import CliRunner
@@ -58,6 +59,13 @@ class CLIAnythingSeedReflectionsTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.session_file = self.root / "cli_session.json"
+        # Isolate SeedBridge Anywhere credential storage from host Windows DPAPI store.
+        self._env_patch = patch.dict(
+            os.environ,
+            {"SEEDBRIDGE_HOME": str(self.root / "seedbridge_home")},
+            clear=False,
+        )
+        self._env_patch.start()
         self.gateway = _StubCLIGateway()
         self.app = create_app(
             mode="local",
@@ -73,6 +81,7 @@ class CLIAnythingSeedReflectionsTests(unittest.TestCase):
 
     def tearDown(self):
         self.client.__exit__(None, None, None)
+        self._env_patch.stop()
         remove_temp(self.temp)
 
     def _invoke(self, args: list[str], *, input_text: str | None = None):

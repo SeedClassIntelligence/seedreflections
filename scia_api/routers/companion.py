@@ -35,6 +35,7 @@ class CreateCompanionJobBody(BaseModel):
     seed_id: str | None = Field(default=None, max_length=200)
     runner: str = Field(default="opencode", max_length=60)
     capability_scope: str = Field(default="archive_read_draft", max_length=60)
+    profile_id: str = Field(default="archive_analyst", max_length=60)
 
 
 class PermissionRequestBody(BaseModel):
@@ -158,13 +159,19 @@ def create_job(
             seed_id=body.seed_id,
             runner=body.runner,
             capability_scope=body.capability_scope,
+            profile_id=body.profile_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     runtime.event_bus.publish(
         session.workspace_id,
         "companion.job_queued",
-        {"job_id": job["id"], "runner": job["runner"], "capability_scope": job["capability_scope"]},
+        {
+            "job_id": job["id"],
+            "runner": job["runner"],
+            "capability_scope": job["capability_scope"],
+            "profile_id": job["profile_id"],
+        },
     )
     return {"job": job}
 

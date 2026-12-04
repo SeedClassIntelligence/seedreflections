@@ -29,13 +29,14 @@ from scia_runtime.base import (
     TaskResult,
     sanitized_subprocess_env,
 )
-from scia_runtime.profiles import build_governed_prompt, extract_verified_result, get_profile
+from scia_runtime.profiles import build_governed_prompt, extract_verified_result, validate_profile_and_scope
 from scia_store.runner_registry import validate_runner_and_scope
 
 
 class OpenCodeAdapter:
     runner_id = "opencode"
     license = "MIT"
+    verified_opencode_version = "1.19.6"
 
     def __init__(self, binary: str = "opencode"):
         self.binary = binary
@@ -45,46 +46,29 @@ class OpenCodeAdapter:
 
     def prepare_workspace(self, task: TaskRequest, work_dir: Path) -> dict[str, Any]:
         validate_runner_and_scope(self.runner_id, task.capability_scope)
-        profile = get_profile(task.profile_id)
+        profile = validate_profile_and_scope(task.profile_id, task.capability_scope)
+        if task.capability_scope == "project_sandbox":
+            raise ValueError(
+                "capability_scope='project_sandbox' is disabled until OS-level filesystem isolation "
+                "and interactive tool-level approval relay are implemented."
+            )
         work_dir.mkdir(parents=True, exist_ok=True)
 
-        allow_sandbox = task.capability_scope == "project_sandbox"
-        if allow_sandbox and task.project_dir is None:
-            raise ValueError("capability_scope='project_sandbox' requires an explicitly authorized project_dir")
-
-        # Documented OpenCode permission format (https://opencode.ai/docs/permissions):
-        # `edit` covers edit/write/apply_patch; last-match-wins; explicit `external_directory` & `.env` guards.
-        if allow_sandbox:
-            permissions: dict[str, Any] = {
-                "*": "ask",
-                "read": {
-                    "*": "allow",
-                    "*.env": "deny",
-                    "*.env.*": "deny",
-                    "*.env.example": "allow",
-                },
-                "edit": "ask",
-                "bash": {
-                    "*": "ask",
-                    "rm -rf*": "deny",
-                },
-                "external_directory": "deny",
-                "webfetch": "deny",
-                "seedreflections_*": "allow",
-            }
-        else:
-            permissions = {
-                "*": "deny",
-                "read": "deny",
-                "edit": "deny",
-                "bash": "deny",
-                "glob": "deny",
-                "grep": "deny",
-                "list": "deny",
-                "webfetch": "deny",
-                "external_directory": "deny",
-                "seedreflections_*": "allow",
-            }
+        # Pinned & live-verified against OpenCode 1.19.6 (`https://opencode.ai/config.json`):
+        # `permission` uses last-match-wins; `mcp.<name>` uses `type: "remote"` + `url` + `headers`.
+        # Denies all local file/shell/web tools and allows only the mounted `seedreflections_*` MCP tools.
+        permissions: dict[str, Any] = {
+            "*": "deny",
+            "read": "deny",
+            "edit": "deny",
+            "bash": "deny",
+            "glob": "deny",
+            "grep": "deny",
+            "list": "deny",
+            "webfetch": "deny",
+            "external_directory": "deny",
+            "seedreflections_*": "allow",
+        }
 
         config: dict[str, Any] = {
             "$schema": "https://opencode.ai/config.json",
@@ -126,7 +110,7 @@ class OpenCodeAdapter:
 
     def build_command(self, task: TaskRequest, work_dir: Path) -> list[str]:
         validate_runner_and_scope(self.runner_id, task.capability_scope)
-        profile = get_profile(task.profile_id)
+        profile = validate_profile_and_scope(task.profile_id, task.capability_scope)
         governed_prompt = build_governed_prompt(
             task,
             profile,

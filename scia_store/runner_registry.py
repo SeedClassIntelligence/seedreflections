@@ -12,7 +12,7 @@ import shutil
 
 CAPABILITY_SCOPES = frozenset({
     "archive_read_draft",   # Scoped MCP source read + reviewed draft/proposal return
-    "project_sandbox",      # Explicit opt-in coding/files/terminal inside one project folder
+    "project_sandbox",      # Reserved: requires OS/container isolation + interactive tool-approval relay (disabled for local companions)
     "external_tools",       # Explicit OAuth/MCP external service tools (Drive, GitHub, Gmail)
 })
 
@@ -28,6 +28,7 @@ class RunnerSpec:
     requires_device_pairing: bool
     default_scope: str = "archive_read_draft"
     binary_name: str = ""
+    verified_version: str = ""
 
     def to_public_dict(self) -> dict:
         if self.execution_location == "server":
@@ -51,6 +52,7 @@ class RunnerSpec:
             "requires_device_pairing": self.requires_device_pairing,
             "installed": installed,
             "binary_path": binary_path,
+            "verified_version": self.verified_version,
         }
 
 
@@ -69,17 +71,20 @@ RUNNERS: dict[str, RunnerSpec] = {
         display_name="OpenCode Local Companion",
         license="MIT",
         execution_location="local_companion",
-        allowed_scopes=frozenset({"archive_read_draft", "project_sandbox"}),
+        # project_sandbox stays disabled until real OS/container isolation and tool-level approval relay are implemented.
+        allowed_scopes=frozenset({"archive_read_draft"}),
         supports_streaming=True,
         requires_device_pairing=True,
         binary_name="opencode",
+        verified_version="1.19.6",
     ),
     "goose": RunnerSpec(
         id="goose",
         display_name="Goose MCP Agent Companion",
         license="Apache-2.0",
         execution_location="local_companion",
-        allowed_scopes=frozenset({"archive_read_draft", "project_sandbox", "external_tools"}),
+        # project_sandbox stays disabled until real OS/container isolation and tool-level approval relay are implemented.
+        allowed_scopes=frozenset({"archive_read_draft"}),
         supports_streaming=True,
         requires_device_pairing=True,
         binary_name="goose",
@@ -98,7 +103,7 @@ RUNNERS: dict[str, RunnerSpec] = {
         display_name="SeedReflections Isolated Cloud Sandbox",
         license="MIT / Apache-2.0",
         execution_location="hosted_sandbox",
-        allowed_scopes=frozenset({"archive_read_draft", "project_sandbox"}),
+        allowed_scopes=frozenset({"archive_read_draft"}),
         supports_streaming=True,
         requires_device_pairing=False,
     ),

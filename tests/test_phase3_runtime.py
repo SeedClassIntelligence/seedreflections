@@ -366,49 +366,49 @@ class OpenCodeAndGooseAdapterTests(unittest.TestCase):
             self.assertNotIn("write", perms_ro)
             self.assertIn("seedreflections", prep_ro["config"]["mcp"])
 
-            task_sb_ok = TaskRequest(
+            # project_sandbox stays fail-closed until OS-level isolation + tool approval relay exist
+            task_sb_blocked = TaskRequest(
                 job_id="j2ok", workspace_id="local", conversation_id="c1", prompt="Code",
                 runner="opencode", capability_scope="project_sandbox",
                 mcp_url="http://127.0.0.1:8476/mcp", mcp_bearer_token="srm_test",
-                project_dir=proj, profile_id="sandbox_builder",
-            )
-            prep_sb = oc.prepare_workspace(task_sb_ok, root / "oc_sb_ok")
-            perms_sb = prep_sb["config"]["permission"]
-            self.assertEqual(perms_sb["edit"], "ask")
-            self.assertEqual(perms_sb["read"]["*.env"], "deny")
-            self.assertEqual(perms_sb["bash"]["rm -rf*"], "deny")
-            self.assertEqual(perms_sb["external_directory"], "deny")
-
-            # project_sandbox without project_dir fails closed
-            task_sb_missing = TaskRequest(
-                job_id="j2", workspace_id="local", conversation_id="c1", prompt="Code",
-                runner="opencode", capability_scope="project_sandbox",
-                mcp_url="http://127.0.0.1:8476/mcp", mcp_bearer_token="srm_test",
+                project_dir=proj, profile_id="archive_analyst",
             )
             with self.assertRaises(ValueError):
-                oc.prepare_workspace(task_sb_missing, root / "oc_sb_bad")
+                oc.prepare_workspace(task_sb_blocked, root / "oc_sb_blocked")
 
-            # Goose omits developer extension in archive_read_draft, includes bounded root in project_sandbox
+            # Unknown agent profile fails closed
+            task_bad_profile = TaskRequest(
+                job_id="j2bad", workspace_id="local", conversation_id="c1", prompt="Analyze",
+                runner="opencode", capability_scope="archive_read_draft",
+                mcp_url="http://127.0.0.1:8476/mcp", mcp_bearer_token="srm_test",
+                profile_id="unregistered_profile",
+            )
+            with self.assertRaises(ValueError):
+                oc.prepare_workspace(task_bad_profile, root / "oc_bad_prof")
+
+            # Goose omits developer extension in archive_read_draft and fails closed on project_sandbox
             goose = GooseAdapter()
             g_ro = goose.prepare_workspace(
                 TaskRequest(
                     job_id="j3", workspace_id="local", conversation_id="c1", prompt="Summarize",
                     runner="goose", capability_scope="archive_read_draft",
                     mcp_url="http://127.0.0.1:8476/mcp", mcp_bearer_token="srm_test",
+                    profile_id="seed_synthesizer",
                 ),
                 root / "g_ro",
             )
             self.assertNotIn("developer", g_ro["profile"]["extensions"])
+            self.assertEqual(g_ro["profile"]["agent_profile"], "seed_synthesizer")
 
-            g_sb = goose.prepare_workspace(
-                TaskRequest(
-                    job_id="j4", workspace_id="local", conversation_id="c1", prompt="Refactor",
-                    runner="goose", capability_scope="project_sandbox",
-                    mcp_url="http://127.0.0.1:8476/mcp", mcp_bearer_token="srm_test", project_dir=proj,
-                ),
-                root / "g_sb",
-            )
-            self.assertEqual(g_sb["profile"]["extensions"]["developer"]["allowed_root"], str(proj.resolve()))
+            with self.assertRaises(ValueError):
+                goose.prepare_workspace(
+                    TaskRequest(
+                        job_id="j4", workspace_id="local", conversation_id="c1", prompt="Refactor",
+                        runner="goose", capability_scope="project_sandbox",
+                        mcp_url="http://127.0.0.1:8476/mcp", mcp_bearer_token="srm_test", project_dir=proj,
+                    ),
+                    root / "g_sb",
+                )
 
             # Host credentials are always stripped from runner subprocess env
             with patch.dict(os.environ, {

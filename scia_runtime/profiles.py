@@ -56,25 +56,12 @@ AGENT_PROFILES: dict[str, AgentProfile] = {
         display_name="Seed Synthesizer (Draft & Plan)",
         description="Synthesizes buried ideas and decisions into a structured Recovered Seed plan or brief anchored to verbatim source evidence.",
         default_scope="archive_read_draft",
-        allowed_scopes=frozenset({"archive_read_draft", "project_sandbox"}),
+        allowed_scopes=frozenset({"archive_read_draft"}),
         system_instructions=(
             "You are operating under the SeedReflections 'seed_synthesizer' profile. "
             "Use the mounted `seedreflections` MCP `read_conversation` tool to inspect the authorized conversation, "
             "extract actionable goals/decisions/risks, and draft a crisp Markdown plan or brief that includes a verbatim "
             "quote (12-400 characters) directly from the cited message."
-        ),
-    ),
-    "sandbox_builder": AgentProfile(
-        id="sandbox_builder",
-        display_name="Sandbox Builder (Opt-In Project Folder)",
-        description="Works inside one explicitly authorized local project folder with human approval gates on edits and shell commands.",
-        default_scope="project_sandbox",
-        allowed_scopes=frozenset({"project_sandbox"}),
-        system_instructions=(
-            "You are operating under the SeedReflections 'sandbox_builder' profile inside an explicitly authorized "
-            "project folder. First read the selected conversation via the mounted `seedreflections` MCP `read_conversation` "
-            "tool. Never read `.env` secrets or escape the authorized project folder. Return a concise summary of work "
-            "performed alongside a verbatim quote (12-400 characters) from the source conversation message."
         ),
     ),
 }
@@ -85,6 +72,18 @@ def get_profile(profile_id: str | None) -> AgentProfile:
     if key not in AGENT_PROFILES:
         raise ValueError(f"Unsupported SeedReflections agent profile '{key}'. Valid: {', '.join(AGENT_PROFILES)}")
     return AGENT_PROFILES[key]
+
+
+def validate_profile_and_scope(profile_id: str | None, capability_scope: str) -> AgentProfile:
+    """Validate that the requested agent profile exists and permits the requested capability scope."""
+    profile = get_profile(profile_id)
+    scope = str(capability_scope or profile.default_scope).strip().lower()
+    if scope not in profile.allowed_scopes:
+        raise ValueError(
+            f"Agent profile '{profile.id}' does not permit capability scope '{scope}'. "
+            f"Allowed: {', '.join(sorted(profile.allowed_scopes))}"
+        )
+    return profile
 
 
 def list_profiles() -> list[dict[str, Any]]:

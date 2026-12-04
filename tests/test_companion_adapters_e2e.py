@@ -225,6 +225,35 @@ class CompanionRealSubprocessE2ETests(unittest.TestCase):
                             if not dev_id:
                                 state["error"] = "Worker never paired device"
                                 return
+                            # Verify fail-closed validation on disabled project_sandbox and unknown profile_id
+                            bad_scope = http.post(
+                                f"{server_url}/api/v2/companion/jobs",
+                                json={
+                                    "device_id": dev_id,
+                                    "conversation_id": conv_id,
+                                    "prompt": "Blocked sandbox job",
+                                    "runner": runner_name,
+                                    "capability_scope": "project_sandbox",
+                                    "profile_id": "archive_analyst",
+                                },
+                            )
+                            if bad_scope.status_code != 400:
+                                state["error"] = f"Expected 400 for project_sandbox, got {bad_scope.status_code}"
+                                return
+                            bad_prof = http.post(
+                                f"{server_url}/api/v2/companion/jobs",
+                                json={
+                                    "device_id": dev_id,
+                                    "conversation_id": conv_id,
+                                    "prompt": "Blocked profile job",
+                                    "runner": runner_name,
+                                    "capability_scope": "archive_read_draft",
+                                    "profile_id": "nonexistent_profile",
+                                },
+                            )
+                            if bad_prof.status_code != 400:
+                                state["error"] = f"Expected 400 for bad profile_id, got {bad_prof.status_code}"
+                                return
                             created = http.post(
                                 f"{server_url}/api/v2/companion/jobs",
                                 json={
@@ -233,8 +262,12 @@ class CompanionRealSubprocessE2ETests(unittest.TestCase):
                                     "prompt": "Draft a concise summary with a verbatim quote.",
                                     "runner": runner_name,
                                     "capability_scope": "archive_read_draft",
+                                    "profile_id": "seed_synthesizer",
                                 },
                             ).json()["job"]
+                            if created.get("profile_id") != "seed_synthesizer":
+                                state["error"] = f"Expected persisted profile_id='seed_synthesizer', got {created.get('profile_id')}"
+                                return
                             state["job_id"] = created["id"]
                             while time.monotonic() < t_end:
                                 payload = http.get(f"{server_url}/api/v2/companion/jobs/{created['id']}").json()
@@ -283,7 +316,7 @@ class CompanionRealSubprocessE2ETests(unittest.TestCase):
                             "--name",
                             f"E2E-{runner_name}",
                             "--profile",
-                            "seed_synthesizer",
+                            "archive_analyst",
                             "--binary",
                             str(shim),
                         ],
