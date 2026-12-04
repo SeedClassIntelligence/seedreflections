@@ -58,6 +58,7 @@ class TaskRequest:
     model_id: str = "qwen2.5:7b"
     model_base_url: str = "http://127.0.0.1:11434/v1"
     project_dir: Path | None = None
+    profile_id: str = "archive_analyst"
 
 
 @dataclass(frozen=True)

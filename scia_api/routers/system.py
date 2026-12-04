@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends
 
 from scia_api.deps import AppRuntime, SessionContext, get_runtime, resolve_session
+from scia_runtime.profiles import list_profiles
 from scia_store import list_runners
 
 router = APIRouter(prefix="/api/v2", tags=["system"])
@@ -54,5 +55,5 @@ def session_bootstrap(
 
 @router.get("/runners")
 def runners():
-    """List registered execution runtimes and their permitted capability scopes."""
-    return {"runners": list_runners()}
+    """List registered execution runtimes (with honest binary installation checks) and SeedReflections agent profiles."""
+    return {"runners": list_runners(), "profiles": list_profiles()}

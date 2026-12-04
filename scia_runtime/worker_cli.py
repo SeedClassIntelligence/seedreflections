@@ -36,18 +36,21 @@ class CompanionWorker:
         poll_interval: float = 0.2,
         permission_timeout: float = 120.0,
         project_dir: Path | None = None,
+        profile_id: str = "archive_analyst",
     ):
         self.server_url = server_url.rstrip("/")
         self.device_token = device_token
         self.adapters: dict[str, RuntimeAdapter] = adapters or {
-            "opencode": OpenCodeAdapter(),
-            "goose": GooseAdapter(),
+            "opencode": OpenCodeAdapter(binary=os.environ.get("SEED_OPENCODE_BIN", "opencode")),
+            "goose": GooseAdapter(binary=os.environ.get("SEED_GOOSE_BIN", "goose")),
         }
         self._owns_client = client is None
-        self.client = client or httpx.Client(base_url=self.server_url, timeout=30.0)
+        is_loopback = any(h in self.server_url.lower() for h in ("://127.0.0.1", "://localhost", "://[::1]"))
+        self.client = client or httpx.Client(base_url=self.server_url, timeout=30.0, trust_env=not is_loopback)
         self.poll_interval = poll_interval
         self.permission_timeout = permission_timeout
         self.project_dir = project_dir
+        self.profile_id = profile_id
 
     def close(self) -> None:
         if self._owns_client:
@@ -134,6 +137,7 @@ class CompanionWorker:
             mcp_url=f"{self.server_url}/mcp",
             mcp_bearer_token=source_grant_token,
             project_dir=self.project_dir,
+            profile_id=running_job.get("profile_id") or self.profile_id,
         )
 
         with tempfile.TemporaryDirectory(prefix=f"scia-job-{job_id[:8]}-") as tmp:
@@ -168,7 +172,9 @@ class CompanionWorker:
 def pair_device(server_url: str, code: str, device_name: str, *, client: httpx.Client | None = None) -> dict[str, Any]:
     """Exchange a one-time pairing code for a revocable device token."""
     owns = client is None
-    http = client or httpx.Client(base_url=server_url.rstrip("/"), timeout=20.0)
+    base = server_url.rstrip("/")
+    is_loopback = any(h in base.lower() for h in ("://127.0.0.1", "://localhost", "://[::1]"))
+    http = client or httpx.Client(base_url=base, timeout=20.0, trust_env=not is_loopback)
     try:
         resp = http.post("/api/v2/companion/pair/claim", json={"code": code, "name": device_name})
         if resp.status_code != 201:
@@ -179,7 +185,7 @@ def pair_device(server_url: str, code: str, device_name: str, *, client: httpx.C
             http.close()
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="SeedReflections Unified Local Companion Worker")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p_pair = sub.add_parser("pair", help="Claim a one-time pairing code from SeedReflections Workspace")
@@ -189,22 +195,41 @@ def main() -> None:
 
     p_run = sub.add_parser("run", help="Poll SeedReflections for queued companion jobs")
     p_run.add_argument("--server", required=True)
-    p_run.add_argument("--project-dir", default="")
+    p_run.add_argument("--runner", choices=["opencode", "goose", "all"], default="all")
+    p_run.add_argument("--pair-code", default="", help="Optional one-time pairing code to claim before polling.")
+    p_run.add_argument("--name", default="My Computer", help="Device label when claiming --pair-code.")
+    p_run.add_argument("--project-dir", "--workspace-dir", dest="project_dir", default="")
+    p_run.add_argument("--profile", default="archive_analyst", help="SeedReflections agent profile ID.")
+    p_run.add_argument("--binary", default="", help="Optional explicit executable path for the selected runner.")
     p_run.add_argument("--once", action="store_true")
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.cmd == "pair":
         claimed = pair_device(args.server, args.code, args.name)
         print(json.dumps({"device_id": claimed["device_id"], "expires_at": claimed["expires_at"], "note": "Save SEED_COMPANION_DEVICE_TOKEN securely in your environment."}))
         return
 
     token = os.environ.get("SEED_COMPANION_DEVICE_TOKEN", "").strip()
+    if args.pair_code:
+        claimed = pair_device(args.server, args.pair_code, args.name)
+        token = claimed["token"]
     if not token:
-        raise SystemExit("Set SEED_COMPANION_DEVICE_TOKEN in the environment before starting the worker.")
+        raise SystemExit("Pass --pair-code <code> or set SEED_COMPANION_DEVICE_TOKEN before starting the worker.")
+
+    oc_bin = args.binary if (args.binary and args.runner == "opencode") else os.environ.get("SEED_OPENCODE_BIN", "opencode")
+    goose_bin = args.binary if (args.binary and args.runner == "goose") else os.environ.get("SEED_GOOSE_BIN", "goose")
+    adapters: dict[str, RuntimeAdapter] = {}
+    if args.runner in {"opencode", "all"}:
+        adapters["opencode"] = OpenCodeAdapter(binary=oc_bin)
+    if args.runner in {"goose", "all"}:
+        adapters["goose"] = GooseAdapter(binary=goose_bin)
+
     worker = CompanionWorker(
         args.server,
         token,
+        adapters=adapters,
         project_dir=Path(args.project_dir) if args.project_dir else None,
+        profile_id=args.profile,
     )
     try:
         if args.once:

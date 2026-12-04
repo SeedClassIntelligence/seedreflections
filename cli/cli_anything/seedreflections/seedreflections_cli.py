@@ -1053,17 +1053,25 @@ def comp_runners(ctx: click.Context) -> None:
             _emit_json(data)
             return
         obj.skin.table(
-            ["ID", "Name", "License", "Scopes"],
+            ["ID", "Name", "License", "Installed", "Scopes"],
             [
                 [
                     r.get("id", ""),
                     r.get("display_name") or r.get("name") or "",
                     r.get("license", ""),
+                    "Yes" if r.get("installed") else "Not on PATH",
                     ", ".join(r.get("allowed_scopes") or r.get("scopes") or []),
                 ]
                 for r in data.get("runners") or []
             ],
         )
+        profiles = data.get("profiles") or []
+        if profiles:
+            obj.skin.info("SeedReflections Agent Profiles (behavior control plane)")
+            obj.skin.table(
+                ["Profile", "Name", "Scopes"],
+                [[p.get("id", ""), p.get("display_name", ""), ", ".join(p.get("allowed_scopes") or [])] for p in profiles],
+            )
     _run(ctx, _do)
 
 
@@ -1100,22 +1108,50 @@ def comp_pair(ctx: click.Context, name: str) -> None:
 
 
 @companion_group.command("worker")
-@click.option("--runner", default="opencode", type=click.Choice(["opencode", "goose"]), show_default=True)
+@click.option("--runner", default="opencode", type=click.Choice(["opencode", "goose", "all"]), show_default=True)
 @click.option("--pair-code", default="", help="One-time pairing code from `seedreflections companion pair`.")
-@click.option("--workspace-dir", default="", help="Optional authorized project folder for project_sandbox jobs.")
+@click.option("--name", default="My Computer", show_default=True, help="Friendly device label when claiming --pair-code.")
+@click.option("--workspace-dir", "--project-dir", "workspace_dir", default="", help="Optional authorized project folder for project_sandbox jobs.")
+@click.option("--profile", default="archive_analyst", type=click.Choice(["archive_analyst", "seed_synthesizer", "sandbox_builder"]), show_default=True)
+@click.option("--binary", default="", help="Optional explicit path to the opencode or goose executable.")
+@click.option("--once", is_flag=True, help="Claim and run at most one queued job, then exit.")
 @click.pass_context
-def comp_worker(ctx: click.Context, runner: str, pair_code: str, workspace_dir: str) -> None:
+def comp_worker(
+    ctx: click.Context,
+    runner: str,
+    pair_code: str,
+    name: str,
+    workspace_dir: str,
+    profile: str,
+    binary: str,
+    once: bool,
+) -> None:
     """Start the outbound local companion worker wrapping OpenCode (MIT) or Goose (Apache-2.0)."""
     obj: CLIContext = ctx.obj
     repo = find_repo_root()
     if not repo:
         obj.skin.error("Could not locate SeedReflections runtime (scia_runtime/worker_cli.py).")
         sys.exit(1)
-    cmd = [sys.executable, "-m", "scia_runtime.worker_cli", "--server", obj.backend.base_url, "--runner", runner]
+    cmd = [
+        sys.executable,
+        "-m",
+        "scia_runtime.worker_cli",
+        "run",
+        "--server",
+        obj.backend.base_url,
+        "--runner",
+        runner,
+        "--profile",
+        profile,
+    ]
     if pair_code:
-        cmd.extend(["--pair-code", pair_code])
+        cmd.extend(["--pair-code", pair_code, "--name", name])
     if workspace_dir:
-        cmd.extend(["--workspace-dir", workspace_dir])
+        cmd.extend(["--project-dir", workspace_dir])
+    if binary:
+        cmd.extend(["--binary", binary])
+    if once:
+        cmd.append("--once")
     env = os.environ.copy()
     env["PYTHONPATH"] = str(repo) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     raise SystemExit(subprocess.call(cmd, env=env))

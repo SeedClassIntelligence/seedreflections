@@ -356,9 +356,28 @@ class OpenCodeAndGooseAdapterTests(unittest.TestCase):
                 mcp_url="http://127.0.0.1:8476/mcp", mcp_bearer_token="srm_test",
             )
             prep_ro = oc.prepare_workspace(task_ro, root / "oc_ro")
-            self.assertEqual(prep_ro["config"]["permission"]["bash"], "deny")
-            self.assertEqual(prep_ro["config"]["permission"]["write"], "deny")
+            perms_ro = prep_ro["config"]["permission"]
+            self.assertEqual(perms_ro["*"], "deny")
+            self.assertEqual(perms_ro["bash"], "deny")
+            self.assertEqual(perms_ro["edit"], "deny")
+            self.assertEqual(perms_ro["external_directory"], "deny")
+            self.assertEqual(perms_ro["webfetch"], "deny")
+            self.assertEqual(perms_ro["seedreflections_*"], "allow")
+            self.assertNotIn("write", perms_ro)
             self.assertIn("seedreflections", prep_ro["config"]["mcp"])
+
+            task_sb_ok = TaskRequest(
+                job_id="j2ok", workspace_id="local", conversation_id="c1", prompt="Code",
+                runner="opencode", capability_scope="project_sandbox",
+                mcp_url="http://127.0.0.1:8476/mcp", mcp_bearer_token="srm_test",
+                project_dir=proj, profile_id="sandbox_builder",
+            )
+            prep_sb = oc.prepare_workspace(task_sb_ok, root / "oc_sb_ok")
+            perms_sb = prep_sb["config"]["permission"]
+            self.assertEqual(perms_sb["edit"], "ask")
+            self.assertEqual(perms_sb["read"]["*.env"], "deny")
+            self.assertEqual(perms_sb["bash"]["rm -rf*"], "deny")
+            self.assertEqual(perms_sb["external_directory"], "deny")
 
             # project_sandbox without project_dir fails closed
             task_sb_missing = TaskRequest(

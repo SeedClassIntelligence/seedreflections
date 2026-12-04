@@ -3,6 +3,8 @@
 Generates a scoped Goose profile mounting SeedReflections' MCP endpoint as the
 sole archive extension. Computer/developer extensions are enabled ONLY under
 explicit 'project_sandbox' opt-in and confined to the authorized project folder.
+Enforces SeedReflections Agent Profiles and parses a verifiable verbatim source
+quote from Goose's output before submission.
 """
 from __future__ import annotations
 
@@ -21,6 +23,7 @@ from scia_runtime.base import (
     TaskResult,
     sanitized_subprocess_env,
 )
+from scia_runtime.profiles import build_governed_prompt, extract_verified_result, get_profile
 from scia_store.runner_registry import validate_runner_and_scope
 
 
@@ -31,8 +34,12 @@ class GooseAdapter:
     def __init__(self, binary: str = "goose"):
         self.binary = binary
 
+    def is_available(self) -> bool:
+        return bool(shutil.which(self.binary))
+
     def prepare_workspace(self, task: TaskRequest, work_dir: Path) -> dict[str, Any]:
         validate_runner_and_scope(self.runner_id, task.capability_scope)
+        profile = get_profile(task.profile_id)
         work_dir.mkdir(parents=True, exist_ok=True)
 
         allow_sandbox = task.capability_scope == "project_sandbox"
@@ -56,25 +63,36 @@ class GooseAdapter:
                 "allowed_root": str(task.project_dir.resolve()),
             }
 
-        profile = {
+        goose_profile = {
             "provider": task.model_provider,
             "model": task.model_id,
             "mode": "approve",
             "capability_scope": task.capability_scope,
+            "agent_profile": profile.id,
             "extensions": extensions,
         }
         profile_path = work_dir / "goose_profile.json"
-        profile_path.write_text(json.dumps(profile, indent=2), encoding="utf-8")
-        return {"profile_path": str(profile_path), "profile": profile}
+        profile_path.write_text(json.dumps(goose_profile, indent=2), encoding="utf-8")
+        return {"profile_path": str(profile_path), "profile": goose_profile, "agent_profile": profile.to_public_dict()}
+
+    def _is_windows_batch_wrapper(self) -> bool:
+        resolved = shutil.which(self.binary) or self.binary
+        return str(resolved).lower().endswith((".cmd", ".bat"))
 
     def build_command(self, task: TaskRequest, work_dir: Path) -> list[str]:
         validate_runner_and_scope(self.runner_id, task.capability_scope)
+        profile = get_profile(task.profile_id)
+        governed_prompt = build_governed_prompt(
+            task,
+            profile,
+            single_line=self._is_windows_batch_wrapper(),
+        )
         return [
             self.binary,
             "run",
             "--no-session",
             "--text",
-            task.prompt,
+            governed_prompt,
         ]
 
     def execute(
@@ -87,30 +105,36 @@ class GooseAdapter:
     ) -> TaskResult:
         prepared = self.prepare_workspace(task, work_dir)
         if not shutil.which(self.binary):
-            raise RuntimeError(f"Goose CLI '{self.binary}' is not installed on PATH")
+            raise RuntimeError(
+                f"Goose CLI '{self.binary}' is not installed on PATH. "
+                "Install Goose (https://block.github.io/goose) to run real local Goose jobs."
+            )
 
         approved = on_permission(
             PermissionPrompt(
                 request_id=f"req_{uuid.uuid4().hex[:12]}",
                 tool="read_conversation",
                 target=task.conversation_id,
-                summary=f"Allow Goose ({task.capability_scope}) to read selected conversation {task.conversation_id}",
+                summary=f"Allow Goose ({task.profile_id}/{task.capability_scope}) to read selected conversation {task.conversation_id}",
             )
         )
         if not approved:
             raise PermissionError("User denied source read permission")
 
         cwd = task.project_dir if (task.capability_scope == "project_sandbox" and task.project_dir) else work_dir
-        env = sanitized_subprocess_env({
-            "GOOSE_CONFIG_DIR": str(work_dir),
-            "GOOSE_PROVIDER": task.model_provider,
-            "GOOSE_MODEL": task.model_id,
-            "GOOSE_PROFILE_PATH": prepared["profile_path"],
-        })
+        env = sanitized_subprocess_env(
+            {
+                "GOOSE_CONFIG_DIR": str(work_dir),
+                "GOOSE_PROVIDER": task.model_provider,
+                "GOOSE_MODEL": task.model_id,
+                "GOOSE_PROFILE_PATH": prepared["profile_path"],
+            }
+        )
         cmd = self.build_command(task, work_dir)
         if on_event:
-            on_event("runner.started", {"runner": self.runner_id, "scope": task.capability_scope})
+            on_event("runner.started", {"runner": self.runner_id, "scope": task.capability_scope, "profile": task.profile_id})
         proc = subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=300)
         if proc.returncode != 0:
-            raise RuntimeError(f"Goose exited with status {proc.returncode}")
-        return TaskResult(draft_text=proc.stdout.strip(), source_message=0, quote="", runner_version="goose")
+            detail = (proc.stderr or proc.stdout or "").strip()[:240]
+            raise RuntimeError(f"Goose exited with status {proc.returncode}" + (f": {detail}" if detail else ""))
+        return extract_verified_result(proc.stdout, runner_version="goose", is_opencode_json=False)

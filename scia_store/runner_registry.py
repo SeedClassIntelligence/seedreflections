@@ -7,6 +7,7 @@ OpenMausBot), and future hosted isolated sandboxes over one job/permission bus.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import shutil
 
 
 CAPABILITY_SCOPES = frozenset({
@@ -26,8 +27,19 @@ class RunnerSpec:
     supports_streaming: bool
     requires_device_pairing: bool
     default_scope: str = "archive_read_draft"
+    binary_name: str = ""
 
     def to_public_dict(self) -> dict:
+        if self.execution_location == "server":
+            installed = True
+            binary_path = "builtin"
+        elif self.binary_name:
+            found = shutil.which(self.binary_name)
+            installed = bool(found)
+            binary_path = found or ""
+        else:
+            installed = False
+            binary_path = ""
         return {
             "id": self.id,
             "display_name": self.display_name,
@@ -37,6 +49,8 @@ class RunnerSpec:
             "default_scope": self.default_scope,
             "supports_streaming": self.supports_streaming,
             "requires_device_pairing": self.requires_device_pairing,
+            "installed": installed,
+            "binary_path": binary_path,
         }
 
 
@@ -58,6 +72,7 @@ RUNNERS: dict[str, RunnerSpec] = {
         allowed_scopes=frozenset({"archive_read_draft", "project_sandbox"}),
         supports_streaming=True,
         requires_device_pairing=True,
+        binary_name="opencode",
     ),
     "goose": RunnerSpec(
         id="goose",
@@ -67,6 +82,7 @@ RUNNERS: dict[str, RunnerSpec] = {
         allowed_scopes=frozenset({"archive_read_draft", "project_sandbox", "external_tools"}),
         supports_streaming=True,
         requires_device_pairing=True,
+        binary_name="goose",
     ),
     "openmausbot": RunnerSpec(
         id="openmausbot",
