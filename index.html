@@ -545,12 +545,12 @@
     Seed-Class Intelligence Architecture
   </div>
   <h1>Your AI work is scattered.<br><span class="hl">Bring it back together.</span></h1>
-  <p class="hero-sub">Import years of AI conversations, documents, and project history into one workspace. Find buried ideas and decisions, verify them against the original source, and continue the work without starting over.</p>
+  <p class="hero-sub">Import AI conversations, documents, screenshots, and voice notes into one workspace. Find buried ideas and decisions, verify them against the original source, and continue the work without starting over.</p>
   <div class="hero-btns">
     <a href="auth.html?mode=signup" class="btn btn-green">Bring in my AI history</a>
     <a href="#demo-video" class="btn btn-outline" style="border-color:var(--cyan);color:var(--cyan);">See how it works →</a>
   </div>
-  <p class="hero-footnote">Exports, documents, pasted conversations, selected local sources, and authorized integrations</p>
+  <p class="hero-footnote">Exports, documents, pasted threads, screenshots, voice notes, SeedBridge local sync, and scoped MCP / CLI connections</p>
 </section>
 
 <!-- ── INTERACTIVE DEMO VIDEO ── -->
@@ -588,9 +588,9 @@
         <div class="demo-scene" data-scene="1">
           <div class="ds-label">STEP 2 — BUILD ONE SEARCHABLE LIBRARY</div>
           <div class="ds-results">
-            <div class="ds-seed ds-seed-pop" style="animation-delay:0s;"><div class="ds-seed-icon">💬</div><div class="ds-seed-body"><div class="ds-seed-title">Product research conversations</div><div class="ds-seed-meta">ChatGPT export · 47 conversations · source preserved</div><div class="ds-seed-action">Searchable by title, message, platform, and project</div></div></div>
-            <div class="ds-seed ds-seed-pop" style="animation-delay:.15s;"><div class="ds-seed-icon">📄</div><div class="ds-seed-body"><div class="ds-seed-title">Launch planning documents</div><div class="ds-seed-meta">PDF and DOCX · normalized beside conversations</div><div class="ds-seed-action">Complete source remains available for inspection</div></div></div>
-            <div class="ds-seed ds-seed-pop" style="animation-delay:.3s;"><div class="ds-seed-icon">↻</div><div class="ds-seed-body"><div class="ds-seed-title">Selected local AI work</div><div class="ds-seed-meta">SeedBridge · read only · user-authorized scope</div><div class="ds-seed-action">Only changed eligible files synchronize</div></div></div>
+            <div class="ds-seed ds-seed-pop" style="animation-delay:0s;"><div class="ds-seed-icon">💬</div><div class="ds-seed-body"><div class="ds-seed-title">Product research conversations</div><div class="ds-seed-meta">ChatGPT &amp; Claude exports · 47 conversations · source preserved</div><div class="ds-seed-action">Full-text search across title, message, platform, and project</div></div></div>
+            <div class="ds-seed ds-seed-pop" style="animation-delay:.15s;"><div class="ds-seed-icon">📄</div><div class="ds-seed-body"><div class="ds-seed-title">Documents, screenshots &amp; voice notes</div><div class="ds-seed-meta">PDF, DOCX, images, and Voice-to-Seed transcripts · normalized beside chats</div><div class="ds-seed-action">Original file metadata and SHA-256 digest preserved</div></div></div>
+            <div class="ds-seed ds-seed-pop" style="animation-delay:.3s;"><div class="ds-seed-icon">↻</div><div class="ds-seed-body"><div class="ds-seed-title">Selected local AI history</div><div class="ds-seed-meta">SeedBridge Anywhere · read-only · user-authorized folder scope</div><div class="ds-seed-action">Incremental SHA-256 sync pushes only changed eligible sessions</div></div></div>
           </div>
         </div>
         <div class="demo-scene" data-scene="2">
@@ -608,10 +608,10 @@
             <div class="ds-stamp-header">WORK ARTIFACT CREATED</div>
             <div class="ds-stamp-row"><span class="ds-stamp-k">Artifact:</span><span class="ds-stamp-v" style="color:var(--green);font-weight:700;">Launch plan</span></div>
             <div class="ds-stamp-row"><span class="ds-stamp-k">Status:</span><span class="ds-stamp-v">Active</span></div>
-            <div class="ds-stamp-row"><span class="ds-stamp-k">Linked:</span><span class="ds-stamp-v">3 conversations · 2 ideas</span></div>
-            <div class="ds-stamp-row"><span class="ds-stamp-k">Evidence:</span><span class="ds-stamp-v">Available on demand</span></div>
+            <div class="ds-stamp-row"><span class="ds-stamp-k">Linked:</span><span class="ds-stamp-v">3 conversations · 2 verified quotes</span></div>
+            <div class="ds-stamp-row"><span class="ds-stamp-k">Edits:</span><span class="ds-stamp-v">Line-by-line diff proposal (human approved)</span></div>
             <div class="ds-stamp-row"><span class="ds-stamp-k">Version:</span><span class="ds-stamp-v">Saved to workspace history</span></div>
-            <div class="ds-stamp-row"><span class="ds-stamp-k">Export:</span><span class="ds-stamp-v">Markdown or focused context</span></div>
+            <div class="ds-stamp-row"><span class="ds-stamp-k">Export:</span><span class="ds-stamp-v">Markdown, focused context, or CLI JSON</span></div>
             <div class="ds-stamp-footer">Continue the work without starting over.</div>
           </div>
         </div>
@@ -778,7 +778,7 @@
   let progressTimer = null;
   let progressStart = 0;
 
-  const typingText = `ADD OR CONNECT\n\n▣ Upload export or document\n  JSON · PDF · DOCX · TXT · ZIP and more\n\n▣ Paste a conversation\n  Bring in one thread without an export\n\n▣ SeedBridge\n  Preview and authorize a selected local source\n\n▣ Connect API\n  Create a scoped, revocable delivery connection`;
+  const typingText = `ADD OR CONNECT\n\n▣ Upload export, document, image, or audio\n  JSON · PDF · DOCX · PNG · MP3 · M4A · ZIP and more\n\n▣ Record Voice-to-Seed or paste a thread\n  Dictate directly or bring in one conversation\n\n▣ SeedBridge Anywhere\n  Preview and authorize local Codex, Claude Code, or Cursor folders\n\n▣ Scoped MCP & CLI\n  Connect agents or scripts with revocable, least-privilege tokens`;
 
   function typeText() {
     const el = document.getElementById('dsTyping');
@@ -864,7 +864,8 @@
     <div class="platform-item"><span class="platform-icon">⌘</span> Codex</div>
     <div class="platform-item"><span class="platform-icon">↻</span> Cursor</div>
     <div class="platform-item"><span class="platform-icon">📄</span> Documents</div>
-    <div class="platform-item"><span class="platform-icon">+</span> Authorized adapters</div>
+    <div class="platform-item"><span class="platform-icon">🎙️</span> Voice &amp; Images</div>
+    <div class="platform-item"><span class="platform-icon">⌨️</span> MCP &amp; CLI</div>
   </div>
 </div>
 
@@ -888,19 +889,19 @@
         <div style="margin-top:32px;display:flex;flex-direction:column;gap:12px">
           <div style="display:flex;align-items:flex-start;gap:12px;font-size:14px;color:var(--text2)">
             <span style="color:var(--green);font-size:16px;flex-shrink:0">✓</span>
-            Upload AI exports, JSON, PDFs, documents, transcripts, and supported archives
+            Upload AI exports, JSON, PDFs, DOCX, spreadsheets, screenshots, and audio memos (.mp3, .wav, .m4a, .webm)
           </div>
           <div style="display:flex;align-items:flex-start;gap:12px;font-size:14px;color:var(--text2)">
             <span style="color:var(--green);font-size:16px;flex-shrink:0">✓</span>
-            Paste a single conversation when you do not need a full archive import
+            Record a Voice-to-Seed clip in the Workspace (via OpenAI or Gemini API) or paste any single thread
           </div>
           <div style="display:flex;align-items:flex-start;gap:12px;font-size:14px;color:var(--text2)">
             <span style="color:var(--green);font-size:16px;flex-shrink:0">✓</span>
-            Use SeedBridge for read-only synchronization from a user-selected local source
+            Sync authorized local Codex, Claude Code, and Cursor folders read-only via SeedBridge Anywhere
           </div>
           <div style="display:flex;align-items:flex-start;gap:12px;font-size:14px;color:var(--text2)">
             <span style="color:var(--green);font-size:16px;flex-shrink:0">✓</span>
-            Create a scoped connection for a permitted agent, automation, plugin, or adapter
+            Connect external agents, scripts, or the SeedReflections CLI over scoped, revocable tokens and MCP
           </div>
         </div>
         <div style="margin-top:32px">
@@ -918,13 +919,13 @@
           <div class="demo-body">
             <div style="font-size:10px;color:var(--text3);letter-spacing:.06em;text-transform:uppercase;font-weight:600">Choose how this source enters your workspace</div>
             <div class="conv-msg">
-              <div class="conv-role">UPLOAD EXPORT OR DOCUMENT</div>
-              <div class="conv-text">Import JSON, PDF, DOCX, TXT, ZIP, and other supported source formats.</div>
+              <div class="conv-role">UPLOAD, PASTE, OR VOICE</div>
+              <div class="conv-text">Import JSON, PDF, DOCX, XLSX, PNG/JPG/WebP screenshots, ZIP archives, or transcribe voice memos.</div>
             </div>
             <div style="font-size:10px;color:var(--text3);margin:-4px 0;text-align:center">or connect a continuing source</div>
             <div style="background:rgba(210,153,34,.07);border:1px solid rgba(210,153,34,.2);border-radius:8px;padding:10px 12px">
-              <div style="font-size:10px;font-weight:700;color:var(--amber);margin-bottom:4px">SEEDBRIDGE</div>
-              <div style="font-size:11px;color:var(--text3)">Preview and authorize a specific local AI-work folder. Read only; selected scope only.</div>
+              <div style="font-size:10px;font-weight:700;color:var(--amber);margin-bottom:4px">SEEDBRIDGE ANYWHERE</div>
+              <div style="font-size:11px;color:var(--text3)">Preview and authorize local Codex, Claude Code, or Cursor folders. Read-only, SHA-256 incremental sync, HTTPS only.</div>
             </div>
             <div style="font-size:11px;font-weight:700;color:var(--text);margin-bottom:-4px">Every path enters the same governed archive:</div>
             <div class="seed-found">
@@ -1033,15 +1034,15 @@
         <div style="margin-top:32px;display:flex;flex-direction:column;gap:12px">
           <div style="display:flex;align-items:flex-start;gap:12px;font-size:14px;color:var(--text2)">
             <span style="color:var(--green);font-size:16px;flex-shrink:0">✓</span>
-            Original conversation, message, platform, file, and import context remain traceable.
+            Server-side span checks verify that every candidate quote exists verbatim in its source message before storage.
           </div>
           <div style="display:flex;align-items:flex-start;gap:12px;font-size:14px;color:var(--text2)">
             <span style="color:var(--green);font-size:16px;flex-shrink:0">✓</span>
-            SeedBridge is read only, scoped by the user, and synchronizes only eligible changed files.
+            SeedReflections Agent Profiles govern optional local OpenCode companions over scoped read-only MCP with explicit Allow/Deny approval cards.
           </div>
           <div style="display:flex;align-items:flex-start;gap:12px;font-size:14px;color:var(--text2)">
             <span style="color:var(--green);font-size:16px;flex-shrink:0">✓</span>
-            Integration connections are scoped, displayed once, stored as digests, and revocable.
+            Bring your own OpenAI, Anthropic, Gemini, or local Ollama model — keys stay encrypted (DPAPI locally, AES-GCM hosted) with spend caps and a kill switch.
           </div>
         </div>
 
@@ -1115,17 +1116,17 @@
       <div class="how-step">
         <div class="how-num">1</div>
         <h3>Workspace</h3>
-        <p>Add or connect sources, ask questions, focus a project, and continue work as plans, briefs, reports, task sets, and notes.</p>
+        <p>Stream multi-provider AI sessions with @-cited sources, pasted screenshots, voice notes, line-by-line diff proposals, or drive the same workspace from the CLI.</p>
       </div>
       <div class="how-step">
         <div class="how-num">2</div>
         <h3>Library</h3>
-        <p>Read and search conversations, review ideas and decisions, inspect sources, and keep every interpretation tied to evidence.</p>
+        <p>Read and search normalized conversations, documents, and voice memos; review candidate ideas and decisions; inspect verbatim source evidence.</p>
       </div>
       <div class="how-step">
         <div class="how-num">3</div>
         <h3>Overview</h3>
-        <p>Understand archive size, recovery progress, source coverage, represented platforms, synchronization, and account status.</p>
+        <p>Track archive coverage, represented platforms, SeedBridge sync health, AI spend governance, and verified backup/restore status.</p>
       </div>
     </div>
     <div style="margin-top:48px">
@@ -1143,10 +1144,10 @@
     <h2 class="section-h2" style="margin-bottom:0">Recovery is only valuable when it becomes <span class="hl">usable work.</span></h2>
     <div class="testimonials">
       <div class="tcard">
-        <div class="tcard-quote">Create a plan, brief, report, task set, or note directly from the conversations and findings you selected.</div>
+        <div class="tcard-quote">Create a plan, brief, report, task set, or note from selected sources — AI edits arrive as line-by-line diff proposals until you approve.</div>
         <div class="tcard-author">
           <div class="tcard-avatar">▤</div>
-          <div><div class="tcard-name">Durable artifacts</div><div class="tcard-meta">Draft · active · complete · archived</div></div>
+          <div><div class="tcard-name">Durable artifacts</div><div class="tcard-meta">Draft · active · complete · archived · versioned</div></div>
         </div>
       </div>
       <div class="tcard">
