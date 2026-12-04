@@ -7,7 +7,8 @@ and usage-based spend ledger accounting.
 
 Managed ('platform') spending-cap guarantee:
 - Managed calls require a genuinely decodable PCM WAV recording verified frame-by-frame
-  with Python's stdlib `wave` decoder and capped at MAX_MANAGED_AUDIO_SECONDS (10 minutes).
+  with Python's stdlib `wave` decoder and capped at MAX_MANAGED_AUDIO_SECONDS (8 minutes),
+  matching the 15 MiB upload ceiling for browser-encoded 16 kHz mono 16-bit PCM WAV (~14.65 MiB).
 - Because duration is decoded from real PCM frames (not guessed from compressed file size
   or unverified headers), the pre-call reservation covers the true worst-case provider charge
   (including OpenAI fallback to whisper-1 at $0.006/min and Gemini's hard output-token cap).
@@ -33,8 +34,8 @@ import spend_ledger
 from model_invoke import ModelCallError
 from scia_api.model_gateway_v2 import ModelGatewayV2, estimate_cost_usd
 
-MAX_AUDIO_BYTES = 15 * 1024 * 1024  # 15 MB per audio upload or voice clip
-MAX_MANAGED_AUDIO_SECONDS = 600.0   # 10-minute hard ceiling per managed platform audio call
+MAX_AUDIO_BYTES = 15 * 1024 * 1024  # 15 MiB per audio upload or voice clip
+MAX_MANAGED_AUDIO_SECONDS = 480.0   # 8-minute hard ceiling (16 kHz mono 16-bit WAV = 14.65 MiB < 15 MiB)
 
 # Documented provider transcription pricing (USD)
 # - OpenAI gpt-4o-mini-transcribe: ~$0.003/min (or token pricing)

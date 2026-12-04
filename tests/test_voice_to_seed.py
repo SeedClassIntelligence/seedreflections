@@ -1,6 +1,6 @@
 """Tests for lightweight API-backed Audio & Voice-to-Seed transcription:
 - Strict billing mode isolation ('platform' vs 'own_key', no silent cross-billing)
-- Frame-by-frame PCM WAV decoding & 10-minute ceiling on managed ('platform') calls so
+- Frame-by-frame PCM WAV decoding & 8-minute ceiling on managed ('platform') calls so
   spending caps are mathematically enforced (no bitrate guesses or spoofed headers)
 - Compressed formats (.mp3, .m4a, .webm, .ogg, .flac) fail closed on managed billing and
   work cleanly under 'own_key'
@@ -33,6 +33,7 @@ import secret_store
 import spend_ledger
 from scia_api.app import create_app
 from scia_api.audio_transcribe import (
+    MAX_AUDIO_BYTES,
     MAX_MANAGED_AUDIO_SECONDS,
     decode_verified_wav_duration_seconds,
     detect_audio_mime,
@@ -50,21 +51,32 @@ _CLEAR_AUDIO_ENV = {
 }
 
 
-def _make_decodable_pcm_wav(duration_seconds: float, sample_rate: int = 8000, freq_hz: float = 440.0) -> bytes:
+def _make_decodable_pcm_wav(
+    duration_seconds: float,
+    sample_rate: int = 8000,
+    freq_hz: float = 440.0,
+    sampwidth: int = 1,
+) -> bytes:
     """Synthesize a real, decodable PCM WAV recording (audible sine wave) via Python stdlib wave."""
     buf = io.BytesIO()
     nframes = int(round(duration_seconds * sample_rate))
-    # Build one 1-second period and tile cleanly so 2–11 minute WAVs generate in <5 ms
+    # Build one 1-second period and tile cleanly so 8-minute 16 kHz 16-bit WAVs generate in <20 ms
     one_sec = min(sample_rate, nframes)
-    cycle = bytes(
-        int(128 + 40 * math.sin(2.0 * math.pi * freq_hz * i / sample_rate))
-        for i in range(one_sec)
-    )
+    if sampwidth == 2:
+        cycle = b"".join(
+            struct.pack("<h", int(12000 * math.sin(2.0 * math.pi * freq_hz * i / sample_rate)))
+            for i in range(one_sec)
+        )
+    else:
+        cycle = bytes(
+            int(128 + 40 * math.sin(2.0 * math.pi * freq_hz * i / sample_rate))
+            for i in range(one_sec)
+        )
     full_repeats, rem = divmod(nframes, one_sec)
-    pcm = (cycle * full_repeats) + cycle[:rem]
+    pcm = (cycle * full_repeats) + cycle[: rem * sampwidth]
     with wave.open(buf, "wb") as wf:
         wf.setnchannels(1)
-        wf.setsampwidth(1)  # 8-bit unsigned PCM
+        wf.setsampwidth(sampwidth)
         wf.setframerate(sample_rate)
         wf.writeframes(pcm)
     return buf.getvalue()
@@ -118,7 +130,7 @@ class VoiceToSeedTests(unittest.TestCase):
         self.assertIsNone(decode_verified_wav_duration_seconds(b"ID3" + b"\x00" * 60_000))
 
     def test_managed_refuses_unverified_compressed_and_overlong_audio_while_own_key_allows_compressed(self):
-        """Managed ('platform') calls fail closed on compressed/unverified formats and >10 min WAVs;
+        """Managed ('platform') calls fail closed on compressed/unverified formats and >8 min WAVs;
         'own_key' allows compressed audio directly on the user's own API account."""
         seen_calls: list[tuple[str, str]] = []
 
@@ -152,18 +164,31 @@ class VoiceToSeedTests(unittest.TestCase):
                         self.assertEqual(r.status_code, 422, f"{fname}: {r.text}")
                         self.assertIn("PCM WAV", r.json()["detail"])
 
-                    # 2. Valid decodable WAV exceeding MAX_MANAGED_AUDIO_SECONDS (660s = 11 min) -> 422 fail-closed
-                    wav_11min = _make_decodable_pcm_wav(MAX_MANAGED_AUDIO_SECONDS + 60.0, sample_rate=4000)
+                    # 2. Valid decodable WAV exceeding MAX_MANAGED_AUDIO_SECONDS (540s = 9 min) -> 422 fail-closed
+                    wav_9min = _make_decodable_pcm_wav(MAX_MANAGED_AUDIO_SECONDS + 60.0, sample_rate=4000)
                     r_long = client.post(
                         "/api/v2/work/transcribe",
-                        files={"file": ("eleven-min.wav", wav_11min, "audio/wav")},
+                        files={"file": ("nine-min.wav", wav_9min, "audio/wav")},
                         data={"billed": "platform", "provider": "openai"},
                     )
                     self.assertEqual(r_long.status_code, 422, r_long.text)
-                    self.assertIn("capped at 10 minutes", r_long.json()["detail"])
+                    self.assertIn("capped at 8 minutes", r_long.json()["detail"])
                     self.assertEqual(seen_calls, [], "No refused managed call may reach provider")
 
-                    # 3. Same 60 KB compressed MP3 under billed='own_key' succeeds cleanly ($0 platform spend)
+                    # 3. Exact browser-format (16 kHz, mono, 16-bit PCM) WAV at the 8-minute (480s) limit
+                    #    fits cleanly inside the 15 MiB upload cap (15,360,044 < 15,728,640) and succeeds!
+                    wav_8min_browser = _make_decodable_pcm_wav(MAX_MANAGED_AUDIO_SECONDS, sample_rate=16000, sampwidth=2)
+                    self.assertLessEqual(len(wav_8min_browser), MAX_AUDIO_BYTES)
+                    self.assertAlmostEqual(decode_verified_wav_duration_seconds(wav_8min_browser) or 0.0, 480.0, places=3)
+                    r_8min = client.post(
+                        "/api/v2/work/transcribe",
+                        files={"file": ("browser-8min.wav", wav_8min_browser, "audio/wav")},
+                        data={"billed": "platform", "provider": "openai"},
+                    )
+                    self.assertEqual(r_8min.status_code, 200, r_8min.text)
+                    self.assertEqual(r_8min.json()["billed"], "platform")
+
+                    # 4. Same 60 KB compressed MP3 under billed='own_key' succeeds cleanly ($0 platform spend)
                     r_own = client.post(
                         "/api/v2/work/transcribe",
                         files={"file": ("compressed-60kb.mp3", b"ID3" + b"\x00" * 60_000, "audio/mpeg")},
@@ -172,7 +197,7 @@ class VoiceToSeedTests(unittest.TestCase):
                     self.assertEqual(r_own.status_code, 200, r_own.text)
                     self.assertEqual(r_own.json()["billed"], "own_key")
                     self.assertEqual(r_own.json()["cost_usd"], 0.0)
-                    self.assertEqual(seen_calls, [("openai", "compressed-60kb.mp3")])
+                    self.assertEqual(seen_calls, [("openai", "browser-8min.wav"), ("openai", "compressed-60kb.mp3")])
 
     def test_billing_mode_strictly_isolates_platform_and_own_key_on_both_audio_routes(self):
         seen_keys: list[tuple[str, str]] = []
