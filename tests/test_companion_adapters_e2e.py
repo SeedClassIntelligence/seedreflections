@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
@@ -322,6 +323,167 @@ class CompanionRealSubprocessE2ETests(unittest.TestCase):
                             worker_proc.kill()
                 http.close()
             finally:
+                server.should_exit = True
+                thread.join(timeout=5)
+                for p in reversed(patches):
+                    p.stop()
+
+    @unittest.skipUnless(shutil.which("opencode"), "Upstream opencode binary not installed on PATH")
+    def test_live_upstream_opencode_binary_end_to_end(self) -> None:
+        """Prove the REAL upstream `opencode` CLI enforces SeedReflections permissions, calls live /mcp, and passes quote verification."""
+        import asyncio
+        from scia_runtime.opencode_adapter import OpenCodeAdapter
+        from scia_runtime.worker_cli import CompanionWorker
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            port = _free_port()
+            llm_port = _free_port()
+            server_url = f"http://127.0.0.1:{port}"
+            patches = [
+                patch.object(archive_store, "DB_PATH", root / "legacy_archive.db"),
+                patch.object(companion_jobs, "DB_PATH", root / "companion_jobs.db"),
+                patch.object(companion_pairing, "DB_PATH", root / "companion_pairing.db"),
+                patch.object(agent_tokens, "DB_PATH", root / "agent_tokens.db"),
+            ]
+            for p in patches:
+                p.start()
+
+            app = create_app(mode="local", data_dir=root / "data", companion_enabled=True, legacy_platform_enabled=False)
+            imp = app.state.runtime.repo.import_conversations(
+                "local",
+                [{
+                    "id": "conv-live-oc",
+                    "title": "Upstream OpenCode Proof",
+                    "platform": "claude",
+                    "messages": [{
+                        "ordinal": 0,
+                        "role": "user",
+                        "content": "Keep every runner grounded in verbatim source evidence before storing drafts.",
+                    }],
+                }],
+                filename="live_proof.json",
+                platform="claude",
+            )
+            conv_id = imp["conversation_ids"][0]
+            llm_state: dict = {"calls": 0, "tool_names": []}
+
+            class DeterministicOpenAIHandler(BaseHTTPRequestHandler):
+                def log_message(self, fmt, *args):
+                    pass
+
+                def do_POST(self):
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))).decode("utf-8"))
+                    llm_state["calls"] += 1
+                    tools = body.get("tools") or []
+                    llm_state["tool_names"] = [t.get("function", {}).get("name") for t in tools if isinstance(t, dict)]
+                    messages = body.get("messages") or []
+                    tool_msgs = [m for m in messages if m.get("role") == "tool"]
+                    stream = bool(body.get("stream"))
+                    if not tool_msgs:
+                        mcp_tool = next((n for n in llm_state["tool_names"] if "read_conversation" in str(n)), "seedreflections_read_conversation")
+                        tool_args = json.dumps({"conversation_id": conv_id})
+                        chunks = [
+                            {"id": "c1", "object": "chat.completion.chunk", "created": 1700000000, "model": "sr-test",
+                             "choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_1", "type": "function", "function": {"name": mcp_tool, "arguments": tool_args}}]}, "finish_reason": None}]},
+                            {"id": "c1", "object": "chat.completion.chunk", "created": 1700000000, "model": "sr-test",
+                             "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]},
+                        ]
+                    else:
+                        raw_out = str(tool_msgs[-1].get("content") or "")
+                        quote = "Keep every runner grounded in verbatim source evidence"
+                        assert quote in raw_out, f"MCP response missing quote: {raw_out[:200]}"
+                        payload = json.dumps({"source_message": 0, "quote": quote, "draft_text": f"Upstream OpenCode draft quoting \"{quote}\"."})
+                        chunks = [
+                            {"id": "c2", "object": "chat.completion.chunk", "created": 1700000001, "model": "sr-test",
+                             "choices": [{"index": 0, "delta": {"role": "assistant", "content": payload}, "finish_reason": None}]},
+                            {"id": "c2", "object": "chat.completion.chunk", "created": 1700000001, "model": "sr-test",
+                             "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+                        ]
+                    if stream:
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/event-stream")
+                        self.end_headers()
+                        for ch in chunks:
+                            self.wfile.write(f"data: {json.dumps(ch)}\n\n".encode("utf-8"))
+                        self.wfile.write(b"data: [DONE]\n\n")
+                        self.wfile.flush()
+                    else:
+                        msg = chunks[0]["choices"][0]["delta"]
+                        resp = json.dumps({"id": "c", "object": "chat.completion", "created": 1700000000, "model": "sr-test", "choices": [{"index": 0, "message": msg, "finish_reason": chunks[1]["choices"][0]["finish_reason"]}]}).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(resp)))
+                        self.end_headers()
+                        self.wfile.write(resp)
+
+            llm_srv = HTTPServer(("127.0.0.1", llm_port), DeterministicOpenAIHandler)
+            threading.Thread(target=llm_srv.serve_forever, daemon=True).start()
+
+            config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", loop="asyncio")
+            server = uvicorn.Server(config)
+            server.install_signal_handlers = lambda: None
+            thread = threading.Thread(target=lambda: asyncio.run(server.serve()), daemon=True)
+            thread.start()
+            try:
+                http = httpx.Client(trust_env=False, timeout=10.0)
+                deadline = time.monotonic() + 10.0
+                while time.monotonic() < deadline:
+                    try:
+                        if http.get(f"{server_url}/api/v2/health", timeout=1.0).status_code == 200:
+                            break
+                    except Exception:
+                        time.sleep(0.1)
+
+                pair = http.post(f"{server_url}/api/v2/companion/pair/request").json()
+                claimed = http.post(f"{server_url}/api/v2/companion/pair/claim", json={"code": pair["code"], "name": "real-oc"}).json()
+                job = http.post(
+                    f"{server_url}/api/v2/companion/jobs",
+                    json={
+                        "device_id": claimed["device_id"],
+                        "conversation_id": conv_id,
+                        "prompt": "Summarize with a verbatim source quote.",
+                        "runner": "opencode",
+                        "capability_scope": "archive_read_draft",
+                    },
+                ).json()["job"]
+                job_id = job["id"]
+
+                def approve_when_asked(job_snap: dict) -> None:
+                    detail = http.get(f"{server_url}/api/v2/companion/jobs/{job_id}").json()
+                    req_ev = next(e for e in reversed(detail["events"]) if e["kind"] == "permission_request")
+                    dec = http.post(
+                        f"{server_url}/api/v2/companion/jobs/{job_id}/permission",
+                        json={
+                            "request_id": req_ev["payload"]["request_id"],
+                            "behavior": "allow",
+                            "expected_generation": detail["job"]["generation"],
+                        },
+                    )
+                    self.assertEqual(dec.status_code, 200, dec.text)
+
+                worker = CompanionWorker(
+                    server_url,
+                    claimed["token"],
+                    adapters={"opencode": OpenCodeAdapter(binary=shutil.which("opencode") or "opencode")},
+                    profile_id="archive_analyst",
+                    model_provider="localtest",
+                    model_id="sr-test",
+                    model_base_url=f"http://127.0.0.1:{llm_port}/v1",
+                )
+                try:
+                    outcome = worker.poll_once(on_waiting_permission=approve_when_asked)
+                finally:
+                    worker.close()
+
+                self.assertEqual(outcome["status"], "completed", f"Real OpenCode worker failed: {outcome}")
+                self.assertEqual(llm_state["tool_names"], ["seedreflections_read_conversation"])
+                self.assertGreaterEqual(llm_state["calls"], 2)
+                saved = http.post(f"{server_url}/api/v2/companion/jobs/{job_id}/save-draft")
+                self.assertEqual(saved.status_code, 201, saved.text)
+                http.close()
+            finally:
+                llm_srv.shutdown()
                 server.should_exit = True
                 thread.join(timeout=5)
                 for p in reversed(patches):

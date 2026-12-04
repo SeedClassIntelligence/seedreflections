@@ -109,7 +109,14 @@ async def mcp_post(request: Request, runtime: AppRuntime = Depends(get_runtime))
         if companion_job["state"] != "running" or not isinstance(payload, dict):
             return JSONResponse(status_code=403, content={"error": "Companion job is not running"})
         method = payload.get("method")
-        if method not in {"initialize", "ping", "tools/list", "tools/call"}:
+        if method not in {
+            "initialize",
+            "notifications/initialized",
+            "notifications/cancelled",
+            "ping",
+            "tools/list",
+            "tools/call",
+        }:
             return JSONResponse(status_code=403, content={"error": "Companion source grant permits read only"})
         if method == "tools/call":
             params = payload.get("params")

@@ -37,6 +37,9 @@ class CompanionWorker:
         permission_timeout: float = 120.0,
         project_dir: Path | None = None,
         profile_id: str = "archive_analyst",
+        model_provider: str = "ollama",
+        model_id: str = "qwen2.5:7b",
+        model_base_url: str = "http://127.0.0.1:11434/v1",
     ):
         self.server_url = server_url.rstrip("/")
         self.device_token = device_token
@@ -51,6 +54,9 @@ class CompanionWorker:
         self.permission_timeout = permission_timeout
         self.project_dir = project_dir
         self.profile_id = profile_id
+        self.model_provider = model_provider
+        self.model_id = model_id
+        self.model_base_url = model_base_url
 
     def close(self) -> None:
         if self._owns_client:
@@ -136,6 +142,9 @@ class CompanionWorker:
             capability_scope=running_job.get("capability_scope", "archive_read_draft"),
             mcp_url=f"{self.server_url}/mcp",
             mcp_bearer_token=source_grant_token,
+            model_provider=self.model_provider,
+            model_id=self.model_id,
+            model_base_url=self.model_base_url,
             project_dir=self.project_dir,
             profile_id=running_job.get("profile_id") or self.profile_id,
         )
@@ -201,6 +210,9 @@ def main(argv: list[str] | None = None) -> None:
     p_run.add_argument("--project-dir", "--workspace-dir", dest="project_dir", default="")
     p_run.add_argument("--profile", default="archive_analyst", help="SeedReflections agent profile ID.")
     p_run.add_argument("--binary", default="", help="Optional explicit executable path for the selected runner.")
+    p_run.add_argument("--model-provider", default="ollama", help="Model provider ID (e.g. ollama, localtest, anthropic, openai).")
+    p_run.add_argument("--model", dest="model_id", default="qwen2.5:7b", help="Model identifier.")
+    p_run.add_argument("--model-base-url", default="http://127.0.0.1:11434/v1", help="OpenAI-compatible base URL for local/custom providers.")
     p_run.add_argument("--once", action="store_true")
 
     args = parser.parse_args(argv)
@@ -230,6 +242,9 @@ def main(argv: list[str] | None = None) -> None:
         adapters=adapters,
         project_dir=Path(args.project_dir) if args.project_dir else None,
         profile_id=args.profile,
+        model_provider=args.model_provider,
+        model_id=args.model_id,
+        model_base_url=args.model_base_url,
     )
     try:
         if args.once:

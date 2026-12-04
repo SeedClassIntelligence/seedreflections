@@ -128,12 +128,22 @@ class GooseAdapter:
                 "GOOSE_PROVIDER": task.model_provider,
                 "GOOSE_MODEL": task.model_id,
                 "GOOSE_PROFILE_PATH": prepared["profile_path"],
+                "NO_PROXY": "127.0.0.1,localhost",
+                "no_proxy": "127.0.0.1,localhost",
             }
         )
         cmd = self.build_command(task, work_dir)
         if on_event:
             on_event("runner.started", {"runner": self.runner_id, "scope": task.capability_scope, "profile": task.profile_id})
-        proc = subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=300)
+        proc = subprocess.run(
+            cmd,
+            cwd=str(cwd),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
         if proc.returncode != 0:
             detail = (proc.stderr or proc.stdout or "").strip()[:240]
             raise RuntimeError(f"Goose exited with status {proc.returncode}" + (f": {detail}" if detail else ""))

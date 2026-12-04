@@ -86,7 +86,7 @@ class OpenCodeAdapter:
                 "seedreflections_*": "allow",
             }
 
-        config = {
+        config: dict[str, Any] = {
             "$schema": "https://opencode.ai/config.json",
             "model": f"{task.model_provider}/{task.model_id}",
             "permission": permissions,
@@ -101,6 +101,21 @@ class OpenCodeAdapter:
                 }
             },
         }
+        # Wire OpenAI-compatible local/custom provider endpoints (e.g. Ollama or local proxy) cleanly.
+        if task.model_base_url and task.model_provider not in {"anthropic", "openai", "google"}:
+            config["provider"] = {
+                task.model_provider: {
+                    "npm": "@ai-sdk/openai-compatible",
+                    "name": f"SeedReflections ({task.model_provider})",
+                    "options": {
+                        "baseURL": task.model_base_url,
+                        "apiKey": "local-compatible",
+                    },
+                    "models": {
+                        task.model_id: {"name": task.model_id},
+                    },
+                }
+            }
         config_path = work_dir / "opencode.json"
         config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
         return {"config_path": str(config_path), "config": config, "profile": profile.to_public_dict()}
@@ -120,6 +135,7 @@ class OpenCodeAdapter:
         return [
             self.binary,
             "run",
+            "--pure",
             "--format",
             "json",
             "--model",
@@ -158,12 +174,22 @@ class OpenCodeAdapter:
             {
                 "OPENCODE_CONFIG": prepared["config_path"],
                 "OPENAI_BASE_URL": task.model_base_url,
+                "NO_PROXY": "127.0.0.1,localhost",
+                "no_proxy": "127.0.0.1,localhost",
             }
         )
         cmd = self.build_command(task, work_dir)
         if on_event:
             on_event("runner.started", {"runner": self.runner_id, "scope": task.capability_scope, "profile": task.profile_id})
-        proc = subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=300)
+        proc = subprocess.run(
+            cmd,
+            cwd=str(cwd),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
         if proc.returncode != 0:
             detail = (proc.stderr or proc.stdout or "").strip()[:240]
             raise RuntimeError(f"OpenCode exited with status {proc.returncode}" + (f": {detail}" if detail else ""))
