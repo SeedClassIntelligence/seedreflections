@@ -3,6 +3,8 @@ import { MarkdownView } from "../components/MarkdownView";
 
 export interface WorkspaceHostCallbacks {
   onOpenSources?: (tab?: string) => void;
+  onOpenReview?: () => void;
+  onSourcesImported?: () => void;
   onArtifactSaved?: () => void;
   onToggleMemory?: () => void;
   onOpenTools?: () => void;
@@ -177,7 +179,18 @@ interface ModelOptionsCatalog {
 
 type PopoverKind = null | "sessions" | "sources" | "runtime" | "model" | "scope";
 type CanvasTab = "preview" | "edit" | "diff" | "source";
-type RecentFilter = "all" | "artifacts" | "sources";
+type RecentFilter = "all" | "seeds" | "sources" | "artifacts";
+
+interface SuggestedSeedItem {
+  id: string;
+  title: string;
+  interpretation: string;
+  kind: string;
+  conversation_id?: string;
+  conversation_title?: string;
+  platform?: string;
+  created_at?: string;
+}
 
 const MODEL_PRESETS: Record<string, { label: string; defaultModel: string; models: string[] }> = {
   ollama: {
@@ -288,10 +301,20 @@ export const AgentWorkspace: React.FC<{
   >([]);
   const [exportingReadable, setExportingReadable] = useState(false);
 
-  // Archive sources & recent artifacts for Recent Work visual gallery
+  // Archive sources, suggested seeds, live Library search & inline import banner
   const [archiveSources, setArchiveSources] = useState<AttachedConversation[]>([]);
+  const [totalConversations, setTotalConversations] = useState(0);
+  const [suggestedSeeds, setSuggestedSeeds] = useState<SuggestedSeedItem[]>([]);
+  const [pendingSeedCount, setPendingSeedCount] = useState(0);
   const [recentArtifacts, setRecentArtifacts] = useState<ArtifactRecord[]>([]);
   const [recentFilter, setRecentFilter] = useState<RecentFilter>("all");
+  const [libraryQuery, setLibraryQuery] = useState("");
+  const [librarySearching, setLibrarySearching] = useState(false);
+  const [importBanner, setImportBanner] = useState<{
+    state: "working" | "done" | "error";
+    title: string;
+    detail: string;
+  } | null>(null);
   const [sourceQuery, setSourceQuery] = useState("");
 
   // Compact composer controls (hidden inside sleek popovers)
@@ -350,9 +373,13 @@ export const AgentWorkspace: React.FC<{
     };
   }, []);
 
-  const loadSourcesAndArtifacts = useCallback(async () => {
+  const loadSourcesAndArtifacts = useCallback(async (searchQuery: string = "") => {
+    const trimmed = searchQuery.trim();
+    if (trimmed) setLibrarySearching(true);
     try {
-      const [convData, artData] = await Promise.all([
+      const convUrl = `/api/v2/conversations?limit=${trimmed ? 36 : 48}${trimmed ? `&q=${encodeURIComponent(trimmed)}` : ""}`;
+      const candUrl = `/api/v2/candidates?status=pending&limit=12&sort=newest${trimmed ? `&q=${encodeURIComponent(trimmed)}` : ""}`;
+      const [convRes, artRes, candRes] = await Promise.allSettled([
         apiJson<{
           conversations?: Array<{
             id?: string;
@@ -363,36 +390,61 @@ export const AgentWorkspace: React.FC<{
             preview?: string;
             snippet?: string;
             updated_at?: string;
+            created_at?: string;
           }>;
-        }>("/api/v2/conversations?limit=80"),
+          total?: number;
+        }>(convUrl),
         apiJson<{ artifacts?: ArtifactRecord[] }>("/api/v2/artifacts"),
+        apiJson<{
+          candidates?: SuggestedSeedItem[];
+          total?: number;
+        }>(candUrl),
       ]);
-      const convList = (convData.conversations || [])
-        .map((c) => ({
-          conversation_id: c.conversation_id || c.id || "",
-          title: c.title || "Untitled conversation",
-          platform: c.platform || c.source_provider || "archive",
-          preview: c.preview || c.snippet || "",
-          updated_at: c.updated_at || "",
-        }))
-        .filter((c) => Boolean(c.conversation_id));
-      setArchiveSources(convList);
 
-      // Deduplicate identical titles in the visual gallery while preserving order
-      const seenTitles = new Set<string>();
-      const uniqueArts: ArtifactRecord[] = [];
-      for (const a of artData.artifacts || []) {
-        const key = `${a.title || ""}::${a.kind || a.type || ""}`.toLowerCase();
-        if (!seenTitles.has(key)) {
-          seenTitles.add(key);
-          uniqueArts.push(a);
-        }
+      if (convRes.status === "fulfilled") {
+        const convList = (convRes.value.conversations || [])
+          .map((c) => ({
+            conversation_id: c.conversation_id || c.id || "",
+            title: c.title || "Untitled conversation",
+            platform: c.platform || c.source_provider || "archive",
+            preview: c.preview || c.snippet || "",
+            updated_at: c.updated_at || c.created_at || "",
+          }))
+          .filter((c) => Boolean(c.conversation_id));
+        setArchiveSources(convList);
+        setTotalConversations(Number(convRes.value.total ?? convList.length));
       }
-      setRecentArtifacts(uniqueArts.slice(0, 12));
+
+      if (artRes.status === "fulfilled") {
+        const seenTitles = new Set<string>();
+        const uniqueArts: ArtifactRecord[] = [];
+        for (const a of artRes.value.artifacts || []) {
+          const key = `${a.title || ""}::${a.kind || a.type || ""}`.toLowerCase();
+          if (!seenTitles.has(key)) {
+            seenTitles.add(key);
+            uniqueArts.push(a);
+          }
+        }
+        setRecentArtifacts(uniqueArts.slice(0, 12));
+      }
+
+      if (candRes.status === "fulfilled") {
+        setSuggestedSeeds(candRes.value.candidates || []);
+        setPendingSeedCount(Number(candRes.value.total ?? (candRes.value.candidates || []).length));
+      }
     } catch {
       // ignore if unauthenticated
+    } finally {
+      setLibrarySearching(false);
     }
   }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadSourcesAndArtifacts(libraryQuery);
+    }, libraryQuery.trim() ? 240 : 0);
+    return () => window.clearTimeout(timer);
+  }, [libraryQuery, loadSourcesAndArtifacts]);
 
   const loadSessions = useCallback(async () => {
     try {
@@ -658,15 +710,11 @@ export const AgentWorkspace: React.FC<{
           ((lowerName.endsWith(".json") || lowerName.endsWith(".zip")) && file.size > 5 * 1024 * 1024);
         if (isArchiveExport) {
           const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
-          const progressId = `imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-          setTurns((prev) => [
-            ...prev,
-            {
-              id: progressId,
-              role: "assistant",
-              content: `Uploading **${file.name}** (${sizeMb} MB) into your readable Library…`,
-            },
-          ]);
+          setImportBanner({
+            state: "working",
+            title: `Uploading ${file.name} (${sizeMb} MB)…`,
+            detail: "Streaming into your searchable Library without interrupting your Workspace.",
+          });
           const fdImport = new FormData();
           fdImport.append("file", file);
           const accepted = await apiJson<{ job_id?: string; status?: string }>("/api/v2/imports/upload", {
@@ -676,13 +724,11 @@ export const AgentWorkspace: React.FC<{
           if (!accepted.job_id) {
             throw new Error("Archive import job could not be created.");
           }
-          setTurns((prev) =>
-            prev.map((t) =>
-              t.id === progressId
-                ? { ...t, content: `Uploaded **${file.name}** (${sizeMb} MB). Streaming & indexing conversations into your searchable Library…` }
-                : t,
-            ),
-          );
+          setImportBanner({
+            state: "working",
+            title: `Indexing ${file.name} (${sizeMb} MB)…`,
+            detail: "Extracting conversations and surfacing suggested seeds directly below.",
+          });
           let finalJob: {
             status?: string;
             stage?: string;
@@ -707,28 +753,22 @@ export const AgentWorkspace: React.FC<{
             }
             if (attempt > 0 && attempt % 5 === 0) {
               const stageLabel = job.stage ? ` (${job.stage})` : "";
-              setTurns((prev) =>
-                prev.map((t) =>
-                  t.id === progressId
-                    ? { ...t, content: `Indexing **${file.name}** (${sizeMb} MB)${stageLabel}…` }
-                    : t,
-                ),
-              );
+              setImportBanner({
+                state: "working",
+                title: `Indexing ${file.name} (${sizeMb} MB)${stageLabel}…`,
+                detail: "Your conversations and suggestions will appear below as soon as indexing finishes.",
+              });
             }
             await new Promise((r) => window.setTimeout(r, 1000));
           }
-          await loadSourcesAndArtifacts();
+          await loadSourcesAndArtifacts(libraryQuery);
+          callbacks?.onSourcesImported?.();
           if (!finalJob) {
-            setTurns((prev) =>
-              prev.map((t) =>
-                t.id === progressId
-                  ? {
-                      ...t,
-                      content: `**${file.name}** is still indexing in the background. Open **Library → Sources** to track progress, or check back in a moment.`,
-                    }
-                  : t,
-              ),
-            );
+            setImportBanner({
+              state: "done",
+              title: `${file.name} is indexing in the background`,
+              detail: "Check Library → Sources or refresh below in a moment.",
+            });
             continue;
           }
           const res = finalJob.result;
@@ -739,18 +779,13 @@ export const AgentWorkspace: React.FC<{
           const statsParts: string[] = [];
           if (convCount > 0) statsParts.push(`${convCount.toLocaleString()} conversation${convCount === 1 ? "" : "s"}`);
           if (msgCount > 0) statsParts.push(`${msgCount.toLocaleString()} messages`);
-          const statsText = statsParts.length ? ` (${statsParts.join(", ")})` : "";
-          const dupNote = res?.duplicate ? " This exact export was already imported, so no duplicate copy was created." : "";
-          setTurns((prev) =>
-            prev.map((t) =>
-              t.id === progressId
-                ? {
-                    ...t,
-                    content: `Imported **${file.name}** into your readable, searchable Library${statsText}.${dupNote} Open **Library** to read any conversation cleanly, or click **@** below to cite it here.`,
-                  }
-                : t,
-            ),
-          );
+          const statsText = statsParts.length ? statsParts.join(" · ") : "Indexed";
+          const dupNote = res?.duplicate ? " (already in Library — no duplicate created)" : "";
+          setImportBanner({
+            state: "done",
+            title: `Ready: ${file.name} — ${statsText}${dupNote}`,
+            detail: "Search or pick any conversation or suggested seed below to open it or add it straight to your Workspace.",
+          });
           continue;
         }
         const fd = new FormData();
@@ -775,17 +810,26 @@ export const AgentWorkspace: React.FC<{
           localStorage.removeItem("seedreflections_refresh_token");
         } catch {}
       }
-      setTurns((prev) => [
-        ...prev,
-        {
-          id: `err-${Date.now()}`,
-          role: "assistant",
-          content: "",
-          error: isAuthErr
-            ? "Your session expired. Sign in again at /auth.html?mode=login&next=/consumer to upload files."
-            : `Could not attach file: ${msg}`,
-        },
-      ]);
+      const errorDetail = isAuthErr
+        ? "Your session expired. Sign in again at /auth.html?mode=login&next=/consumer to upload files."
+        : msg;
+      if (turns.length === 0) {
+        setImportBanner({
+          state: "error",
+          title: "Could not import or attach file",
+          detail: errorDetail,
+        });
+      } else {
+        setTurns((prev) => [
+          ...prev,
+          {
+            id: `err-${Date.now()}`,
+            role: "assistant",
+            content: "",
+            error: `Could not attach file: ${errorDetail}`,
+          },
+        ]);
+      }
     } finally {
       setUploadingFile(false);
     }
@@ -969,17 +1013,15 @@ export const AgentWorkspace: React.FC<{
         if (job.status === "failed") throw new Error(job.error || "Web page import failed.");
         await new Promise((r) => window.setTimeout(r, 500));
       }
-      await loadSourcesAndArtifacts();
+      await loadSourcesAndArtifacts(libraryQuery);
+      callbacks?.onSourcesImported?.();
       setWebUrl("");
       setWebModalOpen(false);
-      setTurns((prev) => [
-        ...prev,
-        {
-          id: `web-${Date.now()}`,
-          role: "assistant",
-          content: `Imported **${accepted.title || accepted.address || targetUrl}** into your searchable Library. Click **@** below to cite it directly in this Workspace.`,
-        },
-      ]);
+      setImportBanner({
+        state: "done",
+        title: `Imported web page: ${accepted.title || accepted.address || targetUrl}`,
+        detail: "It is now searchable below and ready to add to your Workspace.",
+      });
       textareaRef.current?.focus();
     } catch (err) {
       setWebError((err as Error).message || "That web page could not be imported.");
@@ -1419,53 +1461,79 @@ export const AgentWorkspace: React.FC<{
       .slice(0, 30);
   }, [archiveSources, sourceQuery]);
 
-  // Build clean visual Recent Work & Sources cards (up to 6)
+  // Build clean editorial Library cards (Suggested Seeds, Conversations, Documents)
   const recentCards = useMemo(() => {
+    const qLower = libraryQuery.trim().toLowerCase();
     const items: Array<{
       id: string;
-      kind: "artifact" | "source";
-      badge: string;
-      badgeClass: string;
+      kind: "seed" | "artifact" | "source";
+      chipLabel: string;
+      chipClass: string;
+      metaRight: string;
       title: string;
-      subtitle: string;
       snippet: string;
+      seed?: SuggestedSeedItem;
       artifact?: ArtifactRecord;
       source?: AttachedConversation;
     }> = [];
 
+    if (recentFilter === "all" || recentFilter === "seeds") {
+      const limit = recentFilter === "seeds" ? 12 : 3;
+      for (const seed of suggestedSeeds.slice(0, limit)) {
+        items.push({
+          id: `seed-${seed.id}`,
+          kind: "seed",
+          chipLabel: seed.kind === "decision" ? "Suggested Decision" : "Suggested Seed",
+          chipClass: "aw-dot-green",
+          metaRight: seed.platform || "archive",
+          title: seed.title || "Untitled suggestion",
+          snippet: (seed.interpretation || seed.conversation_title || "Click to recover or work on this idea.").slice(0, 180),
+          seed,
+        });
+      }
+    }
+
     if (recentFilter === "all" || recentFilter === "artifacts") {
-      for (const art of recentArtifacts.slice(0, 6)) {
-        const k = (art.kind || art.type || "note").replace("_", " ");
+      const matchingArts = qLower
+        ? recentArtifacts.filter((a) =>
+            `${a.title || ""} ${a.content_md || a.content || ""}`.toLowerCase().includes(qLower),
+          )
+        : recentArtifacts;
+      const limit = recentFilter === "artifacts" ? 12 : 3;
+      for (const art of matchingArts.slice(0, limit)) {
+        const k = (art.kind || art.type || "document").replace("_", " ");
         items.push({
           id: `art-${art.artifact_id || art.id}`,
           kind: "artifact",
-          badge: k === "plan" ? "P" : k === "brief" ? "B" : k === "report" ? "R" : "N",
-          badgeClass: k === "plan" ? "aw-dot-green" : k === "brief" ? "aw-dot-blue" : "aw-dot-purple",
-          title: art.title || "Untitled artifact",
-          subtitle: `${k.charAt(0).toUpperCase() + k.slice(1)} · ${art.status || art.state || "draft"}`,
-          snippet: (art.content_md || art.content || "").replace(/[#*`]/g, "").trim().slice(0, 140),
+          chipLabel: k,
+          chipClass: k === "plan" ? "aw-dot-purple" : "aw-dot-blue",
+          metaRight: art.status || art.state || "draft",
+          title: art.title || "Untitled document",
+          snippet: (art.content_md || art.content || "").replace(/[#*`]/g, "").trim().slice(0, 180),
           artifact: art,
         });
       }
     }
 
     if (recentFilter === "all" || recentFilter === "sources") {
-      for (const conv of archiveSources.slice(0, 6)) {
+      const limit = recentFilter === "sources" ? 18 : 9;
+      for (const conv of archiveSources.slice(0, limit)) {
+        const dateStr = conv.updated_at ? String(conv.updated_at).slice(0, 10) : "Imported";
         items.push({
           id: `src-${conv.conversation_id}`,
           kind: "source",
-          badge: "S",
-          badgeClass: "aw-dot-cyan",
+          chipLabel: conv.platform || "archive",
+          chipClass: "aw-dot-cyan",
+          metaRight: dateStr,
           title: conv.title,
-          subtitle: `${conv.platform || "archive"} · imported source`,
-          snippet: (conv.preview || "Imported conversation ready to cite or synthesize.").slice(0, 140),
+          snippet: (conv.preview || "Open to read the full conversation or add it to your Workspace.").slice(0, 180),
           source: conv,
         });
       }
     }
 
-    return items.slice(0, 6);
-  }, [recentArtifacts, archiveSources, recentFilter]);
+    return items.slice(0, recentFilter === "all" ? 9 : 18);
+  }, [recentArtifacts, archiveSources, suggestedSeeds, recentFilter, libraryQuery]);
 
   const hasCanvasContent = Boolean(canvasArtifact || canvasProposal || canvasSource);
   const pendingPermissionJobs = companionJobs.filter((j) => Boolean(j.pending_permission));
@@ -2073,8 +2141,8 @@ export const AgentWorkspace: React.FC<{
                 {/* Centered Generous Prompt Card */}
                 <div className="aw-hero-composer-wrap">{renderComposer(true)}</div>
 
-                {/* Clean Horizontal Row of 100%-Inline Playground Action & Tool Pills */}
-                <div className="aw-action-pills" role="group" aria-label="Work inline or connect tools">
+                {/* Clean Horizontal Row of Purposeful Workspace Action Pills */}
+                <div className="aw-action-pills" role="group" aria-label="Ingest sources or open tools">
                   <button
                     type="button"
                     className="aw-action-pill"
@@ -2105,9 +2173,17 @@ export const AgentWorkspace: React.FC<{
                   <button
                     type="button"
                     className="aw-action-pill"
+                    onClick={() => callbacks?.onOpenSources?.("folder")}
+                  >
+                    <span className="aw-pill-dot aw-dot-green">⇄</span>
+                    <span>SeedBridge</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="aw-action-pill"
                     onClick={() => void toggleVoiceRecording()}
                   >
-                    <span className="aw-pill-dot aw-dot-green">{recordingVoice ? "■" : "●"}</span>
+                    <span className="aw-pill-dot aw-dot-pink">{recordingVoice ? "■" : "●"}</span>
                     <span>{recordingVoice ? "Stop Recording" : "Voice Note"}</span>
                   </button>
                   <button
@@ -2129,190 +2205,198 @@ export const AgentWorkspace: React.FC<{
                   </button>
                 </div>
 
-                {/* Visual 3-Column Recent Work & Sources Gallery */}
-                <section className="aw-recent-section" aria-label="Recent work and sources">
+                {/* Inline Import Progress / Completion Banner (never wipes the Workspace!) */}
+                {importBanner && (
+                  <div className={`aw-import-banner ${importBanner.state}`} role="status">
+                    <div className="aw-import-banner-copy">
+                      <div className="aw-import-banner-title">{importBanner.title}</div>
+                      <div className="aw-import-banner-detail">{importBanner.detail}</div>
+                    </div>
+                    <div className="aw-import-banner-actions">
+                      {pendingSeedCount > 0 && callbacks?.onOpenReview && (
+                        <button
+                          type="button"
+                          className="aw-lib-action-btn primary"
+                          onClick={() => callbacks.onOpenReview?.()}
+                        >
+                          Review {pendingSeedCount.toLocaleString()} seeds →
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="aw-icon-btn"
+                        aria-label="Dismiss status"
+                        onClick={() => setImportBanner(null)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Searchable Full-Library & Suggested Seeds Gallery inside Workspace */}
+                <section className="aw-recent-section" aria-label="Your library and suggested seeds">
                   <div className="aw-recent-head">
-                    <span className="aw-recent-title">Recent Work & Sources</span>
+                    <div className="aw-recent-title-wrap">
+                      <span className="aw-recent-title">Your Library in Workspace</span>
+                      <span className="aw-recent-count">
+                        {totalConversations.toLocaleString()} conversation{totalConversations === 1 ? "" : "s"}
+                        {pendingSeedCount > 0 ? ` · ${pendingSeedCount.toLocaleString()} suggested seeds` : ""}
+                      </span>
+                    </div>
                     <div className="aw-recent-tabs">
-                      {(["all", "artifacts", "sources"] as RecentFilter[]).map((f) => (
+                      {(
+                        [
+                          ["all", "All"],
+                          ["seeds", pendingSeedCount > 0 ? `Suggested Seeds (${pendingSeedCount.toLocaleString()})` : "Suggested Seeds"],
+                          ["sources", "Conversations"],
+                          ["artifacts", "Documents"],
+                        ] as Array<[RecentFilter, string]>
+                      ).map(([f, label]) => (
                         <button
                           key={f}
                           type="button"
                           className={`aw-recent-tab ${recentFilter === f ? "active" : ""}`}
                           onClick={() => setRecentFilter(f)}
                         >
-                          {f === "all" ? "All" : f === "artifacts" ? "Documents" : "Sources"}
+                          {label}
                         </button>
                       ))}
                     </div>
                   </div>
 
-                  {recentCards.length > 0 ? (
-                    <div className="aw-recent-grid">
-                      {recentCards.map((card) => (
-                        <button
-                          key={card.id}
-                          type="button"
-                          className="aw-doc-card"
-                          onClick={() => {
-                            if (card.kind === "artifact" && card.artifact) {
-                              void openArtifactInCanvas(card.artifact, "preview");
-                            } else if (card.kind === "source" && card.source) {
-                              setAttachedConvs((prev) =>
-                                prev.some((c) => c.conversation_id === card.source!.conversation_id)
-                                  ? prev
-                                  : [...prev, card.source!]
-                              );
-                              void openSourceInCanvas({
-                                conversation_id: card.source.conversation_id,
-                                title: card.source.title,
-                                messages: [],
-                              });
-                            }
-                          }}
-                        >
-                          <div className="aw-doc-preview">
-                            <div className="aw-doc-sheet-back">
-                              <div className="aw-skel-bar short" />
-                              <div className="aw-skel-bar long" />
-                              <div className="aw-skel-bar mid" />
-                            </div>
-                            <div className="aw-doc-sheet-front">
-                              <div className="aw-doc-snippet">{card.snippet || "Open to preview, edit, or cite."}</div>
-                            </div>
-                          </div>
-                          <div className="aw-doc-meta">
-                            <span className={`aw-doc-badge ${card.badgeClass}`}>{card.badge}</span>
-                            <div className="aw-doc-info">
-                              <div className="aw-doc-name">{card.title}</div>
-                              <div className="aw-doc-sub">{card.subtitle}</div>
-                            </div>
-                          </div>
-                        </button>
-                      ))}
-                      {recentCards.length < 3 && (
+                  {/* Full-Library Search Bar right above the cards */}
+                  <div className="aw-lib-search-row">
+                    <div className="aw-lib-search-box">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6">
+                        <circle cx="6.8" cy="6.8" r="4.8" />
+                        <path d="M10.6 10.6 14 14" strokeLinecap="round" />
+                      </svg>
+                      <input
+                        type="search"
+                        className="aw-lib-search-input"
+                        placeholder={
+                          totalConversations > 0
+                            ? `Search across all ${totalConversations.toLocaleString()} conversations, seeds & documents…`
+                            : "Search your Library to add anything to this Workspace…"
+                        }
+                        value={libraryQuery}
+                        onChange={(e) => setLibraryQuery(e.target.value)}
+                        aria-label="Search entire Library from Workspace"
+                      />
+                      {libraryQuery && (
                         <button
                           type="button"
-                          className="aw-doc-card"
-                          onClick={() => fileInputRef.current?.click()}
+                          className="aw-lib-search-clear"
+                          aria-label="Clear search"
+                          onClick={() => setLibraryQuery("")}
                         >
-                          <div className="aw-doc-preview">
-                            <div className="aw-doc-sheet-back">
-                              <div className="aw-skel-bar short" />
-                              <div className="aw-skel-bar long" />
-                            </div>
-                            <div className="aw-doc-sheet-front">
-                              <div className="aw-doc-snippet">Drop PDF, DOCX, XLSX, TXT, MD, JSON, or ZIP directly into the playground.</div>
-                            </div>
-                          </div>
-                          <div className="aw-doc-meta">
-                            <span className="aw-doc-badge aw-dot-blue">↑</span>
-                            <div className="aw-doc-info">
-                              <div className="aw-doc-name">Upload any document</div>
-                              <div className="aw-doc-sub">PDF, Word, Excel, Markdown, JSON exports</div>
-                            </div>
-                          </div>
-                        </button>
-                      )}
-                      {recentCards.length < 2 && (
-                        <button
-                          type="button"
-                          className="aw-doc-card"
-                          onClick={() => callbacks?.onOpenSources?.("folder")}
-                        >
-                          <div className="aw-doc-preview">
-                            <div className="aw-doc-sheet-back">
-                              <div className="aw-skel-bar mid" />
-                              <div className="aw-skel-bar long" />
-                            </div>
-                            <div className="aw-doc-sheet-front">
-                              <div className="aw-doc-snippet">Connect Codex, Claude Code, Claude Cowork, Cursor, or any folder read-only.</div>
-                            </div>
-                          </div>
-                          <div className="aw-doc-meta">
-                            <span className="aw-doc-badge aw-dot-green">⇄</span>
-                            <div className="aw-doc-info">
-                              <div className="aw-doc-name">Sync with SeedBridge</div>
-                              <div className="aw-doc-sub">Local consented read-only history sync</div>
-                            </div>
-                          </div>
+                          ×
                         </button>
                       )}
                     </div>
-                  ) : (
+                    {pendingSeedCount > 0 && callbacks?.onOpenReview && (
+                      <button
+                        type="button"
+                        className="aw-pill-btn"
+                        onClick={() => callbacks.onOpenReview?.()}
+                        title="Open full Review inbox to approve or dismiss proposed seeds"
+                      >
+                        Review ({pendingSeedCount.toLocaleString()})
+                      </button>
+                    )}
+                  </div>
+
+                  {librarySearching ? (
+                    <div style={{ padding: "24px 0", textAlign: "center", fontSize: 13, color: "var(--aw-text-muted)" }}>
+                      Searching your Library…
+                    </div>
+                  ) : recentCards.length > 0 ? (
                     <div className="aw-recent-grid">
-                      <button
-                        type="button"
-                        className="aw-doc-card"
-                        onClick={() => fileInputRef.current?.click()}
-                      >
-                        <div className="aw-doc-preview">
-                          <div className="aw-doc-sheet-back">
-                            <div className="aw-skel-bar short" />
-                            <div className="aw-skel-bar long" />
+                      {recentCards.map((card) => (
+                        <article
+                          key={card.id}
+                          className={`aw-lib-card ${card.kind === "seed" ? "seed-card" : ""}`}
+                        >
+                          <div className="aw-lib-card-top">
+                            <span className={`aw-lib-chip ${card.chipClass}`}>{card.chipLabel}</span>
+                            <span className="aw-lib-date">{card.metaRight}</span>
                           </div>
-                          <div className="aw-doc-sheet-front">
-                            <div className="aw-doc-snippet">Drop PDF, DOCX, XLSX, TXT, MD, JSON, or ZIP directly into the playground.</div>
+                          <div className="aw-lib-card-title">{card.title}</div>
+                          <div className="aw-lib-card-excerpt">{card.snippet}</div>
+                          <div className="aw-lib-card-actions">
+                            <button
+                              type="button"
+                              className="aw-lib-action-btn"
+                              onClick={() => {
+                                if (card.kind === "artifact" && card.artifact) {
+                                  void openArtifactInCanvas(card.artifact, "preview");
+                                } else if (card.kind === "source" && card.source) {
+                                  void openSourceInCanvas({
+                                    conversation_id: card.source.conversation_id,
+                                    title: card.source.title,
+                                    messages: [],
+                                  });
+                                } else if (card.kind === "seed" && card.seed?.conversation_id) {
+                                  void openSourceInCanvas({
+                                    conversation_id: card.seed.conversation_id,
+                                    title: card.seed.conversation_title || card.title,
+                                    messages: [],
+                                  });
+                                } else if (callbacks?.onOpenReview) {
+                                  callbacks.onOpenReview();
+                                }
+                              }}
+                            >
+                              Read
+                            </button>
+                            <button
+                              type="button"
+                              className="aw-lib-action-btn primary"
+                              onClick={() => {
+                                if (card.kind === "source" && card.source) {
+                                  setAttachedConvs((prev) =>
+                                    prev.some((c) => c.conversation_id === card.source!.conversation_id)
+                                      ? prev
+                                      : [...prev, card.source!],
+                                  );
+                                  textareaRef.current?.focus();
+                                } else if (card.kind === "seed" && card.seed) {
+                                  setFocusSeed({ seed_id: card.seed.id, title: card.seed.title });
+                                  if (card.seed.conversation_id) {
+                                    setAttachedConvs((prev) =>
+                                      prev.some((c) => c.conversation_id === card.seed!.conversation_id)
+                                        ? prev
+                                        : [
+                                            ...prev,
+                                            {
+                                              conversation_id: card.seed!.conversation_id!,
+                                              title: card.seed!.conversation_title || card.seed!.title,
+                                              platform: card.seed!.platform,
+                                            },
+                                          ],
+                                    );
+                                  }
+                                  setPrompt(`Continue developing this seed: "${card.seed.title}" — summarize what was already decided and draft the concrete next steps.`);
+                                  textareaRef.current?.focus();
+                                } else if (card.kind === "artifact" && card.artifact) {
+                                  void openArtifactInCanvas(card.artifact, "edit");
+                                  setPrompt(`Revise and expand my saved document "${card.artifact.title}".`);
+                                  textareaRef.current?.focus();
+                                }
+                              }}
+                            >
+                              + Work on this
+                            </button>
                           </div>
-                        </div>
-                        <div className="aw-doc-meta">
-                          <span className="aw-doc-badge aw-dot-blue">↑</span>
-                          <div className="aw-doc-info">
-                            <div className="aw-doc-name">Upload any document</div>
-                            <div className="aw-doc-sub">PDF, Word, Excel, Markdown, JSON exports</div>
-                          </div>
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="aw-doc-card"
-                        onClick={() => callbacks?.onOpenSources?.("folder")}
-                      >
-                        <div className="aw-doc-preview">
-                          <div className="aw-doc-sheet-back">
-                            <div className="aw-skel-bar mid" />
-                            <div className="aw-skel-bar long" />
-                          </div>
-                          <div className="aw-doc-sheet-front">
-                            <div className="aw-doc-snippet">Connect Codex, Claude Code, Claude Cowork, Cursor, or any folder read-only.</div>
-                          </div>
-                        </div>
-                        <div className="aw-doc-meta">
-                          <span className="aw-doc-badge aw-dot-green">⇄</span>
-                          <div className="aw-doc-info">
-                            <div className="aw-doc-name">Sync with SeedBridge</div>
-                            <div className="aw-doc-sub">Local consented read-only history sync</div>
-                          </div>
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="aw-doc-card"
-                        onClick={() =>
-                          void sendMessage(
-                            "Search my workspace archive and summarize my top ideas, abandoned threads, and recommended next steps."
-                          )
-                        }
-                      >
-                        <div className="aw-doc-preview">
-                          <div className="aw-doc-sheet-back">
-                            <div className="aw-skel-bar short" />
-                            <div className="aw-skel-bar long" />
-                          </div>
-                          <div className="aw-doc-sheet-front">
-                            <div className="aw-doc-snippet">Recover forgotten ideas, compare decisions, and draft versioned plans with diffs.</div>
-                          </div>
-                        </div>
-                        <div className="aw-doc-meta">
-                          <span className="aw-doc-badge aw-dot-purple">✦</span>
-                          <div className="aw-doc-info">
-                            <div className="aw-doc-name">Explore & synthesize</div>
-                            <div className="aw-doc-sub">Ask across ideas, drafts, and conversations</div>
-                          </div>
-                        </div>
-                      </button>
+                        </article>
+                      ))}
+                    </div>
+                  ) : (
+                    <div style={{ padding: "28px 16px", textAlign: "center", borderRadius: 12, border: "1px dashed var(--aw-border)", color: "var(--aw-text-muted)", fontSize: 13 }}>
+                      {libraryQuery.trim()
+                        ? `No matches found in your Library for "${libraryQuery.trim()}".`
+                        : "Upload an export, paste notes, or import a web page above—your conversations and suggested seeds will appear right here."}
                     </div>
                   )}
                 </section>

@@ -17,8 +17,8 @@
   } catch (e) {}
 })();
 </script>
-<link id="seed-agent-workspace-css" rel="stylesheet" href="/assets/agent-workspace.css">
-<script defer src="/assets/agent-workspace.js"></script>
+<link id="seed-agent-workspace-css" rel="stylesheet" href="/assets/agent-workspace.css?v=20261205-4">
+<script defer src="/assets/agent-workspace.js?v=20261205-4"></script>
 <style>
 html.aw-booting .section:not(#section-workspace),
 html.aw-booting #section-workspace .section-head,
@@ -2569,7 +2569,7 @@ body {
 
 <div class="section" id="section-artifacts" style="display:none">
   <div class="journey-shell">
-    <div class="section-head"><div><div class="journey-kicker">Library · Work artifacts</div><div class="section-title">Durable work, not disposable chat.</div><p class="workspace-intro">Create, revise, and export the plans, briefs, reports, task sets, and notes produced from your source-backed work.</p></div></div>
+    <div class="section-head" style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap"><div><div class="journey-kicker">Library · Work artifacts</div><div class="section-title">Documents saved from your Workspace.</div><p class="workspace-intro">Every plan, brief, report, or note you draft and save in the Workspace lands here—ready to revise, sign with Seed Signature, or export.</p></div><button class="btn btn-primary btn-sm" onclick="switchDashTab('workspace')">Draft in Workspace →</button></div>
     <div class="artifact-shell">
       <div style="border-right:1px solid var(--border);padding-right:12px"><button class="btn btn-primary btn-sm" style="width:100%;margin-bottom:10px" onclick="newArtifactDraft()">＋ New artifact</button><div id="artifact-list"></div></div>
       <div>
@@ -7935,7 +7935,13 @@ function _mountAgentWorkspaceNow(host, panel, wsSection) {
     shelfBtn.onclick = function() { toggleProjectMemoryDrawer(false); };
   }
   window.SeedAgentWorkspace.mount(host, {
-    onOpenSources: function(subtab) { openWorkspaceSources(subtab || 'upload'); },
+    onOpenSources: function(subtab) { openWorkspaceSources(subtab || 'folder'); },
+    onOpenReview: function() { switchDashTab('review'); },
+    onSourcesImported: function() {
+      if (typeof loadArchiveThreads === 'function') loadArchiveThreads();
+      if (typeof loadImportLedger === 'function') loadImportLedger();
+      if (typeof loadCandidateQueue === 'function') loadCandidateQueue();
+    },
     onArtifactSaved: function() { if (typeof loadArtifacts === 'function') loadArtifacts(); },
     onToggleMemory: function() { toggleProjectMemoryDrawer(); },
     onOpenTools: function() { openToolsManager(); },
@@ -7959,13 +7965,13 @@ async function mountAgentWorkspaceIfAvailable() {
       var link = document.createElement('link');
       link.id = 'seed-agent-workspace-css';
       link.rel = 'stylesheet';
-      link.href = '/assets/agent-workspace.css';
+      link.href = '/assets/agent-workspace.css?v=20261205-4';
       document.head.appendChild(link);
     }
     await new Promise(function(resolve, reject) {
       if (window.SeedAgentWorkspace) { resolve(); return; }
       var script = document.createElement('script');
-      script.src = '/assets/agent-workspace.js';
+      script.src = '/assets/agent-workspace.js?v=20261205-4';
       script.onload = resolve;
       script.onerror = reject;
       document.body.appendChild(script);
