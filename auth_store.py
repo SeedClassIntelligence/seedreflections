@@ -75,7 +75,7 @@ def signup(name,email,password,mode):
     except sqlite3.IntegrityError: raise ValueError('Account already exists')
     return issue_session(user_id) | {'workspace_id':workspace_id,'user':{'id':user_id,'name':name,'email':email}}
 
-def issue_session(user_id,hours=24):
+def issue_session(user_id,hours=168):
     token=secrets.token_urlsafe(40); digest=hashlib.sha256(token.encode()).hexdigest()
     expires=(datetime.now(timezone.utc)+timedelta(hours=hours)).isoformat()
     with _connect() as db:

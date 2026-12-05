@@ -18,6 +18,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import archive_store
+import auth_store
 import tenant_archive_store
 from scia_api.app import create_app
 from support import remove_temp
@@ -27,8 +28,10 @@ class JsonUploadEndToEndTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
+        db_file = self.root / "legacy_archive.db"
         self.patches = [
-            patch.object(archive_store, "DB_PATH", self.root / "legacy_archive.db"),
+            patch.object(archive_store, "DB_PATH", db_file),
+            patch.object(auth_store, "DB_PATH", db_file),
             patch.object(tenant_archive_store, "DB_PATH", self.root / "tenant_archive.db"),
         ]
         for p in self.patches:
@@ -120,6 +123,90 @@ class JsonUploadEndToEndTests(unittest.TestCase):
         api_src = (ROOT / "web" / "src" / "lib" / "api.ts").read_text(encoding="utf-8")
         self.assertIn("seedreflections_access_token", aw_src)
         self.assertIn("seedreflections_access_token", api_src)
+
+    def test_hosted_login_sets_session_cookie_and_claude_json_uploads_end_to_end(self):
+        """Hosted mode sets HttpOnly seedreflections_session cookie on signup/login,
+        accepts Claude conversations.json upload, and clears the cookie on logout."""
+        claude_payload = json.dumps(
+            [
+                {
+                    "uuid": "claude-conv-001",
+                    "name": "Readable Claude Export Verification",
+                    "created_at": "2026-01-10T10:00:00Z",
+                    "updated_at": "2026-01-10T10:05:00Z",
+                    "chat_messages": [
+                        {
+                            "uuid": "msg-1",
+                            "sender": "human",
+                            "text": "Turn this unreadable Claude JSON export into a searchable human archive.",
+                            "created_at": "2026-01-10T10:00:00Z",
+                        },
+                        {
+                            "uuid": "msg-2",
+                            "sender": "assistant",
+                            "text": "Every message is now indexed and readable in your SeedReflections Library.",
+                            "created_at": "2026-01-10T10:01:00Z",
+                        },
+                    ],
+                }
+            ]
+        ).encode("utf-8")
+
+        app = create_app(
+            mode="hosted",
+            public_origin="https://seedreflections.com",
+            data_dir=self.root / "hosted_data",
+            legacy_platform_enabled=True,
+            legacy_data_bridge=True,
+        )
+        with TestClient(app, base_url="https://seedreflections.com") as client:
+            # Unauthenticated upload is strictly rejected with 401
+            r_unauth = client.post(
+                "/api/v2/imports/upload",
+                files={"file": ("conversations.json", claude_payload, "application/json")},
+            )
+            self.assertEqual(r_unauth.status_code, 401)
+
+            # Signup sets HttpOnly session cookie
+            r_signup = client.post(
+                "/api/v2/auth/signup",
+                json={"name": "Founder Test", "email": "founder@example.com", "password": "strong-password-123"},
+            )
+            self.assertEqual(r_signup.status_code, 201, r_signup.text)
+            self.assertIn("seedreflections_session=", r_signup.headers.get("set-cookie", ""))
+
+            # Session endpoint authenticates via the cookie alone (no Authorization header needed)
+            r_sess = client.get("/api/v2/session")
+            self.assertEqual(r_sess.status_code, 200)
+            self.assertTrue(r_sess.json()["session"]["authenticated"])
+
+            # Upload Claude export using session cookie and poll to complete
+            r_up = client.post(
+                "/api/v2/imports/upload",
+                files={"file": ("conversations.json", claude_payload, "application/json")},
+            )
+            self.assertEqual(r_up.status_code, 202, r_up.text)
+            job_id = r_up.json()["job_id"]
+            final_job = None
+            for _ in range(40):
+                r_job = client.get(f"/api/v2/imports/jobs/{job_id}")
+                self.assertEqual(r_job.status_code, 200, r_job.text)
+                final_job = r_job.json()
+                if final_job.get("status") in {"complete", "failed"}:
+                    break
+                time.sleep(0.1)
+            self.assertIsNotNone(final_job)
+            self.assertEqual(final_job["status"], "complete", final_job)
+
+            r_convs = client.get("/api/v2/conversations?q=Readable+Claude+Export")
+            self.assertEqual(r_convs.status_code, 200, r_convs.text)
+            titles = [c.get("title") for c in r_convs.json().get("conversations") or []]
+            self.assertIn("Readable Claude Export Verification", titles)
+
+            # Logout clears the session cookie
+            r_out = client.post("/api/v2/auth/logout")
+            self.assertEqual(r_out.status_code, 200)
+            self.assertIn("Max-Age=0", r_out.headers.get("set-cookie", ""))
 
 
 if __name__ == "__main__":

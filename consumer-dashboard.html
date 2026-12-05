@@ -6021,6 +6021,11 @@ async function handleFileUpload(eventOrFile) {
 
   try {
     var response = await productFetch('/upload_export', { method: 'POST', body: formData });
+    if (response.status === 401) {
+      thinkingBubble.remove();
+      clearStaleSessionAndRedirect(true);
+      return;
+    }
     var data = await response.json();
     if (!response.ok) throw new Error(data.error || data.detail || 'Import failed');
     if (!data.job_id) throw new Error('Import job was not created');
@@ -7867,9 +7872,49 @@ function setupChatInput() {
   });
 }
 
+/* ── Session Guard (Hosted Mode) ───────────────────────────────────── */
+function clearStaleSessionAndRedirect(expired) {
+  try {
+    localStorage.removeItem('seedreflections_access_token');
+    localStorage.removeItem('seedreflections_refresh_token');
+    localStorage.removeItem('seedreflections_user');
+    localStorage.removeItem('seedreflections_token');
+    localStorage.removeItem('sr_token');
+  } catch (e) {}
+  var nextPath = (location.pathname || '/consumer') + (location.search || '') + (location.hash || '');
+  var dest = '/auth.html?mode=login&next=' + encodeURIComponent(nextPath) + (expired ? '&expired=1' : '');
+  location.replace(dest);
+}
+
+async function ensureHostedSession() {
+  var hadToken = false;
+  var token = '';
+  try {
+    token = localStorage.getItem('seedreflections_access_token') || '';
+    hadToken = !!token;
+  } catch (e) {}
+  try {
+    var headers = {};
+    if (token) headers['Authorization'] = 'Bearer ' + token;
+    var res = await fetch('/api/v2/session', { headers: headers, credentials: 'same-origin' });
+    if (!res.ok) return true;
+    var data = await res.json();
+    var sess = data && data.session;
+    if (sess && sess.mode && sess.mode !== 'local' && !sess.authenticated) {
+      clearStaleSessionAndRedirect(hadToken);
+      return false;
+    }
+  } catch (e) {
+    // Allow boot to continue on transient network errors
+  }
+  return true;
+}
+
 /* ── Init ──────────────────────────────────────────────────────────── */
-document.addEventListener('DOMContentLoaded', function() {
+document.addEventListener('DOMContentLoaded', async function() {
   try { applyDashboardTheme(localStorage.getItem('seed_dashboard_theme') || 'dark'); } catch (e) { applyDashboardTheme('dark'); }
+  var sessionOk = await ensureHostedSession();
+  if (!sessionOk) return;
   var journeyVersion = localStorage.getItem('seed_reflections_journey_version');
   var savedTab = journeyVersion === '4' ? (localStorage.getItem('active_dash_tab') || 'workspace') : 'workspace';
   localStorage.setItem('seed_reflections_journey_version', '4');

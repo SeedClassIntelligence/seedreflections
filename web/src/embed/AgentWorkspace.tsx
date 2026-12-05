@@ -636,10 +636,22 @@ export const AgentWorkspace: React.FC<{
     try {
       for (const file of arr) {
         const lowerName = file.name.toLowerCase();
-        const isLargeArchiveExport =
-          (lowerName.endsWith(".json") || lowerName.endsWith(".jsonl") || lowerName.endsWith(".zip")) &&
-          file.size > 10 * 1024 * 1024;
-        if (isLargeArchiveExport) {
+        const isArchiveExport =
+          lowerName === "conversations.json" ||
+          lowerName === "chat.json" ||
+          lowerName.endsWith(".jsonl") ||
+          ((lowerName.endsWith(".json") || lowerName.endsWith(".zip")) && file.size > 5 * 1024 * 1024);
+        if (isArchiveExport) {
+          const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+          const progressId = `imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          setTurns((prev) => [
+            ...prev,
+            {
+              id: progressId,
+              role: "assistant",
+              content: `Uploading **${file.name}** (${sizeMb} MB) into your readable Library…`,
+            },
+          ]);
           const fdImport = new FormData();
           fdImport.append("file", file);
           const accepted = await apiJson<{ job_id?: string; status?: string }>("/api/v2/imports/upload", {
@@ -649,11 +661,28 @@ export const AgentWorkspace: React.FC<{
           if (!accepted.job_id) {
             throw new Error("Archive import job could not be created.");
           }
-          let finalJob: { status?: string; error?: string; result?: { conversations?: unknown[] | number; message_count?: number } } | null = null;
-          for (let attempt = 0; attempt < 240; attempt += 1) {
-            const job = await apiJson<{ status?: string; error?: string; result?: { conversations?: unknown[] | number; message_count?: number } }>(
-              `/api/v2/imports/jobs/${encodeURIComponent(accepted.job_id)}`,
-            );
+          setTurns((prev) =>
+            prev.map((t) =>
+              t.id === progressId
+                ? { ...t, content: `Uploaded **${file.name}** (${sizeMb} MB). Streaming & indexing conversations into your searchable Library…` }
+                : t,
+            ),
+          );
+          let finalJob: {
+            status?: string;
+            stage?: string;
+            progress?: number;
+            error?: string;
+            result?: { conversations?: unknown[] | number; messages?: number; message_count?: number; duplicate?: boolean };
+          } | null = null;
+          for (let attempt = 0; attempt < 600; attempt += 1) {
+            const job = await apiJson<{
+              status?: string;
+              stage?: string;
+              progress?: number;
+              error?: string;
+              result?: { conversations?: unknown[] | number; messages?: number; message_count?: number; duplicate?: boolean };
+            }>(`/api/v2/imports/jobs/${encodeURIComponent(accepted.job_id)}`);
             if (job.status === "complete") {
               finalJob = job;
               break;
@@ -661,21 +690,52 @@ export const AgentWorkspace: React.FC<{
             if (job.status === "failed") {
               throw new Error(job.error || "Archive import failed.");
             }
-            await new Promise((r) => window.setTimeout(r, 500));
+            if (attempt > 0 && attempt % 5 === 0) {
+              const stageLabel = job.stage ? ` (${job.stage})` : "";
+              setTurns((prev) =>
+                prev.map((t) =>
+                  t.id === progressId
+                    ? { ...t, content: `Indexing **${file.name}** (${sizeMb} MB)${stageLabel}…` }
+                    : t,
+                ),
+              );
+            }
+            await new Promise((r) => window.setTimeout(r, 1000));
           }
           await loadSourcesAndArtifacts();
-          const res = finalJob?.result;
+          if (!finalJob) {
+            setTurns((prev) =>
+              prev.map((t) =>
+                t.id === progressId
+                  ? {
+                      ...t,
+                      content: `**${file.name}** is still indexing in the background. Open **Library → Sources** to track progress, or check back in a moment.`,
+                    }
+                  : t,
+              ),
+            );
+            continue;
+          }
+          const res = finalJob.result;
           const convCount = Array.isArray(res?.conversations)
             ? res.conversations.length
             : Number(res?.conversations || 0);
-          setTurns((prev) => [
-            ...prev,
-            {
-              id: `imp-${Date.now()}`,
-              role: "assistant",
-              content: `Imported **${file.name}** into your searchable Library${convCount > 0 ? ` (${convCount} conversation${convCount === 1 ? "" : "s"})` : ""}. Click **@** below to cite any imported conversation in this Workspace.`,
-            },
-          ]);
+          const msgCount = Number(res?.messages ?? res?.message_count ?? 0);
+          const statsParts: string[] = [];
+          if (convCount > 0) statsParts.push(`${convCount.toLocaleString()} conversation${convCount === 1 ? "" : "s"}`);
+          if (msgCount > 0) statsParts.push(`${msgCount.toLocaleString()} messages`);
+          const statsText = statsParts.length ? ` (${statsParts.join(", ")})` : "";
+          const dupNote = res?.duplicate ? " This exact export was already imported, so no duplicate copy was created." : "";
+          setTurns((prev) =>
+            prev.map((t) =>
+              t.id === progressId
+                ? {
+                    ...t,
+                    content: `Imported **${file.name}** into your readable, searchable Library${statsText}.${dupNote} Open **Library** to read any conversation cleanly, or click **@** below to cite it here.`,
+                  }
+                : t,
+            ),
+          );
           continue;
         }
         const fd = new FormData();
@@ -692,13 +752,23 @@ export const AgentWorkspace: React.FC<{
       }
       textareaRef.current?.focus();
     } catch (err) {
+      const msg = (err as Error).message || "Unknown error";
+      const isAuthErr = /authentication required|unauthorized|401/i.test(msg);
+      if (isAuthErr) {
+        try {
+          localStorage.removeItem("seedreflections_access_token");
+          localStorage.removeItem("seedreflections_refresh_token");
+        } catch {}
+      }
       setTurns((prev) => [
         ...prev,
         {
           id: `err-${Date.now()}`,
           role: "assistant",
           content: "",
-          error: `Could not attach file: ${(err as Error).message}`,
+          error: isAuthErr
+            ? "Your session expired. Sign in again at /auth.html?mode=login&next=/consumer to upload files."
+            : `Could not attach file: ${msg}`,
         },
       ]);
     } finally {

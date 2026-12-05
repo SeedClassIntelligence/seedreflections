@@ -1577,7 +1577,7 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
                 self._send_json({"error":"Source read could not be recorded"},503); return
         self._send_json(reply)
 
-    def _send_json(self, data, status=200):
+    def _send_json(self, data, status=200, extra_headers=None):
         try:
             body = json.dumps(data).encode("utf-8")
             self.send_response(status)
@@ -1591,10 +1591,18 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Cache-Control", "no-store")
+            for header_name, header_val in (extra_headers or ()):
+                self.send_header(header_name, header_val)
             self.end_headers()
             self.wfile.write(body)
         except Exception as e:
             print(f"Error sending JSON: {e}")
+
+    def _session_cookie_header(self, token, max_age=604800):
+        parts = [f"seedreflections_session={token}", "Path=/", "HttpOnly", "SameSite=Lax", f"Max-Age={int(max_age)}"]
+        if str(PUBLIC_ORIGIN or "").lower().startswith("https://"):
+            parts.append("Secure")
+        return ("Set-Cookie", "; ".join(parts))
 
     def do_OPTIONS(self):
         if not self._local_request_allowed(): return
@@ -1639,6 +1647,13 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
                 "teams":os.environ.get("SEED_REFLECTIONS_TEAM_ENABLED","0")=="1",
                 "local_companion":COMPANION_API_ENABLED,"local_first":True,
                 "product_version":2,"runtime":"unified","hosted_archive_ingestion":True})
+            return
+        if path == "/api/v2/session":
+            user=self._runtime_user()
+            self._send_json({"session":{"authenticated":bool(user),"mode":DEPLOYMENT_MODE,
+                "user_id":user.get("id") if user else None,"workspace_id":user.get("workspace_id") if user else None,
+                "role":user.get("role") if user else None,"email":user.get("email") if user else None,
+                "name":user.get("name") if user else None}})
             return
         if path == "/api/v2/health":
             self._send_json({"status":"healthy","mode":DEPLOYMENT_MODE,"database":"sqlite_normalized",
@@ -3915,13 +3930,16 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
             if DEPLOYMENT_MODE == "local": self._send_json({"error":"Local mode uses the device owner and does not require an account"},409); return
             try:
                 result=auth_signup(body.get("name"),body.get("email"),body.get("password"),DEPLOYMENT_MODE)
-                create_empty_workspace(result["workspace_id"]); self._send_json(result,201)
+                create_empty_workspace(result["workspace_id"])
+                self._send_json(result,201,extra_headers=[self._session_cookie_header(result["access_token"])])
             except ValueError as exc: self._send_json({"error":str(exc)},409 if "exists" in str(exc) else 400)
             return
         if path == "/api/v2/auth/login":
             if not auth_request_allowed(f"{self._client_ip()}:login"):
                 self._send_json({"error":"Too many authentication attempts. Try again later."},429); return
-            try: self._send_json(auth_login(body.get("email"),body.get("password")))
+            try:
+                result=auth_login(body.get("email"),body.get("password"))
+                self._send_json(result,200,extra_headers=[self._session_cookie_header(result["access_token"])])
             except ValueError as exc: self._send_json({"error":str(exc)},401)
             return
         if path == "/api/v2/account/delete":
@@ -3959,7 +3977,11 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/v2/auth/logout":
             if DEPLOYMENT_MODE != "local": auth_logout(self._bearer_token())
-            self._send_json({"status":"local_session" if DEPLOYMENT_MODE=="local" else "signed_out"})
+            self._send_json(
+                {"status":"local_session" if DEPLOYMENT_MODE=="local" else "signed_out"},
+                200,
+                extra_headers=[self._session_cookie_header("", max_age=0)] if DEPLOYMENT_MODE != "local" else None,
+            )
             return
         if path == "/api/v2/web/import":
             user=self._runtime_user()
