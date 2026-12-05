@@ -211,8 +211,10 @@ function timeGreeting(): string {
 
 function authHeaders(): Record<string, string> {
   const token =
+    window.localStorage.getItem("seedreflections_access_token") ||
     window.localStorage.getItem("scia_session_token") ||
     window.localStorage.getItem("seedreflections_token") ||
+    window.localStorage.getItem("sr_access_token") ||
     "";
   return token ? { Authorization: `Bearer ${token}` } : {};
 }

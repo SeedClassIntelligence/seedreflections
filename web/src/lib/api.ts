@@ -188,7 +188,12 @@ export class ApiError extends Error {
 }
 
 function authHeaders(): Record<string, string> {
-  const token = window.localStorage.getItem("sr_access_token") || "";
+  const token =
+    window.localStorage.getItem("seedreflections_access_token") ||
+    window.localStorage.getItem("sr_access_token") ||
+    window.localStorage.getItem("scia_session_token") ||
+    window.localStorage.getItem("seedreflections_token") ||
+    "";
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
@@ -198,7 +203,7 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
     ...(init.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
     ...(init.headers as Record<string, string> | undefined),
   };
-  const resp = await fetch(path, { ...init, headers });
+  const resp = await fetch(path, { ...init, headers, credentials: "same-origin" });
   const text = await resp.text();
   let data: any = null;
   try {

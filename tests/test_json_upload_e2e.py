@@ -113,6 +113,14 @@ class JsonUploadEndToEndTests(unittest.TestCase):
             )
             self.assertEqual(r_empty.status_code, 400)
 
+    def test_workspace_auth_reads_canonical_seedreflections_access_token_key(self):
+        """Ensure AgentWorkspace and web API client read the canonical 'seedreflections_access_token'
+        key written by auth.html / js/platform.js so hosted uploads never fail with 401."""
+        aw_src = (ROOT / "web" / "src" / "embed" / "AgentWorkspace.tsx").read_text(encoding="utf-8")
+        api_src = (ROOT / "web" / "src" / "lib" / "api.ts").read_text(encoding="utf-8")
+        self.assertIn("seedreflections_access_token", aw_src)
+        self.assertIn("seedreflections_access_token", api_src)
+
 
 if __name__ == "__main__":
     unittest.main()
