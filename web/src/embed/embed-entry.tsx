@@ -11,6 +11,7 @@ interface GlobalWorkspaceApi {
   openArtifact: (artifactId: string) => void;
   clearSession: () => void;
   reloadSources: () => void;
+  searchLibrary: (query: string) => void;
 }
 
 let mountedRoot: Root | null = null;
@@ -55,6 +56,9 @@ const api: GlobalWorkspaceApi = {
   },
   reloadSources() {
     activeHandle?.reloadSources();
+  },
+  searchLibrary(query) {
+    activeHandle?.searchLibrary(query);
   },
 };
 

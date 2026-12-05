@@ -17,6 +17,7 @@ export interface WorkspaceBridgeHandle {
   openArtifact: (artifactId: string) => void;
   clearSession: () => void;
   reloadSources: () => void;
+  searchLibrary: (query: string) => void;
 }
 
 interface AttachedFile {
@@ -309,6 +310,7 @@ export const AgentWorkspace: React.FC<{
   const [recentArtifacts, setRecentArtifacts] = useState<ArtifactRecord[]>([]);
   const [recentFilter, setRecentFilter] = useState<RecentFilter>("all");
   const [libraryQuery, setLibraryQuery] = useState("");
+  const [libraryPage, setLibraryPage] = useState(0);
   const [librarySearching, setLibrarySearching] = useState(false);
   const [importBanner, setImportBanner] = useState<{
     state: "working" | "done" | "error";
@@ -373,12 +375,16 @@ export const AgentWorkspace: React.FC<{
     };
   }, []);
 
-  const loadSourcesAndArtifacts = useCallback(async (searchQuery: string = "") => {
+  const LIBRARY_PAGE_SIZE = 12;
+
+  const loadSourcesAndArtifacts = useCallback(async (searchQuery: string = "", page: number = 0) => {
     const trimmed = searchQuery.trim();
-    if (trimmed) setLibrarySearching(true);
+    const safePage = Math.max(0, page);
+    const offset = safePage * LIBRARY_PAGE_SIZE;
+    if (trimmed || safePage > 0) setLibrarySearching(true);
     try {
-      const convUrl = `/api/v2/conversations?limit=${trimmed ? 36 : 48}${trimmed ? `&q=${encodeURIComponent(trimmed)}` : ""}`;
-      const candUrl = `/api/v2/candidates?status=pending&limit=12&sort=newest${trimmed ? `&q=${encodeURIComponent(trimmed)}` : ""}`;
+      const convUrl = `/api/v2/conversations?limit=${LIBRARY_PAGE_SIZE}&offset=${offset}${trimmed ? `&q=${encodeURIComponent(trimmed)}` : ""}`;
+      const candUrl = `/api/v2/candidates?status=pending&limit=${LIBRARY_PAGE_SIZE}&offset=${offset}&sort=newest${trimmed ? `&q=${encodeURIComponent(trimmed)}` : ""}`;
       const [convRes, artRes, candRes] = await Promise.allSettled([
         apiJson<{
           conversations?: Array<{
@@ -425,7 +431,7 @@ export const AgentWorkspace: React.FC<{
             uniqueArts.push(a);
           }
         }
-        setRecentArtifacts(uniqueArts.slice(0, 12));
+        setRecentArtifacts(uniqueArts);
       }
 
       if (candRes.status === "fulfilled") {
@@ -441,10 +447,10 @@ export const AgentWorkspace: React.FC<{
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void loadSourcesAndArtifacts(libraryQuery);
+      void loadSourcesAndArtifacts(libraryQuery, libraryPage);
     }, libraryQuery.trim() ? 240 : 0);
     return () => window.clearTimeout(timer);
-  }, [libraryQuery, loadSourcesAndArtifacts]);
+  }, [libraryQuery, libraryPage, loadSourcesAndArtifacts]);
 
   const loadSessions = useCallback(async () => {
     try {
@@ -691,10 +697,16 @@ export const AgentWorkspace: React.FC<{
       },
       clearSession: () => startNewSession(),
       reloadSources: () => {
-        void loadSourcesAndArtifacts();
+        void loadSourcesAndArtifacts(libraryQuery, libraryPage);
+      },
+      searchLibrary: (q: string) => {
+        startNewSession();
+        setRecentFilter("all");
+        setLibraryPage(0);
+        setLibraryQuery(q);
       },
     });
-  }, [onRegisterBridge, openArtifactInCanvas, startNewSession, loadSourcesAndArtifacts]);
+  }, [onRegisterBridge, openArtifactInCanvas, startNewSession, loadSourcesAndArtifacts, libraryQuery, libraryPage]);
 
   const handleFilesSelected = async (files: FileList | File[]) => {
     const arr = Array.from(files).slice(0, 6);
@@ -1461,7 +1473,61 @@ export const AgentWorkspace: React.FC<{
       .slice(0, 30);
   }, [archiveSources, sourceQuery]);
 
-  // Build clean editorial Library cards (Suggested Seeds, Conversations, Documents)
+  // Build personalized conversation starters directly from the user's own uploaded threads & top seeds
+  const personalizedStarters = useMemo(() => {
+    const starters: Array<{
+      id: string;
+      kicker: string;
+      title: string;
+      prompt: string;
+      source?: AttachedConversation;
+      seed?: SuggestedSeedItem;
+    }> = [];
+
+    if (suggestedSeeds.length > 0) {
+      const s = suggestedSeeds[0];
+      starters.push({
+        id: `st-seed-${s.id}`,
+        kicker: "Recover Idea",
+        title: s.title,
+        prompt: `Help me recover and develop this idea from my archive: "${s.title}". Summarize what I already explored and propose concrete next steps.`,
+        seed: s,
+      });
+    }
+
+    const pickedConvs = archiveSources.filter((c) => c.title && !/^conversation\s+\d+$/i.test(c.title)).slice(0, 2);
+    if (pickedConvs[0]) {
+      starters.push({
+        id: `st-conv-0-${pickedConvs[0].conversation_id}`,
+        kicker: "Continue Thread",
+        title: pickedConvs[0].title,
+        prompt: `Review my conversation "${pickedConvs[0].title}" — list the key decisions made, what is still open, and draft the next deliverable.`,
+        source: pickedConvs[0],
+      });
+    }
+    if (pickedConvs[1]) {
+      starters.push({
+        id: `st-conv-1-${pickedConvs[1].conversation_id}`,
+        kicker: "Build Plan",
+        title: pickedConvs[1].title,
+        prompt: `Turn my conversation "${pickedConvs[1].title}" into a structured action plan and save it as a draft artifact.`,
+        source: pickedConvs[1],
+      });
+    }
+
+    if (totalConversations > 0) {
+      starters.push({
+        id: "st-archive-synthesis",
+        kicker: "Across Your Archive",
+        title: `Surface forgotten ideas & open decisions across ${totalConversations.toLocaleString()} conversations`,
+        prompt: `Search across my imported archive and highlight my top 5 unfinished ideas, open decisions, and recommended next moves.`,
+      });
+    }
+
+    return starters.slice(0, 4);
+  }, [suggestedSeeds, archiveSources, totalConversations]);
+
+  // Build 12-card editorial Library page (Suggested Seeds, Conversations, Documents)
   const recentCards = useMemo(() => {
     const qLower = libraryQuery.trim().toLowerCase();
     const items: Array<{
@@ -1478,7 +1544,7 @@ export const AgentWorkspace: React.FC<{
     }> = [];
 
     if (recentFilter === "all" || recentFilter === "seeds") {
-      const limit = recentFilter === "seeds" ? 12 : 3;
+      const limit = recentFilter === "seeds" ? LIBRARY_PAGE_SIZE : 3;
       for (const seed of suggestedSeeds.slice(0, limit)) {
         items.push({
           id: `seed-${seed.id}`,
@@ -1499,8 +1565,11 @@ export const AgentWorkspace: React.FC<{
             `${a.title || ""} ${a.content_md || a.content || ""}`.toLowerCase().includes(qLower),
           )
         : recentArtifacts;
-      const limit = recentFilter === "artifacts" ? 12 : 3;
-      for (const art of matchingArts.slice(0, limit)) {
+      const artSlice =
+        recentFilter === "artifacts"
+          ? matchingArts.slice(libraryPage * LIBRARY_PAGE_SIZE, (libraryPage + 1) * LIBRARY_PAGE_SIZE)
+          : matchingArts.slice(0, 3);
+      for (const art of artSlice) {
         const k = (art.kind || art.type || "document").replace("_", " ");
         items.push({
           id: `art-${art.artifact_id || art.id}`,
@@ -1516,7 +1585,7 @@ export const AgentWorkspace: React.FC<{
     }
 
     if (recentFilter === "all" || recentFilter === "sources") {
-      const limit = recentFilter === "sources" ? 18 : 9;
+      const limit = recentFilter === "sources" ? LIBRARY_PAGE_SIZE : LIBRARY_PAGE_SIZE;
       for (const conv of archiveSources.slice(0, limit)) {
         const dateStr = conv.updated_at ? String(conv.updated_at).slice(0, 10) : "Imported";
         items.push({
@@ -1532,8 +1601,16 @@ export const AgentWorkspace: React.FC<{
       }
     }
 
-    return items.slice(0, recentFilter === "all" ? 9 : 18);
-  }, [recentArtifacts, archiveSources, suggestedSeeds, recentFilter, libraryQuery]);
+    return items.slice(0, LIBRARY_PAGE_SIZE);
+  }, [recentArtifacts, archiveSources, suggestedSeeds, recentFilter, libraryQuery, libraryPage]);
+
+  const activeLibraryTotal =
+    recentFilter === "seeds"
+      ? pendingSeedCount
+      : recentFilter === "artifacts"
+        ? recentArtifacts.length
+        : totalConversations;
+  const totalLibraryPages = Math.max(1, Math.ceil(activeLibraryTotal / LIBRARY_PAGE_SIZE));
 
   const hasCanvasContent = Boolean(canvasArtifact || canvasProposal || canvasSource);
   const pendingPermissionJobs = companionJobs.filter((j) => Boolean(j.pending_permission));
@@ -2234,6 +2311,56 @@ export const AgentWorkspace: React.FC<{
                   </div>
                 )}
 
+                {/* Personalized Conversation Starters from User's Own Upload */}
+                {personalizedStarters.length > 0 && !libraryQuery.trim() && (
+                  <section className="aw-starters-wrap" aria-label="Conversation starters from your upload">
+                    <div className="aw-starters-label">Pick up where you left off</div>
+                    <div className="aw-starters-grid">
+                      {personalizedStarters.map((st) => (
+                        <button
+                          key={st.id}
+                          type="button"
+                          className="aw-starter-chip"
+                          onClick={() => {
+                            if (st.source) {
+                              setAttachedConvs((prev) =>
+                                prev.some((c) => c.conversation_id === st.source!.conversation_id)
+                                  ? prev
+                                  : [...prev, st.source!],
+                              );
+                            }
+                            if (st.seed) {
+                              setFocusSeed({ seed_id: st.seed.id, title: st.seed.title });
+                              if (st.seed.conversation_id) {
+                                setAttachedConvs((prev) =>
+                                  prev.some((c) => c.conversation_id === st.seed!.conversation_id)
+                                    ? prev
+                                    : [
+                                        ...prev,
+                                        {
+                                          conversation_id: st.seed!.conversation_id!,
+                                          title: st.seed!.conversation_title || st.seed!.title,
+                                          platform: st.seed!.platform,
+                                        },
+                                      ],
+                                );
+                              }
+                            }
+                            setPrompt(st.prompt);
+                            textareaRef.current?.focus();
+                          }}
+                        >
+                          <span className="aw-starter-text">
+                            <span className="aw-starter-kicker">{st.kicker}</span>
+                            <span className="aw-starter-title">{st.title}</span>
+                          </span>
+                          <span className="aw-starter-arrow" aria-hidden="true">→</span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
                 {/* Searchable Full-Library & Suggested Seeds Gallery inside Workspace */}
                 <section className="aw-recent-section" aria-label="Your library and suggested seeds">
                   <div className="aw-recent-head">
@@ -2257,7 +2384,10 @@ export const AgentWorkspace: React.FC<{
                           key={f}
                           type="button"
                           className={`aw-recent-tab ${recentFilter === f ? "active" : ""}`}
-                          onClick={() => setRecentFilter(f)}
+                          onClick={() => {
+                            setRecentFilter(f);
+                            setLibraryPage(0);
+                          }}
                         >
                           {label}
                         </button>
@@ -2281,7 +2411,10 @@ export const AgentWorkspace: React.FC<{
                             : "Search your Library to add anything to this Workspace…"
                         }
                         value={libraryQuery}
-                        onChange={(e) => setLibraryQuery(e.target.value)}
+                        onChange={(e) => {
+                          setLibraryPage(0);
+                          setLibraryQuery(e.target.value);
+                        }}
                         aria-label="Search entire Library from Workspace"
                       />
                       {libraryQuery && (
@@ -2289,7 +2422,10 @@ export const AgentWorkspace: React.FC<{
                           type="button"
                           className="aw-lib-search-clear"
                           aria-label="Clear search"
-                          onClick={() => setLibraryQuery("")}
+                          onClick={() => {
+                            setLibraryPage(0);
+                            setLibraryQuery("");
+                          }}
                         >
                           ×
                         </button>
@@ -2312,6 +2448,7 @@ export const AgentWorkspace: React.FC<{
                       Searching your Library…
                     </div>
                   ) : recentCards.length > 0 ? (
+                    <>
                     <div className="aw-recent-grid">
                       {recentCards.map((card) => (
                         <article
@@ -2392,6 +2529,34 @@ export const AgentWorkspace: React.FC<{
                         </article>
                       ))}
                     </div>
+                    {totalLibraryPages > 1 && (
+                      <div className="aw-lib-pager" role="navigation" aria-label="Browse more cards">
+                        <span className="aw-lib-pager-info">
+                          Showing {(libraryPage * LIBRARY_PAGE_SIZE + 1).toLocaleString()}–
+                          {Math.min((libraryPage + 1) * LIBRARY_PAGE_SIZE, activeLibraryTotal).toLocaleString()} of{" "}
+                          {activeLibraryTotal.toLocaleString()} · Page {libraryPage + 1} of {totalLibraryPages}
+                        </span>
+                        <div className="aw-lib-pager-btns">
+                          <button
+                            type="button"
+                            className="aw-lib-action-btn"
+                            disabled={libraryPage <= 0 || librarySearching}
+                            onClick={() => setLibraryPage((p) => Math.max(0, p - 1))}
+                          >
+                            ← Prev 12
+                          </button>
+                          <button
+                            type="button"
+                            className="aw-lib-action-btn primary"
+                            disabled={libraryPage + 1 >= totalLibraryPages || librarySearching}
+                            onClick={() => setLibraryPage((p) => Math.min(totalLibraryPages - 1, p + 1))}
+                          >
+                            Next 12 →
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </>
                   ) : (
                     <div style={{ padding: "28px 16px", textAlign: "center", borderRadius: 12, border: "1px dashed var(--aw-border)", color: "var(--aw-text-muted)", fontSize: 13 }}>
                       {libraryQuery.trim()

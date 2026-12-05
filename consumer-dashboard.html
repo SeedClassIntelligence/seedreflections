@@ -17,8 +17,8 @@
   } catch (e) {}
 })();
 </script>
-<link id="seed-agent-workspace-css" rel="stylesheet" href="/assets/agent-workspace.css?v=20261205-4">
-<script defer src="/assets/agent-workspace.js?v=20261205-4"></script>
+<link id="seed-agent-workspace-css" rel="stylesheet" href="/assets/agent-workspace.css?v=20261205-5">
+<script defer src="/assets/agent-workspace.js?v=20261205-5"></script>
 <style>
 html.aw-booting .section:not(#section-workspace),
 html.aw-booting #section-workspace .section-head,
@@ -2144,7 +2144,7 @@ body {
   </a>
   <div class="app-primary-nav" role="navigation" aria-label="Primary navigation">
     <button class="app-primary-tab active" aria-current="page" data-primary="workspace" onclick="switchDashTab('workspace')"><span class="nav-glyph" aria-hidden="true">◫</span><span class="nav-label">Workspace</span></button>
-    <button class="app-primary-tab" data-primary="review" onclick="switchDashTab('review')"><span class="nav-glyph" aria-hidden="true">✓</span><span class="nav-label">Review</span></button>
+    <button class="app-primary-tab" data-primary="projects" onclick="switchDashTab('projects')"><span class="nav-glyph" aria-hidden="true">◩</span><span class="nav-label">Projects</span></button>
     <button class="app-primary-tab" data-primary="library" onclick="switchDashTab('map')"><span class="nav-glyph" aria-hidden="true">≡</span><span class="nav-label">Library</span></button>
     <button class="app-primary-tab" data-primary="overview" onclick="switchDashTab('overview')"><span class="nav-glyph" aria-hidden="true">⌁</span><span class="nav-label">Overview</span></button>
     <button class="app-primary-tab" data-primary="tools" onclick="openToolsManager()"><span class="nav-glyph" aria-hidden="true">⌘</span><span class="nav-label">Tools</span></button>
@@ -2187,9 +2187,10 @@ body {
 
 <div class="library-subnav" id="library-subnav" aria-label="Library views">
   <button class="library-view-tab" data-library="map" onclick="switchDashTab('map')">Conversations</button>
+  <button class="library-view-tab" data-library="review" onclick="switchDashTab('review')">Needs Review <span id="lib-review-badge" style="margin-left:4px;opacity:.85"></span></button>
   <button class="library-view-tab" data-library="browser" onclick="switchDashTab('browser')">Ideas & decisions</button>
-  <button class="library-view-tab" data-library="intake" onclick="switchDashTab('intake')">Sources</button>
   <button class="library-view-tab" data-library="artifacts" onclick="switchDashTab('artifacts')">Work artifacts</button>
+  <button class="library-view-tab" data-library="intake" onclick="switchDashTab('intake')">Sources & SeedBridge</button>
 </div>
 
 <!-- ── Compact Telemetry Status Strip (Immediate Viewport Access) ── -->
@@ -2339,6 +2340,55 @@ body {
     <div class="import-ledger">
       <div class="import-ledger-head"><div><strong>Import history</strong><div style="font-size:12px;color:var(--text-muted);margin-top:3px">Every source received, its coverage, and what entered the archive.</div></div><button class="btn btn-ghost btn-sm" onclick="loadImportLedger()">Refresh</button></div>
       <div id="import-ledger-body"><div style="padding:18px;color:var(--text-muted);font-size:12px">Loading import history…</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Projects: Living Initiatives & Auto-Discovered Clusters ──── -->
+<div class="section" id="section-projects" style="display:none">
+  <div class="journey-shell">
+    <div class="section-head" style="display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap">
+      <div>
+        <div class="journey-kicker">Projects</div>
+        <h2 class="journey-title" style="font-size:34px">Your living initiatives.</h2>
+        <p class="journey-copy">Organize scattered conversations, confirmed seeds, decisions, and saved documents into focused projects—or promote auto-discovered themes straight from your archive.</p>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-ghost btn-sm" onclick="loadProjectsSpace(true)">↻ Refresh themes</button>
+        <button class="btn btn-primary btn-sm" onclick="toggleInlineNewProjectForm(true)">＋ New Project</button>
+      </div>
+    </div>
+
+    <div id="projects-new-form" class="card" style="display:none;margin-bottom:20px">
+      <div class="card-header"><h3 aria-level="2">Create a Project</h3><button type="button" class="btn btn-ghost btn-sm" onclick="toggleInlineNewProjectForm(false)">Cancel</button></div>
+      <div class="card-body" style="display:grid;gap:10px">
+        <div style="display:grid;grid-template-columns:1fr 2fr;gap:10px">
+          <input id="proj-create-name" type="text" placeholder="Project name (e.g. Seed Signature, SRT-1)" style="background:var(--bg-elevated);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:9px 12px;font-size:13px">
+          <input id="proj-create-mission" type="text" placeholder="Goal or mission (optional)" style="background:var(--bg-elevated);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:9px 12px;font-size:13px">
+        </div>
+        <div style="display:flex;justify-content:flex-end">
+          <button type="button" class="btn btn-primary btn-sm" onclick="submitInlineNewProject()">Create Project</button>
+        </div>
+      </div>
+    </div>
+
+    <div style="margin-bottom:28px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+        <h3 style="font-size:15px;font-weight:700;margin:0">My Projects</h3>
+        <span id="projects-saved-count" style="font-size:12px;color:var(--text-muted)"></span>
+      </div>
+      <div id="projects-saved-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px"></div>
+    </div>
+
+    <div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:10px;flex-wrap:wrap">
+        <div>
+          <h3 style="font-size:15px;font-weight:700;margin:0">Suggested Projects from Your History</h3>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:2px">Automatically grouped from your imported conversations. Promote any theme into a permanent project or export its readable dossier in one click.</div>
+        </div>
+        <span id="projects-clusters-count" style="font-size:12px;color:var(--text-muted)"></span>
+      </div>
+      <div id="projects-clusters-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px"></div>
     </div>
   </div>
 </div>
@@ -3564,6 +3614,8 @@ async function loadCandidateQueue(preferId) {
     INBOX.items = data.candidates || []; INBOX.total = Number(data.total || 0); INBOX.facets = facets;
     var pending = Number((facets.statuses || {}).pending || 0);
     PENDING_CANDIDATE_COUNT = pending; if (ARCHIVE_TOTALS) ARCHIVE_TOTALS.pending = pending;
+    var libBadge = document.getElementById('lib-review-badge');
+    if (libBadge) libBadge.textContent = pending > 0 ? '(' + pending.toLocaleString() + ')' : '';
     renderInboxTabs(); renderInboxFilters(); renderInboxList();
     var keep = preferId || INBOX.selectedId;
     var target = INBOX.items.find(function(i){ return i.id === keep; }) || (inboxIsNarrow() ? null : INBOX.items[0]);
@@ -7689,14 +7741,16 @@ function switchDashTab(tabId) {
   if (tabId === 'library') tabId='map';
   if (tabId === 'garden') tabId='overview';
   if (tabId === 'intelligence') tabId='workspace';
-  var libraryViews=['intake','map','browser','artifacts'];
-  var primary=tabId==='review' ? 'review' : (libraryViews.indexOf(tabId)>=0 ? 'library' : (tabId==='overview' ? 'overview' : (tabId==='workspace' ? 'workspace' : (tabId==='tools' ? 'tools' : (tabId==='prompt' ? 'prompt' : 'settings')))));
+  var libraryViews=['intake','map','browser','artifacts','review'];
+  var primary=libraryViews.indexOf(tabId)>=0 ? 'library' : (tabId==='projects' ? 'projects' : (tabId==='overview' ? 'overview' : (tabId==='workspace' ? 'workspace' : (tabId==='tools' ? 'tools' : (tabId==='prompt' ? 'prompt' : 'settings')))));
   document.querySelectorAll('.app-primary-tab').forEach(function(tab){ tab.classList.toggle('active',tab.dataset.primary===primary); if(tab.dataset.primary===primary)tab.setAttribute('aria-current','page'); else tab.removeAttribute('aria-current'); });
-  var ph=document.getElementById('page-heading'); if(ph) ph.textContent=({workspace:'Workspace',review:'Review',map:'Library',intake:'Library: sources',browser:'Library: conversations',artifacts:'Library: artifacts',overview:'Overview',tools:'Tools',prompt:'Prompt Engine',account:'Settings'})[tabId]||'SeedReflections';
+  var ph=document.getElementById('page-heading'); if(ph) ph.textContent=({workspace:'Workspace',projects:'Projects',review:'Library: needs review',map:'Library',intake:'Library: sources',browser:'Library: ideas & decisions',artifacts:'Library: artifacts',overview:'Overview',tools:'Tools',prompt:'Prompt Engine',account:'Settings'})[tabId]||'SeedReflections';
   var librarySubnav=document.getElementById('library-subnav');
   librarySubnav.classList.toggle('visible',primary==='library');
   document.querySelectorAll('.library-view-tab').forEach(function(tab){ tab.classList.toggle('active',tab.dataset.library===tabId); if(tab.dataset.library===tabId)tab.setAttribute('aria-current','page'); else tab.removeAttribute('aria-current'); });
 
+  var projSec = document.getElementById('section-projects');
+  if (projSec) projSec.style.display = (tabId === 'projects') ? 'block' : 'none';
   document.getElementById('section-intake').style.display = (tabId === 'intake') ? 'block' : 'none';
   document.getElementById('section-map').style.display = (tabId === 'map') ? 'block' : 'none';
   document.getElementById('section-artifacts').style.display = (tabId === 'artifacts') ? 'block' : 'none';
@@ -7725,9 +7779,163 @@ function switchDashTab(tabId) {
   if (tabId === 'workspace') {
     setTimeout(function(){ renderLineageGraphSVG(); }, 50);
   }
+  if (tabId === 'projects') loadProjectsSpace();
   if (tabId === 'map') renderArchiveMap();
+  if (tabId === 'review') loadCandidateQueue();
   if (tabId === 'artifacts') loadArtifacts();
   if (tabId === 'tools') loadWorkspaceTools();
+}
+
+/* ── Living Projects Space & Auto-Discovered Clusters ─────────────── */
+function toggleInlineNewProjectForm(show) {
+  var box = document.getElementById('projects-new-form');
+  if (!box) return;
+  box.style.display = show ? 'block' : 'none';
+  if (show) {
+    var inp = document.getElementById('proj-create-name');
+    if (inp) inp.focus();
+  }
+}
+
+async function submitInlineNewProject(presetName, presetMission) {
+  var name = presetName != null ? String(presetName).trim() : String((document.getElementById('proj-create-name') || {}).value || '').trim();
+  var mission = presetMission != null ? String(presetMission).trim() : String((document.getElementById('proj-create-mission') || {}).value || '').trim();
+  if (!name) { showToast('Please enter a project name.'); return; }
+  try {
+    var resp = await productFetch('/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name, mission: mission })
+    });
+    var data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || data.detail || 'Could not create project');
+    if (document.getElementById('proj-create-name')) document.getElementById('proj-create-name').value = '';
+    if (document.getElementById('proj-create-mission')) document.getElementById('proj-create-mission').value = '';
+    toggleInlineNewProjectForm(false);
+    showToast('Project "' + name + '" created!');
+    await loadAllSeeds();
+    await loadProjectsSpace(true);
+  } catch (err) {
+    showToast(err.message || 'Could not create project.');
+  }
+}
+
+function openProjectInWorkspace(queryTerm) {
+  switchDashTab('workspace');
+  if (queryTerm && window.SeedAgentWorkspace && typeof window.SeedAgentWorkspace.searchLibrary === 'function') {
+    window.SeedAgentWorkspace.searchLibrary(queryTerm);
+  }
+}
+
+async function downloadProjectDossier(queryTerm, format) {
+  var fmt = format === 'md' ? 'md' : 'zip';
+  var qs = '?format=' + fmt + (queryTerm ? '&q=' + encodeURIComponent(queryTerm) : '');
+  showToast('Building readable dossier for "' + (queryTerm || 'project') + '"…');
+  await _triggerReadableDownload(
+    '/conversations/export' + qs,
+    'project-dossier.' + fmt,
+    'Downloaded readable project dossier.'
+  );
+}
+
+async function downloadSavedProjectContext(projectId, projectName) {
+  try {
+    var resp = await productFetch('/projects/' + encodeURIComponent(projectId) + '/context');
+    var data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || 'Could not load project context');
+    var blob = new Blob([data.markdown || ('# ' + projectName)], { type: 'text/markdown;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = (projectName || 'project').toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-context.md';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 10000);
+    showToast('Downloaded project brief (.md).');
+  } catch (err) {
+    showToast(err.message || 'Project brief unavailable.');
+  }
+}
+
+async function loadProjectsSpace() {
+  var savedGrid = document.getElementById('projects-saved-grid');
+  var clustersGrid = document.getElementById('projects-clusters-grid');
+  var savedCount = document.getElementById('projects-saved-count');
+  var clustersCount = document.getElementById('projects-clusters-count');
+  if (!savedGrid || !clustersGrid) return;
+
+  savedGrid.innerHTML = '<div style="padding:18px;color:var(--text-muted);font-size:13px">Loading your projects…</div>';
+  clustersGrid.innerHTML = '<div style="padding:18px;color:var(--text-muted);font-size:13px">Discovering project themes from your archive…</div>';
+
+  try {
+    var results = await Promise.all([
+      productFetch('/projects'),
+      productFetch('/projects/discover?limit=12')
+    ]);
+    var projData = results[0].ok ? await results[0].json() : { projects: [] };
+    var discData = results[1].ok ? await results[1].json() : { clusters: [] };
+    var saved = projData.projects || [];
+    var clusters = discData.clusters || [];
+
+    if (savedCount) savedCount.textContent = saved.length + ' saved project' + (saved.length === 1 ? '' : 's');
+    if (clustersCount) clustersCount.textContent = clusters.length + ' theme' + (clusters.length === 1 ? '' : 's') + ' detected across ' + Number(discData.total_conversations || 0).toLocaleString() + ' conversations';
+
+    if (!saved.length) {
+      savedGrid.innerHTML = '<div class="card" style="grid-column:1/-1"><div class="card-body" style="display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap"><div><strong>No saved projects yet.</strong><div style="font-size:12.5px;color:var(--text-muted);margin-top:4px">Create a project above or click <em>Create Project</em> on any suggested theme below to organize your work.</div></div><button type="button" class="btn btn-primary btn-sm" onclick="toggleInlineNewProjectForm(true)">＋ Create first project</button></div></div>';
+    } else {
+      savedGrid.innerHTML = saved.map(function(p) {
+        var pid = p.project_id || p.id || '';
+        var name = p.name || p.title || 'Untitled Project';
+        var mission = p.mission || 'Focused workspace initiative for linked seeds, decisions, and deliverables.';
+        return '<article class="card" style="display:flex;flex-direction:column;justify-content:space-between">' +
+          '<div class="card-body" style="display:flex;flex-direction:column;gap:8px">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">' +
+              '<span class="archive-platform">' + escHtml(p.stage || 'Active') + '</span>' +
+              '<span style="font-size:11.5px;color:var(--text-muted)">' + Number(p.seed_count || 0) + ' seeds</span>' +
+            '</div>' +
+            '<h4 style="margin:0;font-size:16px;font-weight:700">' + escHtml(name) + '</h4>' +
+            '<p style="margin:0;font-size:12.5px;color:var(--text-muted);line-height:1.5">' + escHtml(mission) + '</p>' +
+            '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;padding-top:10px;border-top:1px solid var(--border)">' +
+              '<button type="button" class="btn btn-primary btn-sm" onclick="openProjectInWorkspace(\'' + escHtml(name).replace(/'/g, "\\'") + '\')">Open in Workspace</button>' +
+              '<button type="button" class="btn btn-ghost btn-sm" onclick="downloadSavedProjectContext(\'' + escHtml(pid) + '\',\'' + escHtml(name).replace(/'/g, "\\'") + '\')">Brief (.md)</button>' +
+              '<button type="button" class="btn btn-ghost btn-sm" onclick="downloadProjectDossier(\'' + escHtml(name).replace(/'/g, "\\'") + '\',\'zip\')">Dossier (.zip)</button>' +
+            '</div>' +
+          '</div>' +
+        '</article>';
+      }).join('');
+    }
+
+    if (!clusters.length) {
+      clustersGrid.innerHTML = '<div class="card" style="grid-column:1/-1"><div class="card-body" style="font-size:13px;color:var(--text-muted)">Import a few conversations to automatically surface recurring project themes here.</div></div>';
+    } else {
+      clustersGrid.innerHTML = clusters.map(function(c) {
+        var safeName = escHtml(c.name || 'Theme');
+        var safeQuery = String(c.query || c.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        var safeMission = ('Grouped from ' + c.conversation_count + ' conversations (' + Number(c.message_count || 0).toLocaleString() + ' messages) matching "' + (c.query || c.name) + '".').replace(/'/g, "\\'");
+        var sampleHtml = (c.sample_conversations || []).slice(0, 3).map(function(s) {
+          return '<div style="font-size:12px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">· ' + escHtml(s.title) + '</div>';
+        }).join('');
+        return '<article class="card" style="display:flex;flex-direction:column;justify-content:space-between">' +
+          '<div class="card-body" style="display:flex;flex-direction:column;gap:8px">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">' +
+              '<span class="archive-platform">' + escHtml((c.platforms || ['archive']).join(' · ')) + '</span>' +
+              '<span style="font-size:11.5px;color:var(--text-muted)">' + Number(c.conversation_count || 0) + ' chats · ' + Number(c.message_count || 0).toLocaleString() + ' msgs</span>' +
+            '</div>' +
+            '<h4 style="margin:0;font-size:16px;font-weight:700">' + safeName + '</h4>' +
+            '<div style="display:flex;flex-direction:column;gap:3px">' + sampleHtml + '</div>' +
+            '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;padding-top:10px;border-top:1px solid var(--border)">' +
+              '<button type="button" class="btn btn-primary btn-sm" onclick="submitInlineNewProject(\'' + safeName.replace(/'/g, "\\'") + '\',\'' + safeMission + '\')">＋ Create Project</button>' +
+              '<button type="button" class="btn btn-ghost btn-sm" onclick="openProjectInWorkspace(\'' + safeQuery + '\')">Open in Workspace</button>' +
+              '<button type="button" class="btn btn-ghost btn-sm" onclick="downloadProjectDossier(\'' + safeQuery + '\',\'zip\')">Dossier (.zip)</button>' +
+            '</div>' +
+          '</div>' +
+        '</article>';
+      }).join('');
+    }
+  } catch (err) {
+    clustersGrid.innerHTML = '<div style="padding:18px;color:var(--red);font-size:13px">Could not load projects: ' + escHtml(err.message || '') + '</div>';
+  }
 }
 
 /* ── Optional selected-source local companion ─────────────────────── */
@@ -7965,13 +8173,13 @@ async function mountAgentWorkspaceIfAvailable() {
       var link = document.createElement('link');
       link.id = 'seed-agent-workspace-css';
       link.rel = 'stylesheet';
-      link.href = '/assets/agent-workspace.css?v=20261205-4';
+      link.href = '/assets/agent-workspace.css?v=20261205-5';
       document.head.appendChild(link);
     }
     await new Promise(function(resolve, reject) {
       if (window.SeedAgentWorkspace) { resolve(); return; }
       var script = document.createElement('script');
-      script.src = '/assets/agent-workspace.js?v=20261205-4';
+      script.src = '/assets/agent-workspace.js?v=20261205-5';
       script.onload = resolve;
       script.onerror = reject;
       document.body.appendChild(script);

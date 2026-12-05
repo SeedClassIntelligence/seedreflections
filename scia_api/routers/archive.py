@@ -1,7 +1,9 @@
 """Archive conversations, full-text search, async imports, sources, and overview."""
 from __future__ import annotations
 
+from collections import Counter
 import os
+import re
 import tempfile
 import threading
 from pathlib import Path
@@ -126,6 +128,125 @@ def get_conversation(
     if not found:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return found
+
+
+_CLUSTER_STOPWORDS = {
+    "about", "after", "again", "against", "almost", "along", "already", "also", "always", "another",
+    "archive", "around", "attached", "based", "because", "before", "being", "between", "build",
+    "building", "change", "chat", "claude", "chatgpt", "check", "code", "could", "create", "creating",
+    "conversation", "conversations", "current", "data", "detail", "detailed", "different", "document",
+    "draft", "email", "every", "everything", "exploring", "file", "files", "first", "follow", "from",
+    "gemini", "general", "getting", "going", "good", "great", "guide", "have", "having", "help",
+    "here", "history", "how", "idea", "ideas", "image", "import", "imported", "info", "information",
+    "into", "issue", "just", "keep", "know", "like", "line", "list", "little", "looking", "make",
+    "making", "many", "maybe", "message", "messages", "more", "most", "much", "need", "needs",
+    "next", "note", "notes", "only", "open", "other", "over", "overview", "page", "part", "please",
+    "plan", "planning", "post", "project", "question", "questions", "quick", "read", "reading",
+    "really", "request", "requesting", "review", "right", "same", "search", "section", "send",
+    "session", "setup", "should", "show", "simple", "site", "some", "something", "source", "start",
+    "starting", "step", "steps", "still", "strategy", "summary", "system", "take", "talk", "text",
+    "than", "that", "their", "them", "then", "there", "these", "they", "thing", "things", "think",
+    "this", "those", "thread", "through", "time", "title", "today", "together", "tool", "tools",
+    "topic", "turn", "under", "understand", "unnamed", "untitled", "update", "upload", "used",
+    "user", "using", "very", "want", "what", "when", "where", "which", "while", "will", "with",
+    "without", "work", "working", "would", "write", "writing", "your", "yourself",
+}
+
+
+def _discover_project_clusters(conversations: list[dict[str, Any]], max_clusters: int = 12) -> list[dict[str, Any]]:
+    """Deterministically group a user's conversations into meaningful thematic Project clusters."""
+    term_convs: dict[str, list[dict[str, Any]]] = {}
+    for conv in conversations:
+        title = str(conv.get("title") or "").strip()
+        if not title or re.fullmatch(r"conversation\s+\d+", title, flags=re.IGNORECASE):
+            continue
+        tokens = [
+            tok for tok in re.findall(r"[a-z0-9][a-z0-9\-]{2,}", title.lower())
+            if tok not in _CLUSTER_STOPWORDS and not tok.isdigit()
+        ]
+        seen_terms: set[str] = set()
+        # Prefer informative bigrams first, then strong single terms
+        for i in range(len(tokens) - 1):
+            bg = f"{tokens[i]} {tokens[i + 1]}"
+            if bg not in seen_terms:
+                seen_terms.add(bg)
+                term_convs.setdefault(bg, []).append(conv)
+        for tok in tokens:
+            if len(tok) >= 4 and tok not in seen_terms:
+                seen_terms.add(tok)
+                term_convs.setdefault(tok, []).append(conv)
+
+    # Score candidate themes: bigrams get a 1.6x boost so "seed signature" beats generic single words
+    scored: list[tuple[float, str, list[dict[str, Any]]]] = []
+    for term, matched in term_convs.items():
+        if len(matched) < 2:
+            continue
+        is_bigram = " " in term
+        score = len(matched) * (1.6 if is_bigram else 1.0)
+        scored.append((score, term, matched))
+    scored.sort(key=lambda x: (-x[0], -len(x[2]), x[1]))
+
+    clusters: list[dict[str, Any]] = []
+    claimed_ids: set[str] = set()
+    used_words: set[str] = set()
+
+    for _score, term, matched in scored:
+        if len(clusters) >= max_clusters:
+            break
+        term_words = set(term.split())
+        # Skip single-word clusters already represented by a stronger bigram
+        if len(term_words) == 1 and term in used_words:
+            continue
+        fresh = [c for c in matched if str(c.get("conversation_id") or c.get("id")) not in claimed_ids]
+        if len(fresh) < 2 and len(matched) < 3:
+            continue
+        chosen = fresh if len(fresh) >= 2 else matched
+        for c in chosen:
+            cid = str(c.get("conversation_id") or c.get("id") or "")
+            if cid:
+                claimed_ids.add(cid)
+        used_words.update(term_words)
+        pretty_name = " ".join(w.upper() if len(w) <= 4 and any(ch.isdigit() for ch in w) else w.title() for w in term.split())
+        platforms = sorted({str(c.get("platform") or c.get("source_provider") or "archive").lower() for c in matched})
+        msg_total = sum(int(c.get("message_count") or c.get("depth") or 0) for c in matched)
+        samples = [
+            {
+                "conversation_id": str(c.get("conversation_id") or c.get("id") or ""),
+                "title": str(c.get("title") or "Untitled"),
+                "platform": str(c.get("platform") or c.get("source_provider") or "archive"),
+                "message_count": int(c.get("message_count") or c.get("depth") or 0),
+                "preview": str(c.get("preview") or c.get("snippet") or "")[:160],
+            }
+            for c in matched[:4]
+        ]
+        clusters.append(
+            {
+                "slug": readable_export.safe_slug(term, fallback="project", max_len=48),
+                "name": pretty_name,
+                "query": term,
+                "conversation_count": len(matched),
+                "message_count": msg_total,
+                "platforms": platforms,
+                "sample_conversations": samples,
+            }
+        )
+    return clusters
+
+
+@router.get("/projects/discover")
+def discover_project_clusters(
+    limit: int = Query(default=12, ge=1, le=24),
+    session: SessionContext = Depends(require_authenticated),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Auto-discover thematic Project clusters from the authenticated workspace's conversation history."""
+    convs, total = archive_bridge.list_conversations(runtime, session.workspace_id, query="", limit=1000, offset=0)
+    clusters = _discover_project_clusters(convs, max_clusters=limit)
+    return {
+        "clusters": clusters,
+        "scanned_conversations": len(convs),
+        "total_conversations": total,
+    }
 
 
 @router.get("/overview")

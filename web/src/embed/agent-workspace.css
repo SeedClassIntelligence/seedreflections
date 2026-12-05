@@ -617,6 +617,108 @@
   background: rgba(63, 185, 80, 0.24);
 }
 
+/* Personalized Conversation Starters (derived from user's own uploaded threads & seeds) */
+.aw-starters-wrap {
+  width: 100%;
+  max-width: 920px;
+  margin-bottom: 22px;
+}
+
+.aw-starters-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--aw-text-muted);
+  margin-bottom: 8px;
+}
+
+.aw-starters-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 680px) {
+  .aw-starters-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.aw-starter-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--aw-border);
+  background: var(--aw-card);
+  color: var(--aw-text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, transform 0.12s ease, background 0.14s ease;
+}
+
+.aw-starter-chip:hover {
+  border-color: rgba(63, 185, 80, 0.45);
+  background: var(--aw-surface);
+  transform: translateY(-1px);
+}
+
+.aw-starter-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.aw-starter-kicker {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--aw-green);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.aw-starter-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--aw-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.aw-starter-arrow {
+  font-size: 13px;
+  color: var(--aw-text-muted);
+  flex-shrink: 0;
+}
+
+/* 12-Card Slider / Pager right beneath Workspace Library cards */
+.aw-lib-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--aw-border-subtle);
+}
+
+.aw-lib-pager-info {
+  font-size: 12px;
+  color: var(--aw-text-muted);
+}
+
+.aw-lib-pager-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .aw-doc-snippet {
   font-size: 10.5px;
   line-height: 1.38;

@@ -148,6 +148,13 @@ class ReviewAndLedgerBridgeTests(unittest.TestCase):
             ]
             self.assertIn("Seed Signature Verification Layer", all_titles)
 
+            # 6. Auto-discovered project clusters endpoint works cleanly and stays workspace-scoped
+            r_disc = client.get("/api/v2/projects/discover")
+            self.assertEqual(r_disc.status_code, 200, r_disc.text)
+            disc_data = r_disc.json()
+            self.assertIn("clusters", disc_data)
+            self.assertEqual(disc_data["total_conversations"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
