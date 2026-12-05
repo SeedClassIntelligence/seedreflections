@@ -36,6 +36,8 @@ def initialize():
           UNIQUE(workspace_id,platform,source_id));
         CREATE INDEX IF NOT EXISTS tenant_conversations_workspace
           ON tenant_conversations(workspace_id,updated_at);
+        CREATE INDEX IF NOT EXISTS tenant_conversations_list_cov
+          ON tenant_conversations(workspace_id,updated_at DESC,created_at DESC,id,import_id,source_id,platform,title,snippet,message_count,analysis_status);
         CREATE TABLE IF NOT EXISTS tenant_messages(
           id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, conversation_id TEXT NOT NULL,
           source_id TEXT, parent_source_id TEXT, ordinal INTEGER NOT NULL,
@@ -185,9 +187,9 @@ def list_conversations(workspace_id, query="", limit=500, offset=0):
             rows = db.execute(f"""SELECT DISTINCT {_TENANT_CONV_META_COLS_C} FROM tenant_conversations c LEFT JOIN tenant_messages m
               ON m.conversation_id=c.id AND m.workspace_id=c.workspace_id
               WHERE c.workspace_id=? AND (c.title LIKE ? OR m.content LIKE ?)
-              ORDER BY COALESCE(c.updated_at,c.created_at) DESC LIMIT ? OFFSET ?""", (workspace_id, like, like,limit,offset)).fetchall()
+              ORDER BY c.updated_at DESC, c.created_at DESC LIMIT ? OFFSET ?""", (workspace_id, like, like,limit,offset)).fetchall()
         else:
-            rows = db.execute(f"SELECT {_TENANT_CONV_META_COLS} FROM tenant_conversations WHERE workspace_id=? ORDER BY COALESCE(updated_at,created_at) DESC LIMIT ? OFFSET ?", (workspace_id,limit,offset)).fetchall()
+            rows = db.execute(f"SELECT {_TENANT_CONV_META_COLS} FROM tenant_conversations WHERE workspace_id=? ORDER BY updated_at DESC, created_at DESC LIMIT ? OFFSET ?", (workspace_id,limit,offset)).fetchall()
     return [dict(row) for row in rows]
 
 
