@@ -6,11 +6,13 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, Field
 
 import agent_tokens
 import companion_jobs
 import mcp_endpoint
-from scia_api.deps import AppRuntime, get_runtime
+from scia_api.deps import AppRuntime, SessionContext, get_runtime, require_authenticated, require_editor
+from scia_runtime import mcp_client
 
 router = APIRouter(tags=["mcp"])
 MCP_MAX_BODY_BYTES = 64 * 1024
@@ -154,3 +156,116 @@ async def mcp_post(request: Request, runtime: AppRuntime = Depends(get_runtime))
                     pass
 
     return JSONResponse(status_code=200, content=reply)
+
+
+class AddMcpServerBody(BaseModel):
+    name: str = Field(default="", max_length=80)
+    url: str = Field(default="", max_length=500)
+    token: str = Field(default="", max_length=4000)
+    preset_id: str = Field(default="", max_length=60)
+    category: str = Field(default="", max_length=40)
+    description: str = Field(default="", max_length=240)
+    test_connection: bool = Field(default=True)
+
+
+class UpdateMcpServerBody(BaseModel):
+    name: str | None = Field(default=None, max_length=80)
+    enabled: bool | None = None
+    token: str | None = Field(default=None, max_length=4000)
+    clear_token: bool = False
+
+
+@router.get("/api/v2/mcp/servers")
+def list_mcp_servers(
+    request: Request,
+    session: SessionContext = Depends(require_authenticated),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """List workspace-connected remote MCP tool servers plus the curated MCP Tool Catalog."""
+    origin = _resource_origin(request, runtime)
+    return {
+        "servers": mcp_client.list_servers(session.workspace_id),
+        "catalog": mcp_client.list_catalog(),
+        "mcp_endpoint_url": f"{origin}/mcp",
+    }
+
+
+@router.post("/api/v2/mcp/servers", status_code=201)
+def create_mcp_server(
+    body: AddMcpServerBody,
+    session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Connect a remote HTTPS MCP tool server to the authenticated workspace and discover its tools."""
+    try:
+        created = mcp_client.add_server(
+            session.workspace_id,
+            name=body.name,
+            url=body.url,
+            token=body.token,
+            preset_id=body.preset_id,
+            category=body.category,
+            description=body.description,
+            mode=runtime.mode,
+            test_connection=body.test_connection,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+    return {"server": created}
+
+
+@router.post("/api/v2/mcp/servers/{server_id}/discover")
+def discover_mcp_server_tools(
+    server_id: str,
+    session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Re-probe a connected MCP server live and refresh its discovered tools."""
+    try:
+        updated = mcp_client.refresh_server(session.workspace_id, server_id, mode=runtime.mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    if not updated:
+        raise HTTPException(status_code=404, detail="MCP tool server not found")
+    return {"server": updated}
+
+
+@router.patch("/api/v2/mcp/servers/{server_id}")
+def patch_mcp_server(
+    server_id: str,
+    body: UpdateMcpServerBody,
+    session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Rename, enable/pause, or rotate the encrypted Bearer token for a connected MCP server."""
+    try:
+        updated = mcp_client.update_server(
+            session.workspace_id,
+            server_id,
+            name=body.name,
+            enabled=body.enabled,
+            token=body.token,
+            clear_token=body.clear_token,
+            mode=runtime.mode,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+    if not updated:
+        raise HTTPException(status_code=404, detail="MCP tool server not found")
+    return {"server": updated}
+
+
+@router.delete("/api/v2/mcp/servers/{server_id}")
+def remove_mcp_server(
+    server_id: str,
+    session: SessionContext = Depends(require_editor),
+):
+    """Disconnect a remote MCP tool server and erase its encrypted workspace token."""
+    deleted = mcp_client.delete_server(session.workspace_id, server_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="MCP tool server not found")
+    return {"deleted": True, "id": server_id}

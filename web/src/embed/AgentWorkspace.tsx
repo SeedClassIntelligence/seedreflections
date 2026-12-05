@@ -1217,11 +1217,45 @@ export const AgentWorkspace: React.FC<{
     setToolsLoading(true);
     setToolsError(null);
     try {
-      const [toolsRes, intRes] = await Promise.allSettled([
+      const [mcpRes, toolsRes, intRes] = await Promise.allSettled([
+        apiJson<{
+          servers?: Array<{
+            id: string;
+            name: string;
+            url: string;
+            category?: string;
+            enabled?: boolean;
+            status?: string;
+            tool_count?: number;
+            last_error?: string;
+          }>;
+        }>("/api/v2/mcp/servers"),
         apiJson<{ tools?: Array<{ id?: string; tool_id?: string; name?: string; title?: string; description?: string; summary?: string; status?: string; connected?: boolean; configured?: boolean }> }>("/api/v2/tools"),
         apiJson<{ integrations?: Array<{ id?: string; name?: string; provider?: string; active?: boolean }> }>("/api/v2/integrations"),
       ]);
       const items: Array<{ id: string; name: string; description?: string; status?: string; connected?: boolean; configured?: boolean }> = [];
+      if (mcpRes.status === "fulfilled" && Array.isArray(mcpRes.value.servers)) {
+        for (const srv of mcpRes.value.servers) {
+          const isReady = Boolean(srv.enabled && srv.status === "connected");
+          const toolCount = Number(srv.tool_count || 0);
+          const statusText = !srv.enabled
+            ? "Paused"
+            : srv.status === "connected"
+              ? `MCP · ${toolCount} ${toolCount === 1 ? "tool" : "tools"}`
+              : srv.status === "needs_auth"
+                ? "Needs token"
+                : srv.status === "error"
+                  ? "Error"
+                  : "Configured";
+          items.push({
+            id: `mcp-${srv.id}`,
+            name: srv.name,
+            description: srv.last_error ? `${srv.url} — ${srv.last_error}` : `Remote MCP · ${srv.url}`,
+            status: statusText,
+            connected: isReady,
+          });
+        }
+      }
       if (toolsRes.status === "fulfilled" && Array.isArray(toolsRes.value.tools)) {
         for (const t of toolsRes.value.tools) {
           items.push({
@@ -3428,11 +3462,14 @@ export const AgentWorkspace: React.FC<{
               <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 280, overflowY: "auto", marginBottom: 14 }}>
                 {workspaceTools.map((tool) => {
                   const isConnected = Boolean(tool.connected || tool.status === "connected");
-                  const statusLabel = isConnected
-                    ? "Connected"
-                    : tool.configured === false
-                      ? "Needs setup"
-                      : tool.status || "Available";
+                  const statusLabel =
+                    tool.status && tool.status.startsWith("MCP")
+                      ? tool.status
+                      : isConnected
+                        ? "Connected"
+                        : tool.configured === false
+                          ? "Needs setup"
+                          : tool.status || "Available";
                   return (
                     <div
                       key={tool.id}

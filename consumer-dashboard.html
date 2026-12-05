@@ -17,8 +17,8 @@
   } catch (e) {}
 })();
 </script>
-<link id="seed-agent-workspace-css" rel="stylesheet" href="/assets/agent-workspace.css?v=20261205-6">
-<script defer src="/assets/agent-workspace.js?v=20261205-6"></script>
+<link id="seed-agent-workspace-css" rel="stylesheet" href="/assets/agent-workspace.css?v=20261205-7">
+<script defer src="/assets/agent-workspace.js?v=20261205-7"></script>
 <style>
 html.aw-booting .section:not(#section-workspace),
 html.aw-booting #section-workspace .section-head,
@@ -1175,6 +1175,22 @@ body::before{display:none}
 .review-queue{margin-bottom:14px}.review-only{display:none}.review-mode .review-only{display:block}.library-mode .review-only{display:none}
 .overview-summary{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin:4px 0 22px}.overview-stat{background:#fff;border:1px solid var(--border);border-radius:9px;padding:15px}.overview-stat strong{display:block;font-size:22px;letter-spacing:-.7px}.overview-stat span{display:block;font-size:12px;color:var(--text-muted);margin-top:4px;text-transform:uppercase;letter-spacing:.07em}.overview-stat button{border:0;background:none;color:#3fb950;padding:7px 0 0;font-size:12px;font-weight:700}.overview-lifecycle{grid-template-columns:1fr}.overview-lifecycle .card{min-height:250px}
 .tools-manager{width:min(900px,94vw);max-height:88vh;overflow:auto}.tools-manager-head{display:flex;justify-content:space-between;gap:24px;align-items:flex-start;padding-bottom:18px;border-bottom:1px solid var(--border)}.tools-manager-head h2{font:800 23px/1.2 'Inter',sans-serif;letter-spacing:-.6px;margin:5px 0}.tools-manager-head p{font-size:12px;color:var(--text-muted);margin:0;max-width:610px}.tools-policy{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:18px 0}.tools-policy>div{border:1px solid var(--border);border-radius:8px;padding:13px;background:#fafbfa}.tools-policy b{display:block;font-size:12px}.tools-policy span{display:block;color:var(--text-muted);font-size:12px;line-height:1.45;margin-top:4px}.tools-group-title{font-size:12px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#7d8983;margin:21px 0 9px}.tools-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.tool-card{border:1px solid var(--border);border-radius:9px;padding:14px;display:flex;gap:11px;background:#fff}.tool-mark{width:36px;height:36px;border-radius:8px;background:#123b2c;color:#fff;display:grid;place-items:center;font-size:12px;font-weight:850;flex:0 0 auto}.tool-card[data-tool="gmail"] .tool-mark{background:#c23a31}.tool-card[data-tool="google_drive"] .tool-mark,.tool-card[data-tool="google_calendar"] .tool-mark{background:#376fdd}.tool-info{flex:1;min-width:0}.tool-info b{font-size:12px}.tool-info p{font-size:12px;line-height:1.45;color:var(--text-muted);margin:4px 0 10px}.tool-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}.tool-state{font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#65716b}.tool-action{border:1px solid var(--border-bright);background:#fff;color:#3fb950;border-radius:6px;padding:6px 9px;font-size:12px;font-weight:750}.tool-action:disabled{color:#8b949e;background:#f5f7f6}.tool-action.danger{color:#a23f3f}.tools-error{display:none;margin-top:14px;border-left:3px solid var(--amber);background:#fff8ec;color:#76531f;padding:11px 13px;font-size:12px;line-height:1.45}
+.mcp-connect-box,.mcp-cli-box{margin-top:12px;border:1px solid var(--border);border-radius:10px;padding:16px;background:var(--surface, #161b22)}
+.mcp-form-grid{display:grid;grid-template-columns:1fr 1.4fr;gap:10px;margin-top:10px}
+.mcp-form-grid .mcp-full{grid-column:1 / -1}
+.mcp-input{width:100%;padding:9px 11px;border-radius:7px;border:1px solid var(--border);background:var(--bg-deep, #0d1117);color:var(--text, #e6edf3);font-size:13px}
+.mcp-input:focus{outline:none;border-color:#3fb950}
+.mcp-hint{font-size:12px;color:var(--text-muted);margin-top:6px;line-height:1.45}
+.mcp-tool-chips{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0 10px}
+.mcp-tool-chip{font-size:11px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;padding:2px 7px;border-radius:999px;border:1px solid var(--border);color:var(--text-secondary);background:rgba(63,185,80,.07)}
+.mcp-code-block{margin:10px 0 0;padding:12px;border-radius:8px;border:1px solid var(--border);background:#0d1117;color:#e6edf3;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-x:auto;white-space:pre}
+.mcp-tabs{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.mcp-tab{border:1px solid var(--border);background:transparent;color:var(--text-muted);border-radius:999px;padding:5px 11px;font-size:12px;font-weight:700;cursor:pointer}
+.mcp-tab.active{background:rgba(63,185,80,.14);border-color:rgba(63,185,80,.45);color:#3fb950}
+.mcp-status-connected{color:#3fb950!important}
+.mcp-status-needs_auth{color:#d29922!important}
+.mcp-status-error{color:#f85149!important}
+@media(max-width:720px){.mcp-form-grid{grid-template-columns:1fr}}
 @media(max-width:900px){body{padding-left:76px}.app-primary-nav{width:76px;padding:18px 10px}.app-primary-tab{justify-content:center;padding:12px}.app-primary-tab .nav-label,.nav-caption,.nav-divider{display:none}.library-subnav{left:76px;top:64px;width:180px;border:1px solid var(--border);box-shadow:0 12px 30px rgba(20,30,25,.1);padding:8px}.cockpit-shelf{width:250px;min-width:250px;max-width:250px}.platform-card{grid-template-columns:1fr}}
 @media(max-width:720px){body{padding-left:0;padding-bottom:66px}.navbar{padding:0 12px}.nav-brand{width:auto}.app-primary-nav{inset:auto 0 0 0;width:auto;height:64px;padding:7px 8px;flex-direction:row;border:0;border-top:1px solid var(--border);justify-content:space-around}.app-primary-tab{width:auto;min-width:62px;flex-direction:column;gap:3px;padding:6px 8px;font-size:12px}.app-primary-tab .nav-label{display:block}.library-subnav{position:fixed;left:8px;right:8px;top:auto;bottom:70px;width:auto}.section{padding:24px 14px}.cockpit-layout{display:block}.cockpit-shelf{width:100%;min-width:0;max-width:none;border-right:0;border-bottom:1px solid var(--border)}.platform-card{display:block}.platform-stats,.platform-bar{margin-top:14px}}
 @media(max-width:720px){.tools-grid,.tools-policy{grid-template-columns:1fr}.tools-manager{width:96vw;max-height:92vh}.tools-manager-head{padding-right:35px}.tools-manager-head h2{font-size:20px}}
@@ -7028,12 +7044,198 @@ function toolStateLabel(state) {
   return ({ready:'Ready',connected:'Connected',authorization_required:'Not connected',configuration_required:'Setup required',attention:'Needs attention'})[state] || String(state || 'Unavailable').replace(/_/g,' ');
 }
 
+var MCP_TOOLS_CATALOG = [];
+var MCP_ENDPOINT_URL = (location.origin || 'https://seedreflections.com') + '/mcp';
+var ACTIVE_CLI_TAB = 'mcp_json';
+
+function mcpStatusLabel(srv) {
+  if (!srv.enabled) return 'Paused';
+  if (srv.status === 'connected') return 'Connected · ' + (srv.tool_count || 0) + ' ' + ((srv.tool_count || 0) === 1 ? 'tool' : 'tools');
+  if (srv.status === 'needs_auth') return 'Needs token';
+  if (srv.status === 'error') return 'Connection error';
+  return 'Configured';
+}
+
+function selectMcpPreset(presetId) {
+  var preset = MCP_TOOLS_CATALOG.find(function(p){ return p.id === presetId; });
+  var nameEl = document.getElementById('mcp-connect-name');
+  var urlEl = document.getElementById('mcp-connect-url');
+  var presetEl = document.getElementById('mcp-connect-preset');
+  var hintEl = document.getElementById('mcp-connect-hint');
+  var tokenEl = document.getElementById('mcp-connect-token');
+  if (!nameEl || !urlEl) return;
+  if (preset) {
+    nameEl.value = preset.name;
+    urlEl.value = preset.url;
+    if (presetEl) presetEl.value = preset.id;
+    if (hintEl) hintEl.textContent = preset.auth_hint || 'Optional Bearer token (encrypted at rest per workspace).';
+  } else {
+    nameEl.value = '';
+    urlEl.value = 'https://';
+    if (presetEl) presetEl.value = '';
+    if (hintEl) hintEl.textContent = 'Connect any HTTPS Streamable HTTP MCP server. Private/internal IPs are blocked in hosted mode.';
+  }
+  var box = document.getElementById('mcp-connect-form-box');
+  if (box && box.scrollIntoView) box.scrollIntoView({behavior:'smooth', block:'nearest'});
+  if (preset && tokenEl) tokenEl.focus(); else nameEl.focus();
+}
+
+function getAgentSetupSnippet(tab) {
+  var endpoint = MCP_ENDPOINT_URL;
+  if (tab === 'cli') {
+    return [
+      '# 1. Check workspace & archive status from terminal',
+      'seedreflections status',
+      '',
+      '# 2. Search your SeedReflections Library from CLI',
+      'seedreflections search "your topic"',
+      '',
+      '# 3. Run an interactive terminal work session',
+      'seedreflections work',
+      '',
+      '# 4. Or expose your local SeedReflections archive as an MCP server',
+      'seedreflections mcp-serve'
+    ].join('\n');
+  }
+  if (tab === 'opencode') {
+    return JSON.stringify({
+      mcp: {
+        seedreflections: {
+          type: 'remote',
+          url: endpoint,
+          headers: { Authorization: 'Bearer YOUR_SEEDREFLECTIONS_AGENT_TOKEN' }
+        }
+      }
+    }, null, 2);
+  }
+  return JSON.stringify({
+    mcpServers: {
+      seedreflections: {
+        url: endpoint,
+        headers: { Authorization: 'Bearer YOUR_SEEDREFLECTIONS_AGENT_TOKEN' }
+      }
+    }
+  }, null, 2);
+}
+
+function switchAgentCliTab(tab) {
+  ACTIVE_CLI_TAB = tab;
+  document.querySelectorAll('.mcp-tab[data-cli-tab]').forEach(function(btn){
+    btn.classList.toggle('active', btn.getAttribute('data-cli-tab') === tab);
+  });
+  var pre = document.getElementById('mcp-cli-snippet');
+  if (pre) pre.textContent = getAgentSetupSnippet(tab);
+}
+
+async function copyAgentCliSnippet() {
+  var text = getAgentSetupSnippet(ACTIVE_CLI_TAB);
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast('Setup snippet copied to clipboard.');
+  } catch (e) {
+    showToast('Select and copy the setup block manually.');
+  }
+}
+
+async function submitMcpServerConnect(e) {
+  if (e && e.preventDefault) e.preventDefault();
+  var btn = document.getElementById('mcp-connect-submit');
+  var errBox = document.getElementById('mcp-connect-error');
+  var name = (document.getElementById('mcp-connect-name') || {}).value || '';
+  var url = (document.getElementById('mcp-connect-url') || {}).value || '';
+  var token = (document.getElementById('mcp-connect-token') || {}).value || '';
+  var presetId = (document.getElementById('mcp-connect-preset') || {}).value || '';
+  if (errBox) { errBox.style.display = 'none'; errBox.textContent = ''; }
+  if (!name.trim() || !url.trim()) {
+    if (errBox) { errBox.textContent = 'Enter both a tool name and an HTTPS MCP server URL.'; errBox.style.display = 'block'; }
+    return;
+  }
+  if (btn) { btn.disabled = true; btn.textContent = 'Connecting & discovering tools…'; }
+  try {
+    var resp = await productFetch('/mcp/servers', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ name: name.trim(), url: url.trim(), token: token.trim(), preset_id: presetId, test_connection: true })
+    });
+    var data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || data.error || 'Could not connect MCP server');
+    var srv = data.server || {};
+    if (srv.status === 'connected') {
+      showToast(srv.name + ' connected (' + (srv.tool_count || 0) + ' tools discovered).');
+    } else if (srv.status === 'needs_auth') {
+      showToast(srv.name + ' saved — add a valid Bearer token to unlock tools.');
+    } else {
+      showToast(srv.name + ' saved (' + (srv.last_error || srv.status || 'check URL') + ').');
+    }
+    await loadWorkspaceTools();
+  } catch (cause) {
+    if (errBox) { errBox.textContent = cause.message || 'Connection failed.'; errBox.style.display = 'block'; }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Connect & Discover Tools'; }
+  }
+}
+
+async function refreshMcpServer(serverId) {
+  try {
+    showToast('Discovering tools from MCP server…');
+    var resp = await productFetch('/mcp/servers/' + encodeURIComponent(serverId) + '/discover', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+    var data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || data.error || 'Discovery failed');
+    var srv = data.server || {};
+    showToast(srv.status === 'connected' ? ('Refreshed ' + srv.name + ': ' + (srv.tool_count || 0) + ' tools.') : (srv.last_error || 'Status: ' + srv.status));
+    await loadWorkspaceTools();
+  } catch (cause) {
+    showToast(cause.message || 'Could not refresh MCP server');
+  }
+}
+
+async function toggleMcpServer(serverId, nextEnabled) {
+  try {
+    var resp = await productFetch('/mcp/servers/' + encodeURIComponent(serverId), {
+      method: 'PATCH',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ enabled: Boolean(nextEnabled) })
+    });
+    var data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || data.error || 'Update failed');
+    showToast(nextEnabled ? 'Tool enabled for Workspace AI.' : 'Tool paused.');
+    await loadWorkspaceTools();
+  } catch (cause) {
+    showToast(cause.message || 'Could not update tool');
+  }
+}
+
+async function deleteMcpServer(serverId, serverName) {
+  if (!confirm('Disconnect "' + (serverName || 'this MCP tool') + '" and erase its encrypted token?')) return;
+  try {
+    var resp = await productFetch('/mcp/servers/' + encodeURIComponent(serverId), { method: 'DELETE' });
+    var data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || data.error || 'Delete failed');
+    showToast('MCP tool disconnected.');
+    await loadWorkspaceTools();
+  } catch (cause) {
+    showToast(cause.message || 'Could not disconnect MCP tool');
+  }
+}
+
 async function loadWorkspaceTools() {
   var content=document.getElementById('tools-manager-content'),error=document.getElementById('tools-manager-error');
   error.style.display='none'; content.innerHTML='<div class="empty-state"><div class="empty-title">Loading tools…</div></div>';
   try {
-    var response=await productFetch('/tools'),data=await response.json();
-    if (!response.ok) throw new Error(data.error || 'Tools are unavailable');
+    var settled = await Promise.allSettled([
+      productFetch('/tools').then(function(r){ return r.json().then(function(d){ return {ok:r.ok, data:d}; }); }),
+      productFetch('/mcp/servers').then(function(r){ return r.json().then(function(d){ return {ok:r.ok, data:d}; }); })
+    ]);
+    var toolsRes = settled[0].status === 'fulfilled' ? settled[0].value : {ok:false, data:{}};
+    var mcpRes = settled[1].status === 'fulfilled' ? settled[1].value : {ok:false, data:{}};
+    if (!toolsRes.ok && !mcpRes.ok) throw new Error((toolsRes.data && toolsRes.data.error) || 'Tools are unavailable');
+
+    var data = toolsRes.data || {};
+    var mcpData = mcpRes.data || {};
+    var mcpServers = mcpData.servers || [];
+    MCP_TOOLS_CATALOG = mcpData.catalog || [];
+    if (mcpData.mcp_endpoint_url) MCP_ENDPOINT_URL = mcpData.mcp_endpoint_url;
+
     var built=(data.tools||[]).filter(function(item){return item.category==='built_in'});
     var external=(data.tools||[]).filter(function(item){return item.category==='external'});
     function cards(items){return '<div class="tools-grid">'+items.map(function(tool){
@@ -7044,7 +7246,91 @@ async function loadWorkspaceTools() {
       else action='<button class="tool-action" onclick="connectWorkspaceTool(\''+escHtml(tool.id)+'\')">Connect</button>';
       return '<article class="tool-card" data-tool="'+escHtml(tool.id)+'"><div class="tool-mark">'+escHtml(toolMark(tool))+'</div><div class="tool-info"><b>'+escHtml(tool.name)+'</b><p>'+escHtml(tool.description)+'</p><div class="tool-foot"><span class="tool-state">'+escHtml(toolStateLabel(tool.state))+'</span>'+action+'</div></div></article>';
     }).join('')+'</div>';}
-    content.innerHTML='<div class="tools-group-title">Built into Seed Reflections</div>'+cards(built)+'<div class="tools-group-title">Available connections</div>'+cards(external);
+
+    // 1. Connected MCP Tool Servers
+    var connectedHtml = '';
+    if (mcpServers.length === 0) {
+      connectedHtml = '<div class="mcp-connect-box" style="margin-top:0"><div style="font-size:13px;color:var(--text-muted)">No external MCP tools connected yet. Pick a preset below (NotebookLM, Google Colab GPU, GitHub, Notion, Canva, Figma) or paste any HTTPS MCP server URL to unlock live tools inside your Workspace AI.</div></div>';
+    } else {
+      connectedHtml = '<div class="tools-grid">' + mcpServers.map(function(srv){
+        var statusCls = srv.enabled ? ('mcp-status-' + escHtml(srv.status || 'configured')) : '';
+        var chips = (srv.tools || []).slice(0, 8).map(function(t){
+          return '<span class="mcp-tool-chip">' + escHtml(t.name) + '</span>';
+        }).join('') + ((srv.tools || []).length > 8 ? '<span class="mcp-tool-chip">+' + ((srv.tools || []).length - 8) + ' more</span>' : '');
+        var errLine = srv.last_error ? '<p style="color:#d29922;margin:4px 0 6px">' + escHtml(srv.last_error) + '</p>' : '';
+        var tokenBadge = srv.has_token ? (' · Token ••••' + escHtml(srv.token_hint || '')) : '';
+        return '<article class="tool-card" data-mcp-id="' + escHtml(srv.id) + '">'
+          + '<div class="tool-mark">MCP</div>'
+          + '<div class="tool-info">'
+          + '<b>' + escHtml(srv.name) + '</b>'
+          + '<p style="word-break:break-all">' + escHtml(srv.url) + tokenBadge + '</p>'
+          + errLine
+          + (chips ? '<div class="mcp-tool-chips">' + chips + '</div>' : '')
+          + '<div class="tool-foot" style="flex-wrap:wrap">'
+          + '<span class="tool-state ' + statusCls + '">' + escHtml(mcpStatusLabel(srv)) + '</span>'
+          + '<div style="display:flex;gap:6px;flex-wrap:wrap">'
+          + '<button type="button" class="tool-action" onclick="refreshMcpServer(\'' + escHtml(srv.id) + '\')">Refresh</button>'
+          + '<button type="button" class="tool-action" onclick="toggleMcpServer(\'' + escHtml(srv.id) + '\',' + (!srv.enabled ? 'true' : 'false') + ')">' + (srv.enabled ? 'Pause' : 'Enable') + '</button>'
+          + '<button type="button" class="tool-action danger" onclick="deleteMcpServer(\'' + escHtml(srv.id) + '\')">Disconnect</button>'
+          + '</div></div></div></article>';
+      }).join('') + '</div>';
+    }
+
+    // 2. Connect MCP Form
+    var connectFormHtml = ''
+      + '<form class="mcp-connect-box" id="mcp-connect-form-box" onsubmit="submitMcpServerConnect(event)">'
+      + '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">'
+      + '<div><strong style="font-size:14px">Connect an MCP Tool Server</strong><div class="mcp-hint" id="mcp-connect-hint">Connect any Streamable HTTP MCP endpoint. Discovered tools become directly callable by your Workspace AI.</div></div>'
+      + '<button type="button" class="tool-action" onclick="selectMcpPreset(\'\')">+ Custom HTTPS URL</button>'
+      + '</div>'
+      + '<input type="hidden" id="mcp-connect-preset" value="">'
+      + '<div class="mcp-form-grid">'
+      + '<input class="mcp-input" id="mcp-connect-name" placeholder="Tool name (e.g. GitHub, NotebookLM, Google Colab GPU)" required maxlength="80">'
+      + '<input class="mcp-input" id="mcp-connect-url" placeholder="https://api.githubcopilot.com/mcp/" required maxlength="500">'
+      + '<input class="mcp-input mcp-full" id="mcp-connect-token" type="password" autocomplete="new-password" placeholder="Optional Bearer token (encrypted server-side per workspace; never shown again)">'
+      + '</div>'
+      + '<div id="mcp-connect-error" class="tools-error" style="display:none"></div>'
+      + '<div style="display:flex;justify-content:flex-end;margin-top:12px">'
+      + '<button type="submit" class="btn btn-primary btn-sm" id="mcp-connect-submit">Connect &amp; Discover Tools</button>'
+      + '</div></form>';
+
+    // 3. Curated MCP Tools Catalog
+    var catalogHtml = '<div class="tools-grid">' + MCP_TOOLS_CATALOG.map(function(p){
+      return '<article class="tool-card" data-preset="' + escHtml(p.id) + '">'
+        + '<div class="tool-mark" style="font-size:16px">' + escHtml(p.icon || '⚙') + '</div>'
+        + '<div class="tool-info">'
+        + '<b>' + escHtml(p.name) + ' <span style="font-weight:500;color:var(--text-muted);font-size:11px">· ' + escHtml(p.category) + '</span></b>'
+        + '<p>' + escHtml(p.description) + '</p>'
+        + '<div class="tool-foot">'
+        + '<span class="tool-state">Remote MCP</span>'
+        + '<button type="button" class="tool-action" onclick="selectMcpPreset(\'' + escHtml(p.id) + '\')">Use preset →</button>'
+        + '</div></div></article>';
+    }).join('') + '</div>';
+
+    // 4. Connect External Agents & CLI
+    var cliHtml = ''
+      + '<div class="mcp-cli-box">'
+      + '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">'
+      + '<div><strong style="font-size:14px">Connect External Agents &amp; SeedReflections CLI</strong>'
+      + '<div class="mcp-hint">Give OpenCode, Goose, Claude Code, Cursor, or Antigravity direct read/draft access to your SeedReflections archive via <code>' + escHtml(MCP_ENDPOINT_URL) + '</code>.</div></div>'
+      + '<div style="display:flex;gap:8px;flex-wrap:wrap">'
+      + '<button type="button" class="tool-action" onclick="copyAgentCliSnippet()">Copy snippet</button>'
+      + '<button type="button" class="btn btn-primary btn-sm" onclick="switchDashTab(\'account\')">Create Agent Token →</button>'
+      + '</div></div>'
+      + '<div class="mcp-tabs">'
+      + '<button type="button" class="mcp-tab' + (ACTIVE_CLI_TAB === 'mcp_json' ? ' active' : '') + '" data-cli-tab="mcp_json" onclick="switchAgentCliTab(\'mcp_json\')">Claude Code / Cursor / Antigravity</button>'
+      + '<button type="button" class="mcp-tab' + (ACTIVE_CLI_TAB === 'opencode' ? ' active' : '') + '" data-cli-tab="opencode" onclick="switchAgentCliTab(\'opencode\')">OpenCode / Goose</button>'
+      + '<button type="button" class="mcp-tab' + (ACTIVE_CLI_TAB === 'cli' ? ' active' : '') + '" data-cli-tab="cli" onclick="switchAgentCliTab(\'cli\')">SeedReflections CLI</button>'
+      + '</div>'
+      + '<pre class="mcp-code-block" id="mcp-cli-snippet">' + escHtml(getAgentSetupSnippet(ACTIVE_CLI_TAB)) + '</pre>'
+      + '</div>';
+
+    content.innerHTML = ''
+      + '<div class="tools-group-title">Connected MCP Tools</div>' + connectedHtml + connectFormHtml
+      + '<div class="tools-group-title">Tools Catalog (MCP Presets)</div>' + catalogHtml
+      + '<div class="tools-group-title">Connect External Agents &amp; CLI</div>' + cliHtml
+      + '<div class="tools-group-title">Built into Seed Reflections</div>' + cards(built)
+      + '<div class="tools-group-title">OAuth &amp; Cloud Connections</div>' + cards(external);
   } catch (cause) {
     content.innerHTML=''; error.textContent=cause.message || 'Tools are unavailable'; error.style.display='block';
   }
@@ -8173,13 +8459,13 @@ async function mountAgentWorkspaceIfAvailable() {
       var link = document.createElement('link');
       link.id = 'seed-agent-workspace-css';
       link.rel = 'stylesheet';
-      link.href = '/assets/agent-workspace.css?v=20261205-6';
+      link.href = '/assets/agent-workspace.css?v=20261205-7';
       document.head.appendChild(link);
     }
     await new Promise(function(resolve, reject) {
       if (window.SeedAgentWorkspace) { resolve(); return; }
       var script = document.createElement('script');
-      script.src = '/assets/agent-workspace.js?v=20261205-6';
+      script.src = '/assets/agent-workspace.js?v=20261205-7';
       script.onload = resolve;
       script.onerror = reject;
       document.body.appendChild(script);
