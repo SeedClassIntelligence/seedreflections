@@ -2356,6 +2356,7 @@ body {
       </div>
       <button class="btn btn-ghost" onclick="searchArchiveMap()">Search archive</button>
       <button class="btn btn-ghost" id="map-entire-archive-btn" onclick="mapEntireArchive()">Map entire archive</button>
+      <button class="btn btn-ghost" onclick="downloadReadableLibrary('zip')" title="Download an offline, searchable HTML &amp; Markdown copy of your conversations">Download readable (.zip)</button>
       <button class="btn btn-primary" onclick="switchDashTab('intake')">＋ Add history</button>
       <span id="archive-map-count" style="font-size:12px;color:var(--text-muted)"></span>
       <span id="archive-analysis-status" style="font-size:12px;color:var(--text-muted)"></span>
@@ -2708,7 +2709,7 @@ body {
   <div class="account-grid">
     <div class="card" style="grid-column:1/-1">
       <div class="card-header"><h3 aria-level="2">Data & portability</h3></div>
-      <div class="card-body"><p style="font-size:12px;color:var(--text-muted);margin-bottom:14px">Your archive remains portable. Download a complete backup, restore a verified workspace, or move a versioned interchange package between Seed Reflections installations.</p><div style="display:flex;flex-wrap:wrap;gap:8px"><button class="btn btn-ghost btn-sm" onclick="exportSeeds()">Export ideas JSON</button><button class="btn btn-ghost btn-sm" onclick="downloadArchiveBackup()">Download complete archive</button><button class="btn btn-ghost btn-sm" onclick="document.getElementById('restore-backup-input').click()">Restore complete archive</button><button class="btn btn-ghost btn-sm" onclick="openExportPackageModal()">Export package v2</button><button class="btn btn-ghost btn-sm" onclick="openImportPackageModal()">Import package v2</button></div><input id="restore-backup-input" type="file" accept=".zip,application/zip" hidden onchange="restoreArchiveBackup(event)" aria-label="Restore ideas backup file"><div id="restore-preview-panel" style="margin-top:14px"></div></div>
+      <div class="card-body"><p style="font-size:12px;color:var(--text-muted);margin-bottom:14px">Your archive belongs to you in human-readable formats—never locked inside raw JSON. Download an offline readable library (HTML + Markdown), a single Markdown book, or a machine-restorable archive backup.</p><div style="display:flex;flex-wrap:wrap;gap:8px"><button class="btn btn-primary btn-sm" onclick="downloadReadableLibrary('zip')">Download readable library (HTML + Markdown)</button><button class="btn btn-ghost btn-sm" onclick="downloadReadableLibrary('md')">Download readable book (.md)</button><button class="btn btn-ghost btn-sm" onclick="exportSeeds()">Export ideas JSON</button><button class="btn btn-ghost btn-sm" onclick="downloadArchiveBackup()">Download complete archive</button><button class="btn btn-ghost btn-sm" onclick="document.getElementById('restore-backup-input').click()">Restore complete archive</button><button class="btn btn-ghost btn-sm" onclick="openExportPackageModal()">Export package v2</button><button class="btn btn-ghost btn-sm" onclick="openImportPackageModal()">Import package v2</button></div><input id="restore-backup-input" type="file" accept=".zip,application/zip" hidden onchange="restoreArchiveBackup(event)" aria-label="Restore ideas backup file"><div id="restore-preview-panel" style="margin-top:14px"></div></div>
     </div>
     
     <!-- Column 1: Usage Tracker -->
@@ -5687,7 +5688,9 @@ async function openArchiveConversation(conversationId, focusMessageId) {
     html += '<button class="btn btn-primary" onclick="activateArchiveWork(\'continue\')">▶ Continue</button>';
     html += '<button class="btn btn-ghost" onclick="activateArchiveWork(\'plan\')">🧭 Plan</button>';
     html += '<button class="btn btn-ghost" onclick="activateArchiveWork(\'explore\')">✦ Explore</button>';
-    html += '<button class="btn btn-ghost" onclick="analyzeArchiveConversation(\'' + escHtml(conversationId) + '\')">🌱 Map Ideas</button></div>';
+    html += '<button class="btn btn-ghost" onclick="analyzeArchiveConversation(\'' + escHtml(conversationId) + '\')">🌱 Map Ideas</button>';
+    html += '<button class="btn btn-ghost" onclick="downloadReadableConversation(\'' + escHtml(conversationId) + '\', \'html\')" title="Download a clean offline HTML page you can read or Print to PDF">Download HTML / PDF</button>';
+    html += '<button class="btn btn-ghost" onclick="downloadReadableConversation(\'' + escHtml(conversationId) + '\', \'md\')" title="Download plain-text Markdown">Download Markdown</button></div>';
     if (panel) panel.innerHTML = html;
     if (focusMessageId && panel) {
       var hit = Array.prototype.find.call(panel.querySelectorAll('.archive-message'), function(el){ return el.getAttribute('data-message-id') === String(focusMessageId); });
@@ -5696,6 +5699,65 @@ async function openArchiveConversation(conversationId, focusMessageId) {
   } catch (error) {
     if (panel) panel.innerHTML = '<div class="archive-detail-empty">The source conversation could not be opened.</div>';
   }
+}
+
+async function _triggerReadableDownload(apiPath, fallbackFilename, successMessage) {
+  try {
+    var response = await productFetch(apiPath, { credentials: 'same-origin' });
+    if (response.status === 401) {
+      clearStaleSessionAndRedirect(true);
+      return;
+    }
+    if (!response.ok) {
+      var errText = '';
+      try { var errObj = await response.json(); errText = errObj.detail || errObj.error || ''; } catch (e) {}
+      throw new Error(errText || 'Export failed');
+    }
+    var disp = response.headers.get('content-disposition') || '';
+    var match = /filename="([^"]+)"/i.exec(disp);
+    var filename = (match && match[1]) || fallbackFilename;
+    var blob = await response.blob();
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function() { URL.revokeObjectURL(url); }, 10000);
+    showToast(successMessage || ('Downloaded ' + filename));
+  } catch (error) {
+    showToast(error.message || 'Could not generate readable export.');
+  }
+}
+
+async function downloadReadableConversation(conversationId, format) {
+  var fmt = format === 'md' ? 'md' : 'html';
+  showToast(fmt === 'md' ? 'Preparing Markdown export…' : 'Preparing readable HTML export…');
+  var fallback = 'conversation.' + fmt;
+  var msg = fmt === 'md'
+    ? 'Downloaded clean Markdown file.'
+    : 'Downloaded readable HTML — open it in your browser or Print to Save as PDF.';
+  await _triggerReadableDownload(
+    '/conversations/' + encodeURIComponent(conversationId) + '/export?format=' + fmt,
+    fallback,
+    msg
+  );
+}
+
+async function downloadReadableLibrary(format) {
+  var fmt = format === 'md' ? 'md' : 'zip';
+  var searchInput = document.getElementById('archive-map-search');
+  var q = (searchInput && document.getElementById('section-map') && document.getElementById('section-map').style.display !== 'none')
+    ? searchInput.value.trim()
+    : '';
+  showToast(fmt === 'md' ? 'Building your readable Markdown book…' : 'Building your offline readable library (.zip)…');
+  var qs = '?format=' + fmt + (q ? '&q=' + encodeURIComponent(q) : '');
+  var fallback = fmt === 'md' ? 'seedreflections-readable-library.md' : 'seedreflections-readable-library.zip';
+  var msg = fmt === 'md'
+    ? 'Downloaded readable Markdown book of your Library.'
+    : 'Downloaded readable Library (.zip) — unzip and double-click index.html to read offline.';
+  await _triggerReadableDownload('/conversations/export' + qs, fallback, msg);
 }
 
 function activateArchiveWork(mode) {

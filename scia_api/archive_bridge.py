@@ -121,6 +121,62 @@ def get_conversation(
     return _normalize_legacy_conversation(raw)
 
 
+def iter_conversations_with_messages(
+    runtime: AppRuntime,
+    workspace_id: str,
+    *,
+    query: str = "",
+    batch_size: int = 250,
+):
+    """Yield `(conversation_meta, messages)` across all matching conversations in bounded batches."""
+    seen: set[str] = set()
+
+    # 1. Primary UnifiedArchiveRepository
+    offset = 0
+    while True:
+        batch = runtime.repo.list_conversations(workspace_id, query=query, limit=batch_size, offset=offset)
+        if not batch:
+            break
+        for item in batch:
+            cid = str(item.get("conversation_id") or item.get("id") or "")
+            if not cid or cid in seen:
+                continue
+            seen.add(cid)
+            detail = runtime.repo.get_conversation(workspace_id, cid)
+            if detail:
+                yield detail, list(detail.get("messages") or [])
+        if len(batch) < batch_size:
+            break
+        offset += len(batch)
+
+    if not runtime.legacy_data_bridge:
+        return
+
+    # 2. Legacy archive_store / tenant_archive_store
+    offset = 0
+    while True:
+        try:
+            if workspace_id == "local":
+                batch = archive_store.list_conversations(query, limit=batch_size, offset=offset)
+            else:
+                batch = tenant_archive_store.list_conversations(workspace_id, query, limit=batch_size, offset=offset)
+        except Exception:
+            break
+        if not batch:
+            break
+        for raw in batch:
+            cid = str(raw.get("conversation_id") or raw.get("id") or "")
+            if not cid or cid in seen:
+                continue
+            seen.add(cid)
+            detail = get_conversation(runtime, workspace_id, cid)
+            if detail:
+                yield detail, list(detail.get("messages") or [])
+        if len(batch) < batch_size:
+            break
+        offset += len(batch)
+
+
 def normalize_artifact(art: dict[str, Any]) -> dict[str, Any]:
     """Ensure every artifact carries both v2 (`kind`, `content_md`) and dashboard (`type`, `content`) keys."""
     out = dict(art)

@@ -8,11 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 
 import archive_store
 import tenant_archive_store
-from scia_api import archive_bridge
+from scia_api import archive_bridge, readable_export
 from scia_api.deps import AppRuntime, SessionContext, get_runtime, require_authenticated, require_editor
 
 router = APIRouter(prefix="/api/v2", tags=["archive"])
@@ -46,6 +46,74 @@ def list_conversations(
         "offset": offset,
         "has_more": (offset + len(items)) < total,
     }
+
+
+def _stream_and_cleanup_file(path: Path, chunk_size: int = 256 * 1024):
+    try:
+        with path.open("rb") as fh:
+            while True:
+                chunk = fh.read(chunk_size)
+                if not chunk:
+                    break
+                yield chunk
+    finally:
+        path.unlink(missing_ok=True)
+
+
+@router.get("/conversations/export")
+def export_readable_library(
+    format: str = Query(default="zip", pattern="^(zip|md)$"),
+    q: str = Query(default="", max_length=300),
+    session: SessionContext = Depends(require_authenticated),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Export matching workspace conversations as a human-readable offline HTML+Markdown ZIP or Markdown book."""
+    convs_iter = archive_bridge.iter_conversations_with_messages(runtime, session.workspace_id, query=q)
+    slug_suffix = f"-{readable_export.safe_slug(q, fallback='filtered', max_len=32)}" if q.strip() else ""
+    if format == "md":
+        out_path = readable_export.build_readable_library_markdown_file(convs_iter, query=q.strip())
+        filename = f"seedreflections-readable-library{slug_suffix}.md"
+        return StreamingResponse(
+            _stream_and_cleanup_file(out_path),
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    out_path = readable_export.build_readable_library_zip(convs_iter, query=q.strip())
+    filename = f"seedreflections-readable-library{slug_suffix}.zip"
+    return StreamingResponse(
+        _stream_and_cleanup_file(out_path),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/conversations/{conversation_id}/export")
+def export_readable_conversation(
+    conversation_id: str,
+    format: str = Query(default="html", pattern="^(html|md)$"),
+    session: SessionContext = Depends(require_authenticated),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Export a single conversation as standalone printable HTML (Save as PDF) or clean Markdown."""
+    found = archive_bridge.get_conversation(runtime, session.workspace_id, conversation_id)
+    if not found:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    conv = found.get("conversation") if isinstance(found.get("conversation"), dict) else found
+    messages = list(found.get("messages") or [])
+    slug = readable_export.safe_slug(str(conv.get("title") or ""), fallback="conversation")
+    if format == "md":
+        content = readable_export.render_conversation_markdown(conv, messages)
+        return Response(
+            content=content.encode("utf-8"),
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{slug}.md"'},
+        )
+    content = readable_export.render_conversation_html(conv, messages)
+    return Response(
+        content=content.encode("utf-8"),
+        media_type="text/html; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{slug}.html"'},
+    )
 
 
 @router.get("/conversations/{conversation_id}")
