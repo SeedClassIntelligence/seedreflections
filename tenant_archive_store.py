@@ -167,17 +167,27 @@ def usage(workspace_id):
         }
 
 
+_TENANT_CONV_META_COLS = (
+    "id, workspace_id, import_id, source_id, platform, title, snippet, "
+    "created_at, updated_at, message_count, analysis_status"
+)
+_TENANT_CONV_META_COLS_C = (
+    "c.id, c.workspace_id, c.import_id, c.source_id, c.platform, c.title, c.snippet, "
+    "c.created_at, c.updated_at, c.message_count, c.analysis_status"
+)
+
+
 def list_conversations(workspace_id, query="", limit=500, offset=0):
     initialize()
     with _connect() as db:
         if query.strip():
             like = f"%{query.strip()}%"
-            rows = db.execute("""SELECT DISTINCT c.* FROM tenant_conversations c LEFT JOIN tenant_messages m
+            rows = db.execute(f"""SELECT DISTINCT {_TENANT_CONV_META_COLS_C} FROM tenant_conversations c LEFT JOIN tenant_messages m
               ON m.conversation_id=c.id AND m.workspace_id=c.workspace_id
               WHERE c.workspace_id=? AND (c.title LIKE ? OR m.content LIKE ?)
               ORDER BY COALESCE(c.updated_at,c.created_at) DESC LIMIT ? OFFSET ?""", (workspace_id, like, like,limit,offset)).fetchall()
         else:
-            rows = db.execute("SELECT * FROM tenant_conversations WHERE workspace_id=? ORDER BY COALESCE(updated_at,created_at) DESC LIMIT ? OFFSET ?", (workspace_id,limit,offset)).fetchall()
+            rows = db.execute(f"SELECT {_TENANT_CONV_META_COLS} FROM tenant_conversations WHERE workspace_id=? ORDER BY COALESCE(updated_at,created_at) DESC LIMIT ? OFFSET ?", (workspace_id,limit,offset)).fetchall()
     return [dict(row) for row in rows]
 
 
@@ -195,7 +205,7 @@ def count_conversations(workspace_id,query=""):
 def get_conversation(workspace_id, conversation_id):
     initialize()
     with _connect() as db:
-        row = db.execute("SELECT * FROM tenant_conversations WHERE id=? AND workspace_id=?", (conversation_id, workspace_id)).fetchone()
+        row = db.execute(f"SELECT {_TENANT_CONV_META_COLS} FROM tenant_conversations WHERE id=? AND workspace_id=?", (conversation_id, workspace_id)).fetchone()
         if not row:
             return None
         messages = db.execute("SELECT * FROM tenant_messages WHERE conversation_id=? AND workspace_id=? ORDER BY ordinal", (conversation_id, workspace_id)).fetchall()

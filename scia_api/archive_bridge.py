@@ -59,12 +59,29 @@ def list_conversations(
 
     # Merge legacy conversations imported via SeedBridge, Upload export, Paste, or Web fetch.
     try:
+        if primary_total == 0:
+            if workspace_id == "local":
+                legacy_items = archive_store.list_conversations(query, limit=limit, offset=offset)
+                legacy_total = archive_store.count_conversations(query)
+            else:
+                legacy_items = tenant_archive_store.list_conversations(
+                    workspace_id, query, limit=limit, offset=offset
+                )
+                legacy_total = tenant_archive_store.count_conversations(workspace_id, query)
+            out: list[dict[str, Any]] = []
+            for raw in legacy_items:
+                norm = _normalize_legacy_conversation(raw)
+                norm.pop("messages", None)
+                out.append(norm)
+            return out, max(len(out), int(legacy_total or 0))
+
+        fetch_cap = min(2000, max(limit + offset, 50))
         if workspace_id == "local":
-            legacy_items = archive_store.list_conversations(query, limit=max(limit + offset, 500), offset=0)
+            legacy_items = archive_store.list_conversations(query, limit=fetch_cap, offset=0)
             legacy_total = archive_store.count_conversations(query)
         else:
             legacy_items = tenant_archive_store.list_conversations(
-                workspace_id, query, limit=max(limit + offset, 500), offset=0
+                workspace_id, query, limit=fetch_cap, offset=0
             )
             legacy_total = tenant_archive_store.count_conversations(workspace_id, query)
     except Exception:

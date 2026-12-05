@@ -550,9 +550,12 @@ def list_conversations(query="", limit=500, offset=0):
     limit = max(1, min(int(limit), 2000))
     where, params = _search_filter(query)
     with _connect() as db:
-        rows = db.execute(f"SELECT c.* FROM conversations c WHERE {where} "
-                          "ORDER BY COALESCE(c.updated_at,c.created_at) DESC LIMIT ? OFFSET ?",
-                          (*params, limit, offset)).fetchall()
+        rows = db.execute(
+            f"SELECT c.id, c.source_id, c.title, c.snippet, c.created_at, c.updated_at, "
+            f"c.message_count, c.platform, c.import_id FROM conversations c WHERE {where} "
+            "ORDER BY COALESCE(c.updated_at,c.created_at) DESC LIMIT ? OFFSET ?",
+            (*params, limit, offset),
+        ).fetchall()
     return [{"id": row["id"], "source_id": row["source_id"], "title": row["title"],
              "snippet": row["snippet"], "created_at": row["created_at"] or "—",
              "depth": row["message_count"], "platform": row["platform"], "import_id": row["import_id"]}

@@ -327,7 +327,6 @@ export const AgentWorkspace: React.FC<{
   const [workspaceTools, setWorkspaceTools] = useState<
     Array<{ id: string; name: string; description?: string; status?: string; connected?: boolean; configured?: boolean }>
   >([]);
-  const [exportingReadable, setExportingReadable] = useState(false);
 
   // Archive sources, suggested seeds, live Library search & inline import banner
   const [archiveSources, setArchiveSources] = useState<AttachedConversation[]>([]);
@@ -1169,49 +1168,6 @@ export const AgentWorkspace: React.FC<{
     }
   };
 
-  const downloadReadableExport = async () => {
-    setExportingReadable(true);
-    try {
-      const resp = await fetch("/api/v2/conversations/export?format=zip", {
-        headers: authHeaders(),
-        credentials: "same-origin",
-      });
-      if (!resp.ok) {
-        const errText = await resp.text();
-        let detail = "";
-        try {
-          const parsed = JSON.parse(errText) as { detail?: string; error?: string };
-          detail = parsed.detail || parsed.error || "";
-        } catch {}
-        throw new Error(detail || `Export failed (HTTP ${resp.status})`);
-      }
-      const disp = resp.headers.get("content-disposition") || "";
-      const m = /filename="([^"]+)"/i.exec(disp);
-      const filename = (m && m[1]) || "seedreflections-readable-library.zip";
-      const blob = await resp.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 10000);
-    } catch (err) {
-      setTurns((prev) => [
-        ...prev,
-        {
-          id: `exp-err-${Date.now()}`,
-          role: "assistant",
-          content: "",
-          error: `Could not download readable export: ${(err as Error).message}`,
-        },
-      ]);
-    } finally {
-      setExportingReadable(false);
-    }
-  };
-
   const openInlineToolsModal = async () => {
     setToolsModalOpen(true);
     setToolsLoading(true);
@@ -1781,7 +1737,7 @@ export const AgentWorkspace: React.FC<{
   const runtimeLabel = runnerId === "builtin" ? "Built-in" : runnerId === "opencode" ? "OpenCode" : "Goose";
   const scopeLabel =
     scope === "read_only" ? "Read-only" : scope === "draft_and_propose" ? "Draft & Propose" : "Project Sandbox";
-  const shortModelLabel = `${billed === "platform" ? "SeedReflections AI" : "My Account"} · ${model}`;
+  const shortModelLabel = model || "qwen2.5:7b";
 
   // Reusable clean composer (rendered centered in Hero state, pinned at bottom during active thread)
   const renderComposer = (isHero: boolean) => (
@@ -1898,20 +1854,23 @@ export const AgentWorkspace: React.FC<{
               }
             }}
           />
-          <button
-            type="button"
-            className="aw-icon-btn"
-            title="Upload any document, export, image, or audio file"
-            disabled={uploadingFile}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            {uploadingFile ? "…" : "+"}
-          </button>
+          {!isHero && (
+            <button
+              type="button"
+              className="aw-icon-btn"
+              title="Upload any document, export, image, or audio file"
+              disabled={uploadingFile}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              {uploadingFile ? "…" : "+"}
+            </button>
+          )}
 
           <button
             type="button"
             className={`aw-icon-btn ${openPopover === "sources" ? "open" : ""}`}
-            title="Mention an imported conversation or SeedBridge source"
+            title="Mention (@) an imported conversation or SeedBridge source"
+            aria-label="Mention a source"
             data-aw-pop-trigger="sources"
             onClick={() => {
               void loadSourcesAndArtifacts();
@@ -1921,33 +1880,19 @@ export const AgentWorkspace: React.FC<{
             @
           </button>
 
-          <button
-            type="button"
-            className="aw-icon-btn"
-            title="Paste notes, transcript, or external idea"
-            onClick={() => setPasteOpen(true)}
-          >
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M5.5 2.5h5a1 1 0 0 1 1 1v1h-7v-1a1 1 0 0 1 1-1Z" />
-              <path d="M4.5 3.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1h-1" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            className={`aw-icon-btn ${recordingVoice ? "recording" : ""}`}
-            title={recordingVoice ? "Stop recording & transcribe" : "Record a voice note (Voice-to-Seed)"}
-            aria-label={recordingVoice ? "Stop voice recording" : "Record voice note"}
-            disabled={transcribingVoice}
-            onClick={() => void toggleVoiceRecording()}
-          >
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="5.5" y="1.75" width="5" height="8" rx="2.5" />
-              <path d="M3.25 7.75a4.75 4.75 0 0 0 9.5 0" />
-              <path d="M8 12.5v2" />
-              <path d="M5.75 14.5h4.5" />
-            </svg>
-          </button>
+          {!isHero && (
+            <button
+              type="button"
+              className="aw-icon-btn"
+              title="Paste notes, transcript, or external idea"
+              onClick={() => setPasteOpen(true)}
+            >
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M5.5 2.5h5a1 1 0 0 1 1 1v1h-7v-1a1 1 0 0 1 1-1Z" />
+                <path d="M4.5 3.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1h-1" />
+              </svg>
+            </button>
+          )}
 
           <button
             type="button"
@@ -2151,20 +2096,24 @@ export const AgentWorkspace: React.FC<{
         </div>
 
         <div className="aw-composer-right">
-          <button
-            type="button"
-            className={`aw-ctrl-pill ${openPopover === "runtime" ? "open" : ""}`}
-            data-aw-pop-trigger="runtime"
-            onClick={() => setOpenPopover((p) => (p === "runtime" ? null : "runtime"))}
-          >
-            <span>{runtimeLabel}</span>
-            <span style={{ opacity: 0.55 }}>▾</span>
-          </button>
+          {(companionEnabled || runnerId !== "builtin") && (
+            <button
+              type="button"
+              className={`aw-ctrl-pill ${openPopover === "runtime" ? "open" : ""}`}
+              data-aw-pop-trigger="runtime"
+              title="Execution runtime (Built-in / OpenCode / Goose)"
+              onClick={() => setOpenPopover((p) => (p === "runtime" ? null : "runtime"))}
+            >
+              <span>{runtimeLabel}</span>
+              <span style={{ opacity: 0.55 }}>▾</span>
+            </button>
+          )}
 
           <button
             type="button"
             className={`aw-ctrl-pill ${openPopover === "model" ? "open" : ""}`}
             data-aw-pop-trigger="model"
+            title={`AI Model (${billed === "platform" ? "SeedReflections AI" : "My Account"} · ${model})`}
             onClick={() => setOpenPopover((p) => (p === "model" ? null : "model"))}
           >
             <span>{shortModelLabel}</span>
@@ -2349,6 +2298,22 @@ export const AgentWorkspace: React.FC<{
             </div>
           )}
 
+          <button
+            type="button"
+            className={`aw-icon-btn aw-voice-corner-btn ${recordingVoice ? "recording" : ""}`}
+            title={recordingVoice ? "Stop recording & transcribe" : "Record a voice note"}
+            aria-label={recordingVoice ? "Stop voice recording" : "Record voice note"}
+            disabled={transcribingVoice}
+            onClick={() => void toggleVoiceRecording()}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="5.5" y="1.75" width="5" height="8" rx="2.5" />
+              <path d="M3.25 7.75a4.75 4.75 0 0 0 9.5 0" />
+              <path d="M8 12.5v2" />
+              <path d="M5.75 14.5h4.5" />
+            </svg>
+          </button>
+
           {streaming ? (
             <button
               type="button"
@@ -2363,7 +2328,7 @@ export const AgentWorkspace: React.FC<{
             <button
               type="button"
               className="aw-send-btn"
-              title="Send message"
+              title={prompt.trim() ? "Send message (Enter)" : "Type a message to send"}
               aria-label="Send message"
               disabled={!prompt.trim()}
               onClick={() => void sendMessage()}
@@ -2530,23 +2495,6 @@ export const AgentWorkspace: React.FC<{
                   >
                     <span className="aw-pill-dot aw-dot-green">⇄</span>
                     <span>SeedBridge</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="aw-action-pill"
-                    onClick={() => void toggleVoiceRecording()}
-                  >
-                    <span className="aw-pill-dot aw-dot-pink">{recordingVoice ? "■" : "●"}</span>
-                    <span>{recordingVoice ? "Stop Recording" : "Voice Note"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="aw-action-pill"
-                    disabled={exportingReadable}
-                    onClick={() => void downloadReadableExport()}
-                  >
-                    <span className="aw-pill-dot aw-dot-purple">↓</span>
-                    <span>{exportingReadable ? "Exporting…" : "Readable Export"}</span>
                   </button>
                   <button
                     type="button"

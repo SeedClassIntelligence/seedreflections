@@ -17,8 +17,8 @@
   } catch (e) {}
 })();
 </script>
-<link id="seed-agent-workspace-css" rel="stylesheet" href="/assets/agent-workspace.css?v=20261205-7">
-<script defer src="/assets/agent-workspace.js?v=20261205-7"></script>
+<link id="seed-agent-workspace-css" rel="stylesheet" href="/assets/agent-workspace.css?v=20261205-8">
+<script defer src="/assets/agent-workspace.js?v=20261205-8"></script>
 <style>
 html.aw-booting .section:not(#section-workspace),
 html.aw-booting #section-workspace .section-head,
@@ -1442,7 +1442,7 @@ textarea.chat-input{min-height:44px!important}
 /* Form fields keep a 3:1 boundary against their surround (WCAG 1.4.11) and every control shows a focus ring (2.4.7).
    !important because earlier theme layers and inline styles set outline:none and 1:1 borders. */
 input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=hidden]),select,textarea{border-color:#6e7681!important}
-:is(input,textarea,select,button,a[href],summary,[tabindex]):focus-visible{outline:2px solid #3fb950!important;outline-offset:2px}
+:is(input:not(.aw-lib-search-input),textarea:not(.aw-textarea),select,button,a[href],summary,[tabindex]):focus-visible{outline:2px solid #3fb950!important;outline-offset:2px}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .inbox{border:1px solid var(--border);border-radius:14px;background:var(--bg-card);overflow:hidden;margin-bottom:18px}
 .inbox-toolbar{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border-bottom:1px solid var(--border)}
@@ -1745,20 +1745,34 @@ body {
 .btn-primary:hover {
   filter: brightness(1.06) !important;
 }
-.section input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=hidden]),
+.section input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=hidden]):not(.aw-lib-search-input),
 .section select,
-.section textarea {
+.section textarea:not(.aw-textarea) {
   background: var(--pg-surface) !important;
   color: var(--pg-text) !important;
   border: 1px solid var(--pg-border-strong) !important;
   border-radius: 9px !important;
   min-height: 38px !important;
 }
-.aw-root .aw-textarea {
+.aw-root .aw-textarea,
+.aw-root .aw-textarea:focus,
+.aw-root .aw-textarea:focus-visible {
   background: transparent !important;
   border: 0 !important;
   border-radius: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
   min-height: 44px !important;
+}
+.aw-root .aw-lib-search-input,
+.aw-root .aw-lib-search-input:focus,
+.aw-root .aw-lib-search-input:focus-visible {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+  min-height: 0 !important;
 }
 .aw-root .aw-pop-input,
 .aw-root .aw-pop-select {
@@ -2057,6 +2071,15 @@ body {
     background: var(--pg-bg) !important;
     box-sizing: border-box !important;
   }
+  #section-workspace.playground-active {
+    position: fixed !important;
+    top: 56px !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    z-index: 10 !important;
+    margin: 0 !important;
+  }
   #section-workspace.playground-active .section-head,
   html.aw-booting #section-workspace .section-head,
   html.aw-booting #section-workspace .cockpit-shelf,
@@ -2163,7 +2186,7 @@ body {
     <button class="app-primary-tab" data-primary="projects" onclick="switchDashTab('projects')"><span class="nav-glyph" aria-hidden="true">◩</span><span class="nav-label">Projects</span></button>
     <button class="app-primary-tab" data-primary="library" onclick="switchDashTab('map')"><span class="nav-glyph" aria-hidden="true">≡</span><span class="nav-label">Library</span></button>
     <button class="app-primary-tab" data-primary="overview" onclick="switchDashTab('overview')"><span class="nav-glyph" aria-hidden="true">⌁</span><span class="nav-label">Overview</span></button>
-    <button class="app-primary-tab" data-primary="tools" onclick="openToolsManager()"><span class="nav-glyph" aria-hidden="true">⌘</span><span class="nav-label">Tools</span></button>
+    <button class="app-primary-tab" data-primary="export" onclick="downloadReadableLibrary('zip')" title="Download your Library as an offline searchable HTML &amp; Markdown ZIP"><span class="nav-glyph" aria-hidden="true">↓</span><span class="nav-label">Export</span></button>
     <button class="app-primary-tab" data-primary="prompt" onclick="switchDashTab('prompt')"><span class="nav-glyph" aria-hidden="true">#</span><span class="nav-label">Prompts</span></button>
     <button class="app-primary-tab app-more-tab" id="app-more-btn" aria-expanded="false" aria-controls="app-more-sheet" onclick="toggleMoreNav()"><span class="nav-glyph" aria-hidden="true">⋯</span><span class="nav-label">More</span></button>
     <div class="nav-divider"></div>
@@ -2186,6 +2209,9 @@ body {
         <span aria-hidden="true">▾</span>
       </button>
       <div class="nav-account-menu" id="nav-account-menu" role="menu" aria-label="Account menu" hidden>
+        <button class="nav-account-item" role="menuitem" type="button" data-primary="tools" onclick="closeAccountMenu(); openToolsManager()">
+          <span aria-hidden="true">⌘</span><span>Tools &amp; MCP</span>
+        </button>
         <button class="nav-account-item" role="menuitem" type="button" data-primary="settings" onclick="closeAccountMenu(); switchDashTab('account')">
           <span aria-hidden="true">⚙</span><span>Settings</span>
         </button>
@@ -8042,6 +8068,7 @@ function switchDashTab(tabId) {
   document.getElementById('section-artifacts').style.display = (tabId === 'artifacts') ? 'block' : 'none';
   document.getElementById('section-workspace').style.display = (tabId === 'workspace') ? 'block' : 'none';
   document.body.classList.toggle('workspace-tab-active', tabId === 'workspace');
+  try { window.scrollTo(0, 0); } catch (e) {}
   document.getElementById('section-browser').style.display = (tabId === 'browser' || tabId === 'review') ? 'block' : 'none';
   document.getElementById('section-browser').classList.toggle('review-mode',tabId==='review');
   document.getElementById('section-browser').classList.toggle('library-mode',tabId==='browser');
@@ -8459,13 +8486,13 @@ async function mountAgentWorkspaceIfAvailable() {
       var link = document.createElement('link');
       link.id = 'seed-agent-workspace-css';
       link.rel = 'stylesheet';
-      link.href = '/assets/agent-workspace.css?v=20261205-7';
+      link.href = '/assets/agent-workspace.css?v=20261205-8';
       document.head.appendChild(link);
     }
     await new Promise(function(resolve, reject) {
       if (window.SeedAgentWorkspace) { resolve(); return; }
       var script = document.createElement('script');
-      script.src = '/assets/agent-workspace.js?v=20261205-7';
+      script.src = '/assets/agent-workspace.js?v=20261205-8';
       script.onload = resolve;
       script.onerror = reject;
       document.body.appendChild(script);
