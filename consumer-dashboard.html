@@ -2267,9 +2267,9 @@ body {
       <div class="intake-card source-method-panel active" data-source-panel="upload">
         <h3>Import your conversation archive</h3>
         <p>ChatGPT, Claude, and structured JSON exports are normalized into a searchable archive. Original messages remain attached as source evidence.</p>
-        <div class="drop-zone" onclick="document.getElementById('ws-file-input').click()">
+        <div class="drop-zone" onclick="document.getElementById('ws-file-input').click()" ondragover="event.preventDefault();this.style.borderColor='var(--green)';this.style.background='var(--green-glow)'" ondragleave="this.style.borderColor='';this.style.background=''" ondrop="event.preventDefault();this.style.borderColor='';this.style.background='';if(event.dataTransfer&&event.dataTransfer.files&&event.dataTransfer.files[0])handleFileUpload(event.dataTransfer.files[0])">
           <div style="font-size:32px;margin-bottom:8px">↥</div>
-          <div style="font-weight:800;margin-bottom:5px">Choose a conversation export</div>
+          <div style="font-weight:800;margin-bottom:5px">Choose or drop a conversation export</div>
           <div style="font-size:12px;color:var(--text-muted)">JSON primary · also PDF, DOCX, XLSX, HTML, TXT, Markdown, RTF, CSV, and ZIP</div>
         </div>
         <div id="intake-import-status" style="font-size:12px;color:var(--text-muted);margin-top:12px"></div>
@@ -2497,7 +2497,7 @@ body {
           <button class="btn btn-ghost btn-attach" title="Import conversation archive" onclick="document.getElementById('ws-file-input').click()">
             📎
           </button>
-          <input type="file" id="ws-file-input" accept=".json,.pdf,.docx,.xlsx,.xlsm,.html,.htm,.txt,.md,.rtf,.csv,.tsv,.zip,.xml,.log" style="display:none" onchange="handleFileUpload(event)" aria-label="Attach a file">
+          <input type="file" id="ws-file-input" accept=".json,.jsonl,application/json,.pdf,.docx,.xlsx,.xlsm,.html,.htm,.txt,.md,.rtf,.csv,.tsv,.zip,.xml,.log" style="display:none" onchange="handleFileUpload(event)" aria-label="Attach a file">
           <textarea class="chat-input" id="chat-input" rows="1" placeholder="Ask a question, paste a transcript, or upload a JSON export..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChatInput()}" aria-label="Message"></textarea>
           <button class="chat-send btn btn-primary" id="chat-send" onclick="sendChatInput()">Ask ↑</button>
         </div>
@@ -3796,7 +3796,7 @@ async function waitForImportJob(jobId, thinkingBubble) {
   for (;;) {
     var response = await productFetch('/archive/jobs/' + encodeURIComponent(jobId));
     var job = await response.json();
-    if (!response.ok) throw new Error(job.error || 'Import job unavailable');
+    if (!response.ok) throw new Error(job.error || job.detail || 'Import job unavailable');
     renderImportProgress(job);
     if (job.status === 'complete') {
       if (thinkingBubble) thinkingBubble.remove();
@@ -3805,6 +3805,9 @@ async function waitForImportJob(jobId, thinkingBubble) {
       if (!uploadedConversations.length && Number(data.conversations || 0) > 0) await loadArchiveThreads();
       onUploadParsed(job.filename, data.coverage || null, data.reconciliation || null);
       await loadImportLedger();
+      if (window.SeedAgentWorkspace && typeof window.SeedAgentWorkspace.reloadSources === 'function') {
+        window.SeedAgentWorkspace.reloadSources();
+      }
       if (data.duplicate) showToast('This exact source was already imported. No duplicate copy was created.');
       return;
     }
@@ -6000,9 +6003,10 @@ async function runReflectionOnSelectedThreads() {
   }
 }
 
-async function handleFileUpload(event) {
-  var file = event.target.files[0];
-  var supported = /\.(json|pdf|docx|xlsx|xlsm|html?|txt|md|rtf|csv|tsv|zip|xml|log)$/i;
+async function handleFileUpload(eventOrFile) {
+  var isFile = (typeof File !== 'undefined') && (eventOrFile instanceof File);
+  var file = isFile ? eventOrFile : (eventOrFile && eventOrFile.target && eventOrFile.target.files ? eventOrFile.target.files[0] : null);
+  var supported = /\.(json|jsonl|pdf|docx|xlsx|xlsm|html?|txt|md|rtf|csv|tsv|zip|xml|log)$/i;
   if (!file || !supported.test(file.name)) {
     showToast('This file type is not supported yet.');
     return;
@@ -6018,7 +6022,7 @@ async function handleFileUpload(event) {
   try {
     var response = await productFetch('/upload_export', { method: 'POST', body: formData });
     var data = await response.json();
-    if (!response.ok) throw new Error(data.error || 'Import failed');
+    if (!response.ok) throw new Error(data.error || data.detail || 'Import failed');
     if (!data.job_id) throw new Error('Import job was not created');
     await waitForImportJob(data.job_id, thinkingBubble);
   } catch (error) {
@@ -6026,7 +6030,7 @@ async function handleFileUpload(event) {
     appendChat('❌ Import failed: ' + escHtml(error.message || 'The file could not be processed.'), 'assistant');
     showToast(error.message || 'Could not process file.');
   } finally {
-    event.target.value = '';
+    if (!isFile && eventOrFile && eventOrFile.target) eventOrFile.target.value = '';
   }
 }
 

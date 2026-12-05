@@ -633,6 +633,49 @@ export const AgentWorkspace: React.FC<{
     setUploadingFile(true);
     try {
       for (const file of arr) {
+        const lowerName = file.name.toLowerCase();
+        const isLargeArchiveExport =
+          (lowerName.endsWith(".json") || lowerName.endsWith(".jsonl") || lowerName.endsWith(".zip")) &&
+          file.size > 10 * 1024 * 1024;
+        if (isLargeArchiveExport) {
+          const fdImport = new FormData();
+          fdImport.append("file", file);
+          const accepted = await apiJson<{ job_id?: string; status?: string }>("/api/v2/imports/upload", {
+            method: "POST",
+            body: fdImport,
+          });
+          if (!accepted.job_id) {
+            throw new Error("Archive import job could not be created.");
+          }
+          let finalJob: { status?: string; error?: string; result?: { conversations?: unknown[] | number; message_count?: number } } | null = null;
+          for (let attempt = 0; attempt < 240; attempt += 1) {
+            const job = await apiJson<{ status?: string; error?: string; result?: { conversations?: unknown[] | number; message_count?: number } }>(
+              `/api/v2/imports/jobs/${encodeURIComponent(accepted.job_id)}`,
+            );
+            if (job.status === "complete") {
+              finalJob = job;
+              break;
+            }
+            if (job.status === "failed") {
+              throw new Error(job.error || "Archive import failed.");
+            }
+            await new Promise((r) => window.setTimeout(r, 500));
+          }
+          await loadSourcesAndArtifacts();
+          const res = finalJob?.result;
+          const convCount = Array.isArray(res?.conversations)
+            ? res.conversations.length
+            : Number(res?.conversations || 0);
+          setTurns((prev) => [
+            ...prev,
+            {
+              id: `imp-${Date.now()}`,
+              role: "assistant",
+              content: `Imported **${file.name}** into your searchable Library${convCount > 0 ? ` (${convCount} conversation${convCount === 1 ? "" : "s"})` : ""}. Click **@** below to cite any imported conversation in this Workspace.`,
+            },
+          ]);
+          continue;
+        }
         const fd = new FormData();
         fd.append("file", file);
         fd.append("billed", billed);
@@ -1328,7 +1371,7 @@ export const AgentWorkspace: React.FC<{
             ref={fileInputRef}
             type="file"
             multiple
-            accept=".json,.pdf,.docx,.xlsx,.xlsm,.html,.htm,.txt,.md,.rtf,.csv,.tsv,.zip,.xml,.log,.png,.jpg,.jpeg,.webp,.gif,.mp3,.wav,.m4a,.webm,.ogg,.flac,image/*,audio/*"
+            accept=".json,.jsonl,application/json,.pdf,.docx,.xlsx,.xlsm,.html,.htm,.txt,.md,.rtf,.csv,.tsv,.zip,.xml,.log,.png,.jpg,.jpeg,.webp,.gif,.mp3,.wav,.m4a,.webm,.ogg,.flac,image/*,audio/*"
             style={{ display: "none" }}
             onChange={(e) => {
               if (e.target.files?.length) {

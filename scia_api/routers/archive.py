@@ -1,13 +1,31 @@
 """Archive conversations, full-text search, async imports, sources, and overview."""
 from __future__ import annotations
 
+import os
+import tempfile
+import threading
+from pathlib import Path
+from typing import Any
+
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 
+import archive_store
+import tenant_archive_store
 from scia_api import archive_bridge
 from scia_api.deps import AppRuntime, SessionContext, get_runtime, require_authenticated, require_editor
 
 router = APIRouter(prefix="/api/v2", tags=["archive"])
+
+MAX_UPLOAD_BYTES = int(os.environ.get("SEED_REFLECTIONS_MAX_UPLOAD_BYTES", str(2 * 1024 * 1024 * 1024)))
+HOSTED_STORAGE_BYTES = int(os.environ.get("SEED_REFLECTIONS_HOSTED_STORAGE_BYTES", str(5 * 1024 * 1024 * 1024)))
+STREAM_CHUNK_BYTES = 256 * 1024
+
+
+def _normalize_legacy_job(job: dict[str, Any]) -> dict[str, Any]:
+    out = dict(job)
+    out.setdefault("job_id", out.get("id"))
+    return out
 
 
 @router.get("/conversations")
@@ -50,6 +68,79 @@ def overview(
     return archive_bridge.merged_overview(runtime, session.workspace_id)
 
 
+@router.post("/imports/upload", status_code=202)
+async def import_document_upload(
+    file: UploadFile = File(...),
+    session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Stream any supported export/document (JSON, PDF, DOCX, XLSX, ZIP, TXT, etc.) to disk and queue import."""
+    filename = Path(file.filename or "export.json").name or "export.json"
+    suffix = Path(filename).suffix[:16]
+    ws_id = session.workspace_id
+
+    max_allowed = MAX_UPLOAD_BYTES
+    if ws_id != "local":
+        try:
+            used = int((tenant_archive_store.usage(ws_id) or {}).get("source_bytes") or 0)
+        except Exception:
+            used = 0
+        remaining = max(0, HOSTED_STORAGE_BYTES - used)
+        if remaining <= 0:
+            raise HTTPException(
+                status_code=413,
+                detail="Workspace storage quota exceeded",
+            )
+        max_allowed = min(max_allowed, remaining)
+
+    tmp_path: Path | None = None
+    total_bytes = 0
+    try:
+        fd, raw_path = tempfile.mkstemp(prefix="sr_upload_", suffix=suffix)
+        tmp_path = Path(raw_path)
+        with os.fdopen(fd, "wb") as out_f:
+            while True:
+                chunk = await file.read(STREAM_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > max_allowed:
+                    raise HTTPException(
+                        status_code=413,
+                        detail="Upload exceeds the configured size or workspace storage limit",
+                    )
+                out_f.write(chunk)
+        if total_bytes == 0:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty")
+    except Exception:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+    import server as legacy_server
+
+    staged_str = str(tmp_path)
+    if ws_id == "local":
+        job_id = archive_store.create_import_job(filename)
+
+        def _run_local() -> None:
+            legacy_server.process_import_job(job_id, filename, staged_str)
+            runtime.event_bus.publish(ws_id, "archive.updated", {"source": "upload", "job_id": job_id, "filename": filename})
+
+        threading.Thread(target=_run_local, daemon=True).start()
+    else:
+        job = tenant_archive_store.create_import_job(ws_id, filename)
+        job_id = job["id"]
+
+        def _run_tenant() -> None:
+            legacy_server.process_tenant_import_job(ws_id, job_id, filename, staged_str)
+            runtime.event_bus.publish(ws_id, "archive.updated", {"source": "upload", "job_id": job_id, "filename": filename})
+
+        threading.Thread(target=_run_tenant, daemon=True).start()
+
+    return {"status": "accepted", "job_id": job_id}
+
+
 @router.post("/imports/json", status_code=202)
 async def import_json_upload(
     file: UploadFile = File(...),
@@ -71,7 +162,39 @@ def list_import_jobs(
     session: SessionContext = Depends(require_authenticated),
     runtime: AppRuntime = Depends(get_runtime),
 ):
-    return {"jobs": runtime.worker.list_import_jobs(session.workspace_id, limit=limit)}
+    ws_id = session.workspace_id
+    primary_jobs = runtime.worker.list_import_jobs(ws_id, limit=limit)
+    merged: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for item in primary_jobs:
+        jid = str(item.get("id") or item.get("job_id") or "")
+        if jid:
+            seen_ids.add(jid)
+        merged.append(item)
+
+    legacy_imports: list[dict[str, Any]] = []
+    if runtime.legacy_data_bridge:
+        try:
+            legacy_jobs = (
+                archive_store.list_import_jobs(limit=limit)
+                if ws_id == "local"
+                else tenant_archive_store.list_import_jobs(ws_id)
+            )
+            for lj in legacy_jobs:
+                jid = str(lj.get("id") or "")
+                if jid and jid not in seen_ids:
+                    seen_ids.add(jid)
+                    merged.append(_normalize_legacy_job(lj))
+            legacy_imports = (
+                archive_store.list_imports(limit=limit)
+                if ws_id == "local"
+                else tenant_archive_store.list_sources(ws_id)
+            )
+        except Exception:
+            pass
+
+    merged.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+    return {"jobs": merged[:limit], "imports": legacy_imports[:limit]}
 
 
 @router.get("/imports/jobs/{job_id}")
@@ -80,10 +203,21 @@ def get_import_job(
     session: SessionContext = Depends(require_authenticated),
     runtime: AppRuntime = Depends(get_runtime),
 ):
-    job = runtime.worker.get_import_job(session.workspace_id, job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Import job not found")
-    return job
+    ws_id = session.workspace_id
+    job = runtime.worker.get_import_job(ws_id, job_id)
+    if job:
+        return job
+    try:
+        legacy_job = (
+            archive_store.get_import_job(job_id)
+            if ws_id == "local"
+            else tenant_archive_store.get_import_job(ws_id, job_id)
+        )
+        if legacy_job:
+            return _normalize_legacy_job(legacy_job)
+    except Exception:
+        pass
+    raise HTTPException(status_code=404, detail="Import job not found")
 
 
 @router.get("/sources/{source_file_id}")
