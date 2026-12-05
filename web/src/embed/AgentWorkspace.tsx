@@ -178,9 +178,36 @@ interface ModelOptionsCatalog {
   connection_note: string;
 }
 
-type PopoverKind = null | "sessions" | "sources" | "runtime" | "model" | "scope";
-type CanvasTab = "preview" | "edit" | "diff" | "source";
+type PopoverKind = null | "sessions" | "sources" | "runtime" | "model" | "scope" | "skills";
+type CanvasTab = "live" | "preview" | "edit" | "diff" | "source";
 type RecentFilter = "all" | "seeds" | "sources" | "artifacts";
+
+interface SkillSpec {
+  id: string;
+  name: string;
+  category: string;
+  icon?: string;
+  description?: string;
+  instructions?: string;
+  builtin?: boolean;
+}
+
+function extractHtmlPreview(text: string | null | undefined): string | null {
+  const raw = String(text || "").trim();
+  if (!raw) return null;
+  if (/^<!doctype\s+html/i.test(raw) || /^<html[\s>]/i.test(raw)) {
+    return raw;
+  }
+  const fence = /```html\s*\r?\n([\s\S]*?)```/i.exec(raw);
+  if (fence && fence[1] && fence[1].trim().length > 20) {
+    const body = fence[1].trim();
+    if (/^<!doctype\s+html/i.test(body) || /^<html[\s>]/i.test(body)) {
+      return body;
+    }
+    return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body>${body}</body></html>`;
+  }
+  return null;
+}
 
 interface SuggestedSeedItem {
   id: string;
@@ -335,10 +362,24 @@ export const AgentWorkspace: React.FC<{
   const [pairCode, setPairCode] = useState<string | null>(null);
   const [pairNotice, setPairNotice] = useState<string | null>(null);
 
+  // Specialist Skills (built-in + custom workspace skills)
+  const [availableSkills, setAvailableSkills] = useState<SkillSpec[]>([]);
+  const [activeSkillIds, setActiveSkillIds] = useState<string[]>([]);
+  const [createSkillOpen, setCreateSkillOpen] = useState(false);
+  const [newSkillName, setNewSkillName] = useState("");
+  const [newSkillCategory, setNewSkillCategory] = useState("Custom");
+  const [newSkillDesc, setNewSkillDesc] = useState("");
+  const [newSkillInstructions, setNewSkillInstructions] = useState("");
+  const [savingSkill, setSavingSkill] = useState(false);
+  const [skillError, setSkillError] = useState<string | null>(null);
+
   // Slide-open Right Canvas (CLOSED by default)
   const [canvasOpen, setCanvasOpen] = useState(false);
   const [canvasTab, setCanvasTab] = useState<CanvasTab>("preview");
   const [canvasArtifact, setCanvasArtifact] = useState<ArtifactRecord | null>(null);
+  const [canvasLiveHtml, setCanvasLiveHtml] = useState<string | null>(null);
+  const [canvasLiveTitle, setCanvasLiveTitle] = useState<string>("Interactive preview");
+  const [liveViewport, setLiveViewport] = useState<"desktop" | "mobile">("desktop");
   const [canvasEditDraft, setCanvasEditDraft] = useState("");
   const [canvasProposal, setCanvasProposal] = useState<ProposalRecord | null>(null);
   const [canvasSource, setCanvasSource] = useState<CanvasSourceView | null>(null);
@@ -479,8 +520,18 @@ export const AgentWorkspace: React.FC<{
     }
   }, []);
 
+  const loadSkills = useCallback(async () => {
+    try {
+      const data = await apiJson<{ skills?: SkillSpec[] }>("/api/v2/skills");
+      setAvailableSkills(data.skills || []);
+    } catch {
+      // ignore if unauthenticated
+    }
+  }, []);
+
   useEffect(() => {
     void loadSourcesAndArtifacts();
+    void loadSkills();
     void loadSessions();
     void loadCompanionState();
     apiJson<{ runners?: RunnerSpec[] }>("/api/v2/runners")
@@ -565,6 +616,74 @@ export const AgentWorkspace: React.FC<{
     }
   }, [turns, companionJobs]);
 
+  const openLivePreview = useCallback((htmlCode: string, title: string = "Interactive preview") => {
+    setCanvasNotice(null);
+    setCanvasConflict(null);
+    setCanvasLiveHtml(htmlCode);
+    setCanvasLiveTitle(title);
+    setCanvasTab("live");
+    setCanvasOpen(true);
+  }, []);
+
+  const downloadHtmlSnippet = (htmlCode: string, title: string) => {
+    const slug = (title || "seedreflections-preview").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "preview";
+    const blob = new Blob([htmlCode], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${slug}.html`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+  };
+
+  const toggleSkillId = (id: string) => {
+    setActiveSkillIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id].slice(0, 6)));
+  };
+
+  const submitNewCustomSkill = async () => {
+    if (!newSkillName.trim() || newSkillInstructions.trim().length < 10) {
+      setSkillError("Provide a skill name and at least 10 characters of instructions.");
+      return;
+    }
+    setSavingSkill(true);
+    setSkillError(null);
+    try {
+      const resp = await apiJson<{ skill: SkillSpec }>("/api/v2/skills", {
+        method: "POST",
+        body: JSON.stringify({
+          name: newSkillName.trim(),
+          category: newSkillCategory.trim() || "Custom",
+          description: newSkillDesc.trim(),
+          instructions: newSkillInstructions.trim(),
+        }),
+      });
+      await loadSkills();
+      if (resp.skill?.id) {
+        setActiveSkillIds((prev) => (prev.includes(resp.skill.id) ? prev : [...prev, resp.skill.id].slice(0, 6)));
+      }
+      setNewSkillName("");
+      setNewSkillDesc("");
+      setNewSkillInstructions("");
+      setCreateSkillOpen(false);
+    } catch (err) {
+      setSkillError((err as Error).message || "Could not save skill.");
+    } finally {
+      setSavingSkill(false);
+    }
+  };
+
+  const removeCustomSkill = async (skillId: string) => {
+    try {
+      await apiJson(`/api/v2/skills/${encodeURIComponent(skillId)}`, { method: "DELETE" });
+      setActiveSkillIds((prev) => prev.filter((x) => x !== skillId));
+      await loadSkills();
+    } catch {
+      // ignore
+    }
+  };
+
   const openArtifactInCanvas = useCallback(async (artOrId: ArtifactRecord | string, tab: CanvasTab = "preview") => {
     setCanvasNotice(null);
     setCanvasConflict(null);
@@ -572,18 +691,26 @@ export const AgentWorkspace: React.FC<{
       try {
         const resp = await apiJson<{ artifact: ArtifactRecord }>(`/api/v2/artifacts/${encodeURIComponent(artOrId)}`);
         const art = resp.artifact;
+        const body = art.content_md || art.content || "";
+        const detectedHtml = extractHtmlPreview(body);
         setCanvasArtifact(art);
-        setCanvasEditDraft(art.content_md || art.content || "");
-        setCanvasTab(tab);
+        setCanvasEditDraft(body);
+        setCanvasLiveHtml(detectedHtml);
+        setCanvasLiveTitle(art.title || "Interactive preview");
+        setCanvasTab(tab === "preview" && detectedHtml ? "live" : tab);
         setCanvasOpen(true);
       } catch (err) {
         setCanvasNotice((err as Error).message);
       }
       return;
     }
+    const body = artOrId.content_md || artOrId.content || "";
+    const detectedHtml = extractHtmlPreview(body);
     setCanvasArtifact(artOrId);
-    setCanvasEditDraft(artOrId.content_md || artOrId.content || "");
-    setCanvasTab(tab);
+    setCanvasEditDraft(body);
+    setCanvasLiveHtml(detectedHtml);
+    setCanvasLiveTitle(artOrId.title || "Interactive preview");
+    setCanvasTab(tab === "preview" && detectedHtml ? "live" : tab);
     setCanvasOpen(true);
   }, []);
 
@@ -1235,6 +1362,7 @@ export const AgentWorkspace: React.FC<{
           workspace_path: workspacePath,
           seed_id: focusSeed?.seed_id || null,
           attached_conversation_ids: currentConvs.map((c) => c.conversation_id),
+          skill_ids: activeSkillIds,
           attached_files: currentFiles.map((f) => ({
             filename: f.filename,
             kind: f.kind,
@@ -1796,6 +1924,120 @@ export const AgentWorkspace: React.FC<{
             <span>{scopeLabel}</span>
             <span style={{ opacity: 0.55 }}>▾</span>
           </button>
+
+          <button
+            type="button"
+            className={`aw-ctrl-pill ${openPopover === "skills" || activeSkillIds.length > 0 ? "open" : ""}`}
+            data-aw-pop-trigger="skills"
+            title="Activate specialist Skills (UI & Web Design, Code Architect, Strategy, Custom SKILL.md)"
+            onClick={() => {
+              setSkillError(null);
+              setOpenPopover((p) => (p === "skills" ? null : "skills"));
+            }}
+          >
+            <span>
+              ✦{" "}
+              {activeSkillIds.length === 0
+                ? "Skills"
+                : activeSkillIds.length === 1
+                  ? availableSkills.find((s) => s.id === activeSkillIds[0])?.name || "1 Skill"
+                  : `${activeSkillIds.length} Skills`}
+            </span>
+            <span style={{ opacity: 0.55 }}>▾</span>
+          </button>
+
+          {/* Skills Selector & Custom SKILL.md Creator Popover */}
+          {openPopover === "skills" && (
+            <div className={`aw-popover ${isHero ? "aw-popover-down" : ""}`} style={{ width: 320 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                <div className="aw-popover-title" style={{ margin: 0 }}>Specialist Skills</div>
+                <button
+                  type="button"
+                  className="aw-lib-action-btn primary"
+                  onClick={() => {
+                    setSkillError(null);
+                    setCreateSkillOpen((v) => !v);
+                  }}
+                >
+                  {createSkillOpen ? "← Back" : "＋ New Skill"}
+                </button>
+              </div>
+              {createSkillOpen ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  <input
+                    type="text"
+                    className="aw-pop-input"
+                    placeholder="Skill name (e.g. Grant Writer, React UI)"
+                    value={newSkillName}
+                    onChange={(e) => setNewSkillName(e.target.value)}
+                  />
+                  <input
+                    type="text"
+                    className="aw-pop-input"
+                    placeholder="Category (Design, Engineering, Legal…)"
+                    value={newSkillCategory}
+                    onChange={(e) => setNewSkillCategory(e.target.value)}
+                  />
+                  <input
+                    type="text"
+                    className="aw-pop-input"
+                    placeholder="Short description (optional)"
+                    value={newSkillDesc}
+                    onChange={(e) => setNewSkillDesc(e.target.value)}
+                  />
+                  <textarea
+                    className="aw-canvas-editor"
+                    style={{ minHeight: 96, fontSize: 12 }}
+                    placeholder="Playbook instructions (SKILL.md rules the AI should follow when this skill is active)…"
+                    value={newSkillInstructions}
+                    onChange={(e) => setNewSkillInstructions(e.target.value)}
+                  />
+                  {skillError && <div style={{ fontSize: 11.5, color: "var(--aw-red)" }}>{skillError}</div>}
+                  <button
+                    type="button"
+                    className="aw-btn-primary"
+                    disabled={savingSkill}
+                    onClick={() => void submitNewCustomSkill()}
+                  >
+                    {savingSkill ? "Saving…" : "Save & Activate Skill"}
+                  </button>
+                </div>
+              ) : (
+                <div className="aw-source-list" style={{ maxHeight: 280 }}>
+                  {availableSkills.map((sk) => {
+                    const active = activeSkillIds.includes(sk.id);
+                    return (
+                      <div key={sk.id} className={`aw-skill-item ${active ? "selected" : ""}`}>
+                        <button
+                          type="button"
+                          className="aw-skill-toggle"
+                          onClick={() => toggleSkillId(sk.id)}
+                        >
+                          <span className="aw-skill-head">
+                            <strong>
+                              {sk.icon || "✦"} {sk.name}
+                            </strong>
+                            <span className="aw-skill-cat">{sk.category}</span>
+                          </span>
+                          {sk.description && <small>{sk.description}</small>}
+                        </button>
+                        {!sk.builtin && (
+                          <button
+                            type="button"
+                            className="aw-icon-btn"
+                            title="Delete custom skill"
+                            onClick={() => void removeCustomSkill(sk.id)}
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* @-Source Picker Popover */}
           {openPopover === "sources" && (
@@ -2652,6 +2894,37 @@ export const AgentWorkspace: React.FC<{
                       {turn.content && <MarkdownView content={turn.content} />}
                       {turn.error && <div className="aw-alert">{turn.error}</div>}
 
+                      {(() => {
+                        const inlineHtml = extractHtmlPreview(turn.content);
+                        if (!inlineHtml) return null;
+                        return (
+                          <div className="aw-card-row">
+                            <div className="aw-deliverable-card">
+                              <div className="aw-deliverable-meta">
+                                <span className="aw-deliverable-kicker">Interactive HTML · Sandboxed Preview Ready</span>
+                                <span className="aw-deliverable-title">Render this design live in the side Canvas</span>
+                              </div>
+                              <div className="aw-deliverable-actions">
+                                <button
+                                  type="button"
+                                  className="aw-btn-primary"
+                                  onClick={() => openLivePreview(inlineHtml, "Live Design Preview")}
+                                >
+                                  ▶ Live Preview
+                                </button>
+                                <button
+                                  type="button"
+                                  className="aw-btn-ghost"
+                                  onClick={() => downloadHtmlSnippet(inlineHtml, "seedreflections-design")}
+                                >
+                                  Download .html
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })()}
+
                       {turn.drafts && turn.drafts.length > 0 && (
                         <div className="aw-card-row">
                           {turn.drafts.map((art) => (
@@ -2805,7 +3078,9 @@ export const AgentWorkspace: React.FC<{
               <span className="aw-canvas-title">
                 {canvasTab === "source"
                   ? canvasSource?.title || "Source evidence"
-                  : canvasArtifact?.title || "Deliverable canvas"}
+                  : canvasTab === "live"
+                    ? canvasLiveTitle || canvasArtifact?.title || "Live preview"
+                    : canvasArtifact?.title || "Deliverable canvas"}
               </span>
               <button
                 type="button"
@@ -2819,7 +3094,7 @@ export const AgentWorkspace: React.FC<{
             </div>
 
             <div className="aw-canvas-tabs" role="tablist">
-              {(["preview", "edit", "diff", "source"] as CanvasTab[]).map((tab) => (
+              {(["live", "preview", "edit", "diff", "source"] as CanvasTab[]).map((tab) => (
                 <button
                   key={tab}
                   type="button"
@@ -2828,7 +3103,15 @@ export const AgentWorkspace: React.FC<{
                   className={`aw-canvas-tab ${canvasTab === tab ? "active" : ""}`}
                   onClick={() => setCanvasTab(tab)}
                 >
-                  {tab === "preview" ? "Preview" : tab === "edit" ? "Edit" : tab === "diff" ? "Diff" : "Source"}
+                  {tab === "live"
+                    ? "▶ Live"
+                    : tab === "preview"
+                      ? "Preview"
+                      : tab === "edit"
+                        ? "Edit"
+                        : tab === "diff"
+                          ? "Diff"
+                          : "Source"}
                 </button>
               ))}
             </div>
@@ -2836,6 +3119,56 @@ export const AgentWorkspace: React.FC<{
             <div className="aw-canvas-body">
               {canvasConflict && <div className="aw-alert" style={{ marginBottom: 10 }}>{canvasConflict}</div>}
               {canvasNotice && <div className="aw-alert info" style={{ marginBottom: 10 }}>{canvasNotice}</div>}
+
+              {canvasTab === "live" &&
+                (() => {
+                  const effectiveHtml =
+                    canvasLiveHtml || extractHtmlPreview(canvasEditDraft || canvasArtifact?.content_md || canvasArtifact?.content || "");
+                  if (!effectiveHtml) {
+                    return (
+                      <div style={{ color: "var(--aw-text-muted)", fontSize: 13, lineHeight: 1.55 }}>
+                        No interactive HTML design loaded yet. Activate the <strong>🎨 UI &amp; Web Design</strong> skill in the composer and ask SeedReflections to design a landing page, dashboard, or interactive tool—it will render live right here inside a secure sandbox.
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="aw-live-wrap">
+                      <div className="aw-live-bar">
+                        <div style={{ display: "flex", gap: 6 }}>
+                          <button
+                            type="button"
+                            className={`aw-lib-action-btn ${liveViewport === "desktop" ? "primary" : ""}`}
+                            onClick={() => setLiveViewport("desktop")}
+                          >
+                            Desktop
+                          </button>
+                          <button
+                            type="button"
+                            className={`aw-lib-action-btn ${liveViewport === "mobile" ? "primary" : ""}`}
+                            onClick={() => setLiveViewport("mobile")}
+                          >
+                            Mobile
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          className="aw-lib-action-btn"
+                          onClick={() => downloadHtmlSnippet(effectiveHtml, canvasLiveTitle || canvasArtifact?.title || "preview")}
+                        >
+                          Download .html
+                        </button>
+                      </div>
+                      <div className="aw-live-frame-host">
+                        <iframe
+                          title="SeedReflections sandboxed live preview"
+                          sandbox="allow-scripts"
+                          srcDoc={effectiveHtml}
+                          className={`aw-live-iframe ${liveViewport === "mobile" ? "mobile" : ""}`}
+                        />
+                      </div>
+                    </div>
+                  );
+                })()}
 
               {canvasTab === "preview" &&
                 (canvasArtifact ? (
