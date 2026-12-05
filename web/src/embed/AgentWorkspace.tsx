@@ -273,6 +273,21 @@ export const AgentWorkspace: React.FC<{
   const [pasteTitle, setPasteTitle] = useState("");
   const [pasteText, setPasteText] = useState("");
 
+  // Inline Web Page Importer Modal
+  const [webModalOpen, setWebModalOpen] = useState(false);
+  const [webUrl, setWebUrl] = useState("");
+  const [webImporting, setWebImporting] = useState(false);
+  const [webError, setWebError] = useState<string | null>(null);
+
+  // Inline Tools Quick Modal (live workspace tools & connectors)
+  const [toolsModalOpen, setToolsModalOpen] = useState(false);
+  const [toolsLoading, setToolsLoading] = useState(false);
+  const [toolsError, setToolsError] = useState<string | null>(null);
+  const [workspaceTools, setWorkspaceTools] = useState<
+    Array<{ id: string; name: string; description?: string; status?: string; connected?: boolean; configured?: boolean }>
+  >([]);
+  const [exportingReadable, setExportingReadable] = useState(false);
+
   // Archive sources & recent artifacts for Recent Work visual gallery
   const [archiveSources, setArchiveSources] = useState<AttachedConversation[]>([]);
   const [recentArtifacts, setRecentArtifacts] = useState<ArtifactRecord[]>([]);
@@ -931,6 +946,130 @@ export const AgentWorkspace: React.FC<{
     setPasteText("");
     setPasteOpen(false);
     textareaRef.current?.focus();
+  };
+
+  const submitInlineWebImport = async () => {
+    const targetUrl = webUrl.trim();
+    if (!targetUrl) return;
+    setWebImporting(true);
+    setWebError(null);
+    try {
+      const accepted = await apiJson<{ job_id?: string; title?: string; address?: string }>("/api/v2/web/import", {
+        method: "POST",
+        body: JSON.stringify({ url: targetUrl }),
+      });
+      if (!accepted.job_id) {
+        throw new Error("Could not queue web page import.");
+      }
+      for (let attempt = 0; attempt < 90; attempt += 1) {
+        const job = await apiJson<{ status?: string; error?: string }>(
+          `/api/v2/imports/jobs/${encodeURIComponent(accepted.job_id)}`,
+        );
+        if (job.status === "complete") break;
+        if (job.status === "failed") throw new Error(job.error || "Web page import failed.");
+        await new Promise((r) => window.setTimeout(r, 500));
+      }
+      await loadSourcesAndArtifacts();
+      setWebUrl("");
+      setWebModalOpen(false);
+      setTurns((prev) => [
+        ...prev,
+        {
+          id: `web-${Date.now()}`,
+          role: "assistant",
+          content: `Imported **${accepted.title || accepted.address || targetUrl}** into your searchable Library. Click **@** below to cite it directly in this Workspace.`,
+        },
+      ]);
+      textareaRef.current?.focus();
+    } catch (err) {
+      setWebError((err as Error).message || "That web page could not be imported.");
+    } finally {
+      setWebImporting(false);
+    }
+  };
+
+  const downloadReadableExport = async () => {
+    setExportingReadable(true);
+    try {
+      const resp = await fetch("/api/v2/conversations/export?format=zip", {
+        headers: authHeaders(),
+        credentials: "same-origin",
+      });
+      if (!resp.ok) {
+        const errText = await resp.text();
+        let detail = "";
+        try {
+          const parsed = JSON.parse(errText) as { detail?: string; error?: string };
+          detail = parsed.detail || parsed.error || "";
+        } catch {}
+        throw new Error(detail || `Export failed (HTTP ${resp.status})`);
+      }
+      const disp = resp.headers.get("content-disposition") || "";
+      const m = /filename="([^"]+)"/i.exec(disp);
+      const filename = (m && m[1]) || "seedreflections-readable-library.zip";
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (err) {
+      setTurns((prev) => [
+        ...prev,
+        {
+          id: `exp-err-${Date.now()}`,
+          role: "assistant",
+          content: "",
+          error: `Could not download readable export: ${(err as Error).message}`,
+        },
+      ]);
+    } finally {
+      setExportingReadable(false);
+    }
+  };
+
+  const openInlineToolsModal = async () => {
+    setToolsModalOpen(true);
+    setToolsLoading(true);
+    setToolsError(null);
+    try {
+      const [toolsRes, intRes] = await Promise.allSettled([
+        apiJson<{ tools?: Array<{ id?: string; tool_id?: string; name?: string; title?: string; description?: string; summary?: string; status?: string; connected?: boolean; configured?: boolean }> }>("/api/v2/tools"),
+        apiJson<{ integrations?: Array<{ id?: string; name?: string; provider?: string; active?: boolean }> }>("/api/v2/integrations"),
+      ]);
+      const items: Array<{ id: string; name: string; description?: string; status?: string; connected?: boolean; configured?: boolean }> = [];
+      if (toolsRes.status === "fulfilled" && Array.isArray(toolsRes.value.tools)) {
+        for (const t of toolsRes.value.tools) {
+          items.push({
+            id: String(t.id || t.tool_id || t.name || items.length),
+            name: String(t.name || t.title || t.id || "Tool"),
+            description: t.description || t.summary,
+            status: t.status,
+            connected: t.connected,
+            configured: t.configured,
+          });
+        }
+      }
+      if (intRes.status === "fulfilled" && Array.isArray(intRes.value.integrations)) {
+        for (const ig of intRes.value.integrations) {
+          items.push({
+            id: `api-${ig.id || items.length}`,
+            name: String(ig.name || "API Connection"),
+            description: ig.provider ? `API connector (${ig.provider})` : "API connector",
+            status: ig.active === false ? "Revoked" : "Connected",
+            connected: ig.active !== false,
+          });
+        }
+      }
+      setWorkspaceTools(items);
+    } catch (err) {
+      setToolsError((err as Error).message || "Tools could not be loaded.");
+    } finally {
+      setToolsLoading(false);
+    }
   };
 
   const sendMessage = async (overridePrompt?: string) => {
@@ -1934,23 +2073,15 @@ export const AgentWorkspace: React.FC<{
                 {/* Centered Generous Prompt Card */}
                 <div className="aw-hero-composer-wrap">{renderComposer(true)}</div>
 
-                {/* Clean Horizontal Row of Colorful Source & Action Pills */}
-                <div className="aw-action-pills" role="group" aria-label="Bring in material or start work">
+                {/* Clean Horizontal Row of 100%-Inline Playground Action & Tool Pills */}
+                <div className="aw-action-pills" role="group" aria-label="Work inline or connect tools">
                   <button
                     type="button"
                     className="aw-action-pill"
                     onClick={() => fileInputRef.current?.click()}
                   >
                     <span className="aw-pill-dot aw-dot-blue">↑</span>
-                    <span>Upload Doc</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="aw-action-pill"
-                    onClick={() => callbacks?.onOpenSources?.("folder")}
-                  >
-                    <span className="aw-pill-dot aw-dot-green">⇄</span>
-                    <span>SeedBridge</span>
+                    <span>Upload File</span>
                   </button>
                   <button
                     type="button"
@@ -1963,7 +2094,10 @@ export const AgentWorkspace: React.FC<{
                   <button
                     type="button"
                     className="aw-action-pill"
-                    onClick={() => callbacks?.onOpenSources?.("web")}
+                    onClick={() => {
+                      setWebError(null);
+                      setWebModalOpen(true);
+                    }}
                   >
                     <span className="aw-pill-dot aw-dot-cyan">◎</span>
                     <span>Web Page</span>
@@ -1971,33 +2105,27 @@ export const AgentWorkspace: React.FC<{
                   <button
                     type="button"
                     className="aw-action-pill"
-                    onClick={() => callbacks?.onOpenSources?.("drive")}
+                    onClick={() => void toggleVoiceRecording()}
                   >
-                    <span className="aw-pill-dot aw-dot-teal">▲</span>
-                    <span>Drive</span>
+                    <span className="aw-pill-dot aw-dot-green">{recordingVoice ? "■" : "●"}</span>
+                    <span>{recordingVoice ? "Stop Recording" : "Voice Note"}</span>
                   </button>
                   <button
                     type="button"
                     className="aw-action-pill"
-                    onClick={() => {
-                      setPrompt("Draft a structured action plan grounded in my workspace archive and attached documents.");
-                      textareaRef.current?.focus();
-                    }}
+                    disabled={exportingReadable}
+                    onClick={() => void downloadReadableExport()}
                   >
-                    <span className="aw-pill-dot aw-dot-purple">✦</span>
-                    <span>Draft Plan</span>
+                    <span className="aw-pill-dot aw-dot-purple">↓</span>
+                    <span>{exportingReadable ? "Exporting…" : "Readable Export"}</span>
                   </button>
                   <button
                     type="button"
                     className="aw-action-pill"
-                    data-aw-pop-trigger="runtime"
-                    onClick={() => {
-                      setRunnerId("opencode");
-                      setOpenPopover("runtime");
-                    }}
+                    onClick={() => void openInlineToolsModal()}
                   >
-                    <span className="aw-pill-dot aw-dot-pink">⌘</span>
-                    <span>OpenCode / Goose</span>
+                    <span className="aw-pill-dot aw-dot-teal">⌘</span>
+                    <span>Tools</span>
                   </button>
                 </div>
 
@@ -2640,6 +2768,140 @@ export const AgentWorkspace: React.FC<{
                 onClick={attachPastedNote}
               >
                 Attach to prompt
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Inline Web Page Importer Modal */}
+      {webModalOpen && (
+        <div className="aw-modal-backdrop" onClick={() => !webImporting && setWebModalOpen(false)}>
+          <div className="aw-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="aw-modal-head">
+              <h3>Import a web page into your Workspace</h3>
+              <button type="button" className="aw-icon-btn" disabled={webImporting} onClick={() => setWebModalOpen(false)}>
+                ×
+              </button>
+            </div>
+            <div className="aw-pop-field">
+              <label>Web page URL</label>
+              <input
+                type="url"
+                className="aw-pop-input"
+                placeholder="https://example.com/article"
+                value={webUrl}
+                onChange={(e) => setWebUrl(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && webUrl.trim() && !webImporting) {
+                    e.preventDefault();
+                    void submitInlineWebImport();
+                  }
+                }}
+                autoFocus
+              />
+            </div>
+            {webError && (
+              <div style={{ color: "var(--aw-danger, #f87171)", fontSize: 12.5, marginBottom: 10 }}>{webError}</div>
+            )}
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button type="button" className="aw-btn-ghost" disabled={webImporting} onClick={() => setWebModalOpen(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="aw-btn-primary"
+                disabled={!webUrl.trim() || webImporting}
+                onClick={() => void submitInlineWebImport()}
+              >
+                {webImporting ? "Importing…" : "Import page"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Inline Tools Drawer / Modal */}
+      {toolsModalOpen && (
+        <div className="aw-modal-backdrop" onClick={() => setToolsModalOpen(false)}>
+          <div className="aw-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="aw-modal-head">
+              <h3>Workspace Tools</h3>
+              <button type="button" className="aw-icon-btn" onClick={() => setToolsModalOpen(false)}>
+                ×
+              </button>
+            </div>
+            <p style={{ fontSize: 12.5, color: "var(--aw-text-muted)", margin: "0 0 12px" }}>
+              Connect external services and MCP tools once, then use them directly inside your Workspace with source attribution and approval gates.
+            </p>
+            {toolsLoading ? (
+              <div style={{ padding: "16px 0", fontSize: 13, color: "var(--aw-text-muted)" }}>Loading tools…</div>
+            ) : toolsError ? (
+              <div style={{ padding: "10px 0", fontSize: 13, color: "var(--aw-danger, #f87171)" }}>{toolsError}</div>
+            ) : workspaceTools.length === 0 ? (
+              <div style={{ padding: "12px 0", fontSize: 13, color: "var(--aw-text-muted)" }}>
+                No external tools connected yet. Open Tools to configure Google Drive, API connections, or MCP integrations.
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 280, overflowY: "auto", marginBottom: 14 }}>
+                {workspaceTools.map((tool) => {
+                  const isConnected = Boolean(tool.connected || tool.status === "connected");
+                  const statusLabel = isConnected
+                    ? "Connected"
+                    : tool.configured === false
+                      ? "Needs setup"
+                      : tool.status || "Available";
+                  return (
+                    <div
+                      key={tool.id}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 10,
+                        padding: "10px 12px",
+                        borderRadius: 10,
+                        border: "1px solid var(--aw-border)",
+                        background: "var(--aw-surface-2, rgba(255,255,255,0.03))",
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 13.5, fontWeight: 600 }}>{tool.name}</div>
+                        {tool.description && (
+                          <div style={{ fontSize: 12, color: "var(--aw-text-muted)", marginTop: 2 }}>{tool.description}</div>
+                        )}
+                      </div>
+                      <span
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                          padding: "3px 8px",
+                          borderRadius: 999,
+                          whiteSpace: "nowrap",
+                          border: "1px solid var(--aw-border)",
+                          color: isConnected ? "#3fb950" : "var(--aw-text-muted)",
+                        }}
+                      >
+                        {statusLabel}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <button type="button" className="aw-btn-ghost" onClick={() => setToolsModalOpen(false)}>
+                Close
+              </button>
+              <button
+                type="button"
+                className="aw-btn-primary"
+                onClick={() => {
+                  setToolsModalOpen(false);
+                  callbacks?.onOpenTools?.();
+                }}
+              >
+                Manage Tools →
               </button>
             </div>
           </div>

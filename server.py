@@ -1513,11 +1513,25 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
 
     def _bearer_token(self):
         value=self.headers.get("Authorization","")
-        return value[7:].strip() if value.startswith("Bearer ") else ""
+        return value[7:].strip() if value.lower().startswith("bearer ") else ""
+
+    def _session_cookie_token(self):
+        raw_cookie = self.headers.get("Cookie", "")
+        if not raw_cookie or "seedreflections_session=" not in raw_cookie:
+            return ""
+        from http.cookies import SimpleCookie
+        jar = SimpleCookie()
+        try:
+            jar.load(raw_cookie)
+        except Exception:
+            return ""
+        morsel = jar.get("seedreflections_session")
+        return morsel.value.strip() if morsel and morsel.value else ""
 
     def _runtime_user(self):
         if DEPLOYMENT_MODE == "local": return {"id":"local-owner","workspace_id":"local","role":"owner"}
-        return auth_authenticate(self._bearer_token())
+        token = self._bearer_token() or self._session_cookie_token()
+        return auth_authenticate(token) if token else None
 
     def _handle_mcp(self):
         """MCP over HTTP: read-only tools for an outside assistant. Bearer agent token only."""

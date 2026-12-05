@@ -1,17 +1,38 @@
 """Review Inbox, candidate analysis, immutable review ledger, and relationships."""
 from __future__ import annotations
 
+from datetime import datetime
+from typing import Any
+import uuid
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+import archive_store
+import tenant_archive_store
+import workspace_store
 from scia_api.deps import AppRuntime, SessionContext, get_runtime, require_authenticated, require_editor
 
 router = APIRouter(prefix="/api/v2", tags=["review"])
+
+_VALID_STATUSES = {"pending", "deferred", "accepted", "rejected"}
 
 
 class ReviewActionBody(BaseModel):
     action: str = Field(..., min_length=1, max_length=32)
     note: str = Field(default="", max_length=1000)
+    title: str | None = Field(default=None, max_length=400)
+    intent: str | None = Field(default=None, max_length=4000)
+    project_id: str | None = Field(default=None, max_length=128)
+    next_action: str | None = Field(default=None, max_length=500)
+
+
+def _normalize_repo_candidate(item: dict[str, Any]) -> dict[str, Any]:
+    out = dict(item)
+    out.setdefault("id", out.get("candidate_id") or "")
+    out.setdefault("kind", out.get("candidate_type") or "idea")
+    out.setdefault("interpretation", out.get("summary") or "")
+    return out
 
 
 @router.get("/candidates")
@@ -19,17 +40,118 @@ def list_candidates(
     status: str = Query(default="pending"),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
+    kind: str | None = Query(default=None, max_length=64),
+    source: str | None = Query(default=None, max_length=64),
+    platform: str | None = Query(default=None, max_length=64),
+    q: str | None = Query(default=None, max_length=300),
+    sort: str = Query(default="newest", max_length=32),
     session: SessionContext = Depends(require_authenticated),
     runtime: AppRuntime = Depends(get_runtime),
 ):
-    items = runtime.repo.list_candidates(session.workspace_id, status=status, limit=limit, offset=offset)
-    total = runtime.repo.count_candidates(session.workspace_id, status=status)
+    if status not in _VALID_STATUSES:
+        raise HTTPException(status_code=400, detail="Unknown review status")
+    ws_id = session.workspace_id
+    source_filter = (source or platform or "").strip() or None
+    kind_filter = (kind or "").strip() or None
+    query_filter = (q or "").strip() or None
+
+    primary_total = runtime.repo.count_candidates(ws_id, status=status)
+    if not runtime.legacy_data_bridge:
+        items = [_normalize_repo_candidate(c) for c in runtime.repo.list_candidates(ws_id, status=status, limit=limit, offset=offset)]
+        return {
+            "candidates": items,
+            "total": primary_total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": (offset + len(items)) < primary_total,
+        }
+
+    # Bridge legacy archive_store / tenant_archive_store candidates alongside UnifiedArchiveRepository.
+    try:
+        if ws_id == "local":
+            legacy_total = int(archive_store.count_candidates(status, kind_filter, source_filter, query_filter))
+        else:
+            legacy_total = int(tenant_archive_store.count_candidates(ws_id, status, kind_filter, source_filter, query_filter))
+    except Exception:
+        legacy_total = 0
+
+    if primary_total == 0:
+        try:
+            if ws_id == "local":
+                legacy_items = archive_store.list_candidates(
+                    status,
+                    limit=limit,
+                    offset=offset,
+                    kind=kind_filter,
+                    platform=source_filter,
+                    query=query_filter,
+                    sort=sort,
+                )
+            else:
+                legacy_items = tenant_archive_store.list_candidates(
+                    ws_id,
+                    status,
+                    limit=limit,
+                    offset=offset,
+                    kind=kind_filter,
+                    platform=source_filter,
+                    query=query_filter,
+                    sort=sort,
+                )
+        except Exception:
+            legacy_items = []
+        return {
+            "candidates": legacy_items,
+            "total": legacy_total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": (offset + len(legacy_items)) < legacy_total,
+        }
+
+    # Merge primary + legacy when both stores contain candidates.
+    primary_raw = runtime.repo.list_candidates(ws_id, status=status, limit=max(limit + offset, 250), offset=0)
+    merged: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for raw in primary_raw:
+        norm = _normalize_repo_candidate(raw)
+        if kind_filter and str(norm.get("kind") or "").lower() != kind_filter.lower():
+            continue
+        if source_filter and str(norm.get("platform") or norm.get("source_provider") or "").lower() != source_filter.lower():
+            continue
+        if query_filter:
+            hay = f"{norm.get('title','')} {norm.get('interpretation','')} {norm.get('excerpt','')}".lower()
+            if query_filter.lower() not in hay:
+                continue
+        cid = str(norm.get("id") or "")
+        if cid and cid not in seen:
+            seen.add(cid)
+            merged.append(norm)
+
+    try:
+        if ws_id == "local":
+            legacy_items = archive_store.list_candidates(
+                status, limit=max(limit + offset, 250), offset=0, kind=kind_filter, platform=source_filter, query=query_filter, sort=sort
+            )
+        else:
+            legacy_items = tenant_archive_store.list_candidates(
+                ws_id, status, limit=max(limit + offset, 250), offset=0, kind=kind_filter, platform=source_filter, query=query_filter, sort=sort
+            )
+    except Exception:
+        legacy_items = []
+    for item in legacy_items:
+        cid = str(item.get("id") or "")
+        if cid and cid not in seen:
+            seen.add(cid)
+            merged.append(item)
+
+    total = max(len(merged), legacy_total)
+    page = merged[offset : offset + limit]
     return {
-        "candidates": items,
+        "candidates": page,
         "total": total,
         "limit": limit,
         "offset": offset,
-        "has_more": (offset + len(items)) < total,
+        "has_more": (offset + len(page)) < total,
     }
 
 
@@ -48,9 +170,11 @@ def review_candidate(
     session: SessionContext = Depends(require_editor),
     runtime: AppRuntime = Depends(get_runtime),
 ):
+    ws_id = session.workspace_id
+    # 1. Try UnifiedArchiveRepository first (if candidate exists there)
     try:
         updated = runtime.repo.review_candidate(
-            session.workspace_id,
+            ws_id,
             candidate_id,
             body.action,
             actor_id=session.user_id or "owner",
@@ -58,14 +182,124 @@ def review_candidate(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
-    if not updated:
+    if updated:
+        runtime.event_bus.publish(
+            ws_id,
+            "candidate.reviewed",
+            {"candidate_id": candidate_id, "status": updated["status"], "action": body.action},
+        )
+        return {"candidate": updated, "status": updated["status"]}
+
+    if not runtime.legacy_data_bridge:
         raise HTTPException(status_code=404, detail="Candidate not found")
-    runtime.event_bus.publish(
-        session.workspace_id,
-        "candidate.reviewed",
-        {"candidate_id": candidate_id, "status": updated["status"], "action": body.action},
-    )
-    return {"candidate": updated}
+
+    # 2. Fall back to legacy archive_store / tenant_archive_store (hosted & local mapped seeds)
+    try:
+        action = body.action
+        if ws_id != "local" and action == "accept":
+            import server as legacy_server
+
+            result = workspace_store.accept_tenant_candidate(
+                ws_id,
+                candidate_id,
+                body.project_id,
+                body.title,
+                body.intent,
+                body.next_action,
+            )
+            try:
+                result["relationships_created"] = len(legacy_server.materialize_tenant_relationships(ws_id))
+            except Exception:
+                result["relationships_created"] = 0
+            runtime.event_bus.publish(
+                ws_id,
+                "candidate.reviewed",
+                {"candidate_id": candidate_id, "status": "accepted", "action": action},
+            )
+            return result
+
+        workspace = None
+        if action == "accept":
+            workspace = workspace_store.load_workspace(workspace_id=ws_id)
+            if body.project_id and not any(
+                (item.get("project_id") or item.get("id")) == body.project_id
+                for item in workspace.get("projects", [])
+            ):
+                raise HTTPException(status_code=400, detail="Project not found")
+
+        candidate = (
+            archive_store.review_candidate(candidate_id, action)
+            if ws_id == "local"
+            else tenant_archive_store.review(ws_id, candidate_id, action)
+        )
+        result: dict[str, Any] = {"candidate": candidate, "status": candidate["status"]}
+        if workspace is not None:
+            now = datetime.now().isoformat()
+            if candidate.get("kind") == "decision":
+                entity_id = uuid.uuid4().hex
+                workspace.setdefault("decisions", []).append(
+                    {
+                        "decision_id": entity_id,
+                        "project_id": body.project_id,
+                        "candidate_id": candidate_id,
+                        "statement": str(body.title or candidate["title"]),
+                        "rationale": str(body.intent or candidate["interpretation"]),
+                        "status": "active",
+                        "source_conversation_id": candidate["conversation_id"],
+                        "source_message_id": candidate["message_id"],
+                        "created_at": now,
+                    }
+                )
+                result["decision_id"] = entity_id
+            else:
+                entity_id = uuid.uuid4().hex
+                workspace.setdefault("seeds", []).append(
+                    {
+                        "seed_id": entity_id,
+                        "project_id": body.project_id,
+                        "candidate_id": candidate_id,
+                        "title": str(body.title or candidate["title"]),
+                        "intent": str(body.intent or candidate["interpretation"]),
+                        "status": "Active",
+                        "continuity_status": "User Confirmed",
+                        "source_conversation_id": candidate["conversation_id"],
+                        "source_message_id": candidate["message_id"],
+                        "next_action": str(
+                            body.next_action or "Review the source context and choose the next concrete action."
+                        ),
+                        "created_at": now,
+                        "updated_at": now,
+                    }
+                )
+                result["seed_id"] = entity_id
+            workspace_store.save_workspace(workspace, ws_id, "candidate_accepted")
+            try:
+                if ws_id == "local":
+                    import server as legacy_server
+
+                    linked_ws = workspace_store.load_workspace(workspace_id="local")
+                    linked = legacy_server.materialize_confirmed_candidate_links(linked_ws)
+                    if linked:
+                        workspace_store.save_workspace(linked_ws, "local", "relationship_materialized")
+                    result["relationships_created"] = len(linked)
+                else:
+                    import server as legacy_server
+
+                    result["relationships_created"] = len(legacy_server.materialize_tenant_relationships(ws_id))
+            except Exception:
+                result["relationships_created"] = 0
+        runtime.event_bus.publish(
+            ws_id,
+            "candidate.reviewed",
+            {"candidate_id": candidate_id, "status": result["status"], "action": action},
+        )
+        return result
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
 
 
 @router.get("/candidates/{candidate_id}/history")

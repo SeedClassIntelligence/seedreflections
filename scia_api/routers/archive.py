@@ -256,7 +256,7 @@ def list_import_jobs(
             legacy_imports = (
                 archive_store.list_imports(limit=limit)
                 if ws_id == "local"
-                else tenant_archive_store.list_sources(ws_id)
+                else tenant_archive_store.list_imports(ws_id, limit=limit)
             )
         except Exception:
             pass

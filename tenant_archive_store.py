@@ -395,6 +395,21 @@ def list_sources(workspace_id):
     return result
 
 
+def list_imports(workspace_id, limit=50):
+    initialize()
+    with _connect() as db:
+        rows=db.execute("""SELECT i.*,s.id source_file_id,s.media_type,s.byte_count,s.coverage_json
+          FROM tenant_imports i LEFT JOIN tenant_source_files s ON s.import_id=i.id AND s.workspace_id=i.workspace_id
+          WHERE i.workspace_id=? ORDER BY i.created_at DESC LIMIT ?""",
+          (workspace_id, max(1, min(int(limit), 200)))).fetchall()
+    result=[]
+    for row in rows:
+        item=dict(row)
+        item["coverage"]=json.loads(item.pop("coverage_json") or "null")
+        result.append(item)
+    return result
+
+
 def get_source(workspace_id,source_id,include_path=False):
     initialize()
     with _connect() as db: row=db.execute("SELECT * FROM tenant_source_files WHERE id=? AND workspace_id=?",(source_id,workspace_id)).fetchone()

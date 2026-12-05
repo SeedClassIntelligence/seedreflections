@@ -2355,6 +2355,9 @@ body {
         <input type="text" id="archive-map-search" placeholder="Search across every imported message..." onkeydown="if(event.key==='Enter'){searchArchiveMap()}" aria-label="Search imported messages">
       </div>
       <button class="btn btn-ghost" onclick="searchArchiveMap()">Search archive</button>
+      <select id="archive-map-platform" onchange="archiveMapPage=1;renderArchiveMap()" aria-label="Filter conversations by platform" style="background:var(--bg-elevated);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:7px 10px;font-size:12.5px">
+        <option value="">All sources</option>
+      </select>
       <button class="btn btn-ghost" id="map-entire-archive-btn" onclick="mapEntireArchive()">Map entire archive</button>
       <button class="btn btn-ghost" onclick="downloadReadableLibrary('zip')" title="Download an offline, searchable HTML &amp; Markdown copy of your conversations">Download readable (.zip)</button>
       <button class="btn btn-primary" onclick="switchDashTab('intake')">＋ Add history</button>
@@ -3348,10 +3351,22 @@ async function loadImportLedger() {
     if (!imports.length) { body.innerHTML = '<div style="padding:18px;color:var(--text-muted);font-size:12px">No sources imported yet.</div>'; return; }
     body.innerHTML = imports.map(function(item) {
       var coverage = item.coverage || {};
-      var status = coverage.status || 'unknown';
-      var coverageText = coverage.detected != null ? (coverage.processed + ' / ' + coverage.detected + ' ' + (coverage.unit || 'items')) : 'Legacy import';
+      var status = coverage.status || (item.status === 'complete' ? 'complete' : 'complete');
+      var unreadable = Number(coverage.unreadable_count || (Array.isArray(coverage.unreadable) ? coverage.unreadable.length : 0));
+      var coverageText = coverage.detected != null
+        ? (unreadable > 0
+            ? (Number(coverage.processed || 0).toLocaleString() + ' with messages · ' + unreadable.toLocaleString() + ' empty')
+            : (Number(coverage.processed || 0).toLocaleString() + ' / ' + Number(coverage.detected || 0).toLocaleString() + ' ' + (coverage.unit || 'items')))
+        : 'Imported';
+      var badgeLabel = (status === 'partial' && Number(coverage.processed || 0) > 0 && unreadable > 0) ? 'IMPORTED' : String(status).toUpperCase();
+      var badgeClass = badgeLabel === 'IMPORTED' ? 'complete' : status;
       var size = item.byte_count ? (item.byte_count / 1024 / 1024).toFixed(2) + ' MB' : '—';
-      return '<div class="import-ledger-row"><div><strong>' + escHtml(item.filename) + '</strong><div style="color:var(--text-dim);margin-top:3px">' + escHtml(item.platform || 'document') + ' · ' + item.conversation_count + ' conversations · ' + item.message_count + ' messages</div></div><div>' + size + '</div><div>' + escHtml(coverageText) + '</div><div class="coverage-' + escHtml(status) + '">' + escHtml(status.toUpperCase()) + '</div></div>';
+      var convCount = item.conversation_count != null ? Number(item.conversation_count).toLocaleString() + ' conversations' : null;
+      var msgCount = item.message_count != null ? Number(item.message_count).toLocaleString() + ' messages' : null;
+      var metaParts = [item.platform || 'document'];
+      if (convCount) metaParts.push(convCount);
+      if (msgCount) metaParts.push(msgCount);
+      return '<div class="import-ledger-row"><div><strong>' + escHtml(item.filename || 'Import') + '</strong><div style="color:var(--text-dim);margin-top:3px">' + escHtml(metaParts.join(' · ')) + '</div></div><div>' + size + '</div><div>' + escHtml(coverageText) + '</div><div class="coverage-' + escHtml(badgeClass) + '">' + escHtml(badgeLabel) + '</div></div>';
     }).join('');
   } catch (error) {
     body.innerHTML = '<div style="padding:18px;color:var(--red);font-size:12px">Import history could not be loaded.</div>';
@@ -5642,27 +5657,87 @@ async function loadArchiveThreads(query, append) {
   }
 }
 
+var ARCHIVE_PAGE_SIZE = 24;
+var archiveMapPage = 1;
+
+function setArchiveMapPage(nextPage) {
+  archiveMapPage = Math.max(1, Number(nextPage) || 1);
+  renderArchiveMap();
+  var section = document.getElementById('section-map');
+  if (section && section.scrollIntoView) section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
 function renderArchiveMap() {
   var grid = document.getElementById('archive-map-grid');
   var count = document.getElementById('archive-map-count');
-  if (count) count.textContent = uploadedConversations.length + ' of ' + archiveConversationTotal + ' conversation' + (archiveConversationTotal === 1 ? '' : 's');
+  var platSel = document.getElementById('archive-map-platform');
+  if (platSel) {
+    var prevVal = platSel.value || '';
+    var platCounts = {};
+    uploadedConversations.forEach(function(c) {
+      var p = String(c.platform || c.source_provider || 'archive').toLowerCase();
+      platCounts[p] = (platCounts[p] || 0) + 1;
+    });
+    var plats = Object.keys(platCounts).sort();
+    platSel.innerHTML = '<option value="">All sources (' + uploadedConversations.length.toLocaleString() + ')</option>' +
+      plats.map(function(p) {
+        return '<option value="' + escHtml(p) + '">' + escHtml(p.charAt(0).toUpperCase() + p.slice(1)) + ' (' + platCounts[p].toLocaleString() + ')</option>';
+      }).join('');
+    platSel.value = plats.indexOf(prevVal) >= 0 ? prevVal : '';
+  }
+  var activePlatform = platSel ? platSel.value : '';
+  var filtered = activePlatform
+    ? uploadedConversations.filter(function(c) { return String(c.platform || c.source_provider || 'archive').toLowerCase() === activePlatform; })
+    : uploadedConversations;
+
+  var totalPages = Math.max(1, Math.ceil(filtered.length / ARCHIVE_PAGE_SIZE));
+  if (archiveMapPage > totalPages) archiveMapPage = totalPages;
+  var startIdx = (archiveMapPage - 1) * ARCHIVE_PAGE_SIZE;
+  var pageItems = filtered.slice(startIdx, startIdx + ARCHIVE_PAGE_SIZE);
+
+  if (count) {
+    if (!filtered.length) {
+      count.textContent = '0 conversations';
+    } else {
+      var shownFrom = startIdx + 1;
+      var shownTo = startIdx + pageItems.length;
+      count.textContent = 'Showing ' + shownFrom.toLocaleString() + '–' + shownTo.toLocaleString() + ' of ' + filtered.length.toLocaleString() + ' conversation' + (filtered.length === 1 ? '' : 's');
+    }
+  }
   if (!grid) return;
-  if (!uploadedConversations.length) {
+  if (!filtered.length) {
     grid.innerHTML = '<div class="intake-card" style="grid-column:1/-1;min-height:180px;display:grid;place-items:center;text-align:center"><div><div style="font-size:28px;margin-bottom:8px">⌁</div><strong>Your archive map is waiting.</strong><p>Bring in an export or paste a conversation to begin mapping your history.</p><button class="btn btn-primary" onclick="switchDashTab(\'intake\')">Bring in history</button></div></div>';
     return;
   }
-  grid.innerHTML = uploadedConversations.map(function(conv) {
+  var cardsHtml = pageItems.map(function(conv) {
     var active = activeWorkingThreadId === conv.id ? ' active' : '';
+    var msgDepth = conv.depth != null ? conv.depth : (conv.message_count || 0);
     return '<article class="archive-map-card' + active + '" onclick="openArchiveConversation(\'' + escHtml(conv.id) + '\')">' +
       '<div class="archive-platform">' + escHtml(conv.platform || 'conversation') + '</div>' +
       '<h3>' + escHtml(conv.title) + '</h3>' +
-      '<p>' + escHtml(conv.snippet || 'Open this conversation to inspect its original messages.') + '</p>' +
-      '<div class="archive-card-meta"><span>' + (conv.depth || 0) + ' messages</span><span>' + escHtml(String(conv.created_at || 'Imported').slice(0,10)) + '</span></div>' +
+      '<p>' + escHtml(conv.snippet || conv.preview || 'Open this conversation to inspect its original messages.') + '</p>' +
+      '<div class="archive-card-meta"><span>' + Number(msgDepth).toLocaleString() + ' messages</span><span>' + escHtml(String(conv.created_at || 'Imported').slice(0,10)) + '</span></div>' +
       '</article>';
-  }).join('') + (uploadedConversations.length < archiveConversationTotal ? '<button class="btn btn-ghost" style="grid-column:1/-1;justify-content:center" onclick="loadArchiveThreads(archiveConversationQuery,true)">Load 500 more conversations</button>' : '');
+  }).join('');
+
+  var pagerHtml = '';
+  if (totalPages > 1 || uploadedConversations.length < archiveConversationTotal) {
+    pagerHtml = '<div style="grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 4px;border-top:1px solid var(--border);margin-top:6px">' +
+      '<div style="display:flex;align-items:center;gap:8px">' +
+        '<button type="button" class="btn btn-ghost btn-sm" ' + (archiveMapPage <= 1 ? 'disabled' : 'onclick="setArchiveMapPage(' + (archiveMapPage - 1) + ')"') + '>← Previous</button>' +
+        '<span style="font-size:12.5px;color:var(--text-muted)">Page ' + archiveMapPage + ' of ' + totalPages + '</span>' +
+        '<button type="button" class="btn btn-ghost btn-sm" ' + (archiveMapPage >= totalPages ? 'disabled' : 'onclick="setArchiveMapPage(' + (archiveMapPage + 1) + ')"') + '>Next →</button>' +
+      '</div>' +
+      (uploadedConversations.length < archiveConversationTotal
+        ? '<button type="button" class="btn btn-ghost btn-sm" onclick="loadArchiveThreads(archiveConversationQuery,true)">Load more from server (' + (archiveConversationTotal - uploadedConversations.length).toLocaleString() + ' more)</button>'
+        : '') +
+    '</div>';
+  }
+  grid.innerHTML = cardsHtml + pagerHtml;
 }
 
 function searchArchiveMap() {
+  archiveMapPage = 1;
   var input = document.getElementById('archive-map-search');
   loadArchiveThreads(input ? input.value.trim() : '');
 }
