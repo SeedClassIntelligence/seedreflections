@@ -10,14 +10,19 @@ import hashlib
 import os
 import re
 import sys
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import ijson
+try:
+    import ijson
+except ImportError:
+    ijson = None
 
 CONVERSATION_SUFFIXES = {".json", ".jsonl"}
-PROVIDER_SUFFIXES = {"aider": {".md"}}
+PROVIDER_SUFFIXES = {"aider": {".md"}, "exports": {".json", ".zip"}}
+_SKIP_DIR_NAMES = {"node_modules", ".git", "__pycache__", "browser_evidence", "scratch", "steps", ".user_uploaded"}
 
 
 def provider_catalog() -> dict[str, dict[str, Any]]:
@@ -35,17 +40,28 @@ def provider_catalog() -> dict[str, dict[str, Any]]:
         appdata / "Cursor" / "User" / "workspaceStorage" if appdata else None,
         home / "Library" / "Application Support" / "Cursor" / "User" / "workspaceStorage" if sys.platform == "darwin" else None,
     ) if p]
+    opencode_paths = [p for p in (
+        home / ".local" / "share" / "opencode",
+        home / ".opencode",
+        localappdata / "opencode" if localappdata else None,
+        appdata / "opencode" if appdata else None,
+    ) if p]
+    antigravity_paths = [home / ".gemini" / "antigravity" / "brain"]
+    downloads_paths = [home / "Downloads"]
     return {
+        "antigravity": {"name": "Antigravity", "paths": antigravity_paths},
         "codex": {"name": "Codex", "paths": [codex_home / "sessions"]},
         "claude_code": {"name": "Claude Code", "paths": [claude_home / "projects"]},
         "claude_cowork": {"name": "Claude Cowork", "paths": cowork},
         "cursor": {"name": "Cursor", "paths": cursor},
         "gemini_cli": {"name": "Gemini CLI", "paths": [home / ".gemini" / "tmp"]},
+        "opencode": {"name": "OpenCode", "paths": opencode_paths},
         "jan": {"name": "Jan", "paths": [p for p in (
             appdata / "Jan" / "data" / "threads" if appdata else None,
             home / "Library" / "Application Support" / "Jan" / "data" / "threads" if sys.platform == "darwin" else None,
             home / ".local" / "share" / "Jan" / "data" / "threads" if os.name != "nt" else None,
         ) if p]},
+        "exports": {"name": "AI Exports (Downloads)", "paths": downloads_paths},
         "aider": {"name": "Aider", "paths": []},
         "open_webui": {"name": "Open WebUI export", "paths": []},
         "librechat": {"name": "LibreChat export", "paths": []},
@@ -54,10 +70,74 @@ def provider_catalog() -> dict[str, dict[str, Any]]:
     }
 
 
+def _looks_like_ai_export_json(path: Path) -> bool:
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(8192).decode("utf-8", errors="ignore")
+    except OSError:
+        return False
+    return any(marker in head for marker in ('"mapping"', '"chat_messages"', '"chunkedPrompt"', '"safeHtmlItem"', '"conversations"'))
+
+
+def _looks_like_ai_export_zip(path: Path) -> bool:
+    try:
+        with zipfile.ZipFile(path) as zf:
+            names = zf.namelist()[:200]
+            return any(
+                Path(n).name.lower() in {"conversations.json", "chat.json", "chats.json"}
+                or (n.lower().endswith(".json") and ("conversation" in n.lower() or "chatgpt" in n.lower() or "claude" in n.lower()))
+                for n in names
+            )
+    except Exception:
+        return False
+
+
 def eligible_file(path: Path, provider: str) -> bool:
+    if provider == "antigravity":
+        return path.name == "transcript.jsonl"
     if provider == "aider":
         return path.name == ".aider.chat.history.md" or path.suffix.lower() in CONVERSATION_SUFFIXES
+    if provider == "exports":
+        suffix = path.suffix.lower()
+        if suffix == ".zip":
+            return _looks_like_ai_export_zip(path)
+        if suffix == ".json":
+            return _looks_like_ai_export_json(path)
+        return False
     return path.suffix.lower() in CONVERSATION_SUFFIXES
+
+
+def candidate_conversation_files(root: Path, provider: str, max_files: int = 5000) -> list[Path]:
+    """Safely enumerate eligible conversation files under root without following symlinks outside root."""
+    files: list[Path] = []
+    max_depth = 1 if provider == "exports" else 8
+    root_resolved = root.resolve()
+    for dirpath, dirnames, filenames in os.walk(root_resolved):
+        cur = Path(dirpath)
+        try:
+            depth = len(cur.relative_to(root_resolved).parts)
+        except ValueError:
+            continue
+        if provider == "antigravity":
+            dirnames[:] = [d for d in dirnames if d not in _SKIP_DIR_NAMES]
+        else:
+            dirnames[:] = [d for d in dirnames if d not in _SKIP_DIR_NAMES and not d.startswith(".")]
+        if depth >= max_depth:
+            dirnames[:] = []
+        for fname in filenames:
+            path = cur / fname
+            if not eligible_file(path, provider):
+                continue
+            try:
+                resolved = path.resolve()
+                if root_resolved != resolved and root_resolved not in resolved.parents:
+                    continue
+            except OSError:
+                continue
+            files.append(path)
+            if len(files) >= max_files:
+                return files
+    return files
 
 
 def conversation_message_count(conversation: dict[str, Any]) -> int | None:
@@ -99,7 +179,75 @@ def _record_message(record: dict[str, Any]) -> tuple[dict[str, Any], str]:
     return message, role
 
 
+_USER_REQ_RE = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.DOTALL)
+
+
+def _clean_antigravity_user(text: str) -> str:
+    raw = str(text or "").strip()
+    if not raw:
+        return ""
+    match = _USER_REQ_RE.search(raw)
+    if match:
+        return match.group(1).strip()
+    if "<CONTEXT_SUMMARY>" in raw or "<SYSTEM_MESSAGE>" in raw:
+        return ""
+    return raw
+
+
+def _parse_antigravity_jsonl(path: Path, root: Path) -> dict[str, Any] | None:
+    """Parse Antigravity compact transcript.jsonl files into clean user/assistant turns."""
+    messages: list[dict[str, Any]] = []
+    title = None
+    with path.open("r", encoding="utf-8-sig", errors="replace") as stream:
+        for line_number, raw_line in enumerate(stream, 1):
+            if not raw_line.strip():
+                continue
+            try:
+                record = json.loads(raw_line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(record, dict):
+                continue
+            rec_type = str(record.get("type") or "")
+            if rec_type == "USER_INPUT":
+                content = _clean_antigravity_user(_text(record.get("content")))
+                if not content:
+                    continue
+                messages.append({
+                    "id": f"step-{record.get('step_index', line_number)}",
+                    "role": "user",
+                    "content": content,
+                    "created_at": record.get("created_at"),
+                })
+                if not title:
+                    title = " ".join(content.split())[:100]
+            elif rec_type == "PLANNER_RESPONSE":
+                content = _text(record.get("content")).strip()
+                if not content:
+                    continue
+                messages.append({
+                    "id": f"step-{record.get('step_index', line_number)}",
+                    "role": "assistant",
+                    "content": content,
+                    "created_at": record.get("created_at"),
+                })
+    if not messages:
+        return None
+    relative = path.relative_to(root).as_posix()
+    conv_folder = relative.split("/", 1)[0] if "/" in relative else path.parent.name
+    return {
+        "id": f"antigravity:{conv_folder}",
+        "title": title or f"Antigravity session {conv_folder[:8]}",
+        "source_platform": "antigravity",
+        "source_path": relative,
+        "messages": messages,
+        "updated_at": datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
+    }
+
+
 def parse_jsonl_conversation(path: Path, root: Path, provider: str) -> dict[str, Any] | None:
+    if provider == "antigravity":
+        return _parse_antigravity_jsonl(path, root)
     if provider == "gemini_cli":
         return _parse_gemini_jsonl(path, root)
     messages: list[dict[str, Any]] = []
@@ -366,7 +514,7 @@ def _normalize_json_item(item: Any, provider: str, index: int, relative: str) ->
         item = {**item, "id": item.get("sessionId") or item.get("id"),
                 "messages": [{**message, "role": "assistant" if message.get("type") == "gemini" else message.get("type"),
                               "content": _text(message.get("content"))} for message in item["messages"] if isinstance(message, dict) and message.get("type") in {"user", "gemini"}]}
-    if provider == "folder":
+    if provider in {"folder", "exports"}:
         if isinstance(item.get("mapping"), dict):
             platform = "chatgpt"
         elif isinstance(item.get("chat_messages"), list):
@@ -385,11 +533,44 @@ def _normalize_json_item(item: Any, provider: str, index: int, relative: str) ->
             "source_path": relative}
 
 
+def _iter_json_bytes(raw_bytes: bytes, provider: str, relative: str):
+    data = json.loads(raw_bytes.decode("utf-8-sig", errors="replace"))
+    if isinstance(data, list):
+        for index, item in enumerate(data, 1):
+            normalized = _normalize_json_item(item, provider, index, relative)
+            if normalized:
+                yield normalized
+        return
+    if isinstance(data, dict):
+        for key in ("conversations", "data"):
+            if isinstance(data.get(key), list):
+                for index, item in enumerate(data[key], 1):
+                    normalized = _normalize_json_item(item, provider, index, relative)
+                    if normalized:
+                        yield normalized
+                return
+        raw = data.get("conversation") if isinstance(data.get("conversation"), dict) else data
+        normalized = _normalize_json_item(raw, provider, 1, relative)
+        if normalized:
+            yield normalized
+
+
 def iter_conversations_from_file(path: Path, root: Path, provider: str):
-    """Yield one conversation at a time from large JSON arrays and known logs."""
+    """Yield one conversation at a time from large JSON arrays, ZIP exports, and known logs."""
     relative = path.relative_to(root).as_posix()
     if provider == "aider" and path.name == ".aider.chat.history.md":
         yield from parse_aider_history(path, root)
+        return
+    if path.suffix.lower() == ".zip" and provider == "exports":
+        with zipfile.ZipFile(path) as zf:
+            for info in zf.infolist():
+                if info.is_dir() or not info.filename.lower().endswith(".json") or info.file_size > 250 * 1024 * 1024:
+                    continue
+                if Path(info.filename).name.lower() in {"conversations.json", "chat.json", "chats.json"} or "conversation" in info.filename.lower():
+                    try:
+                        yield from _iter_json_bytes(zf.read(info), provider, f"{relative}!{info.filename}")
+                    except Exception:
+                        continue
         return
     if path.suffix.lower() == ".jsonl":
         conv = parse_jsonl_conversation(path, root, provider)
@@ -397,6 +578,9 @@ def iter_conversations_from_file(path: Path, root: Path, provider: str):
             yield conv
         return
     if path.suffix.lower() != ".json":
+        return
+    if ijson is None:
+        yield from _iter_json_bytes(path.read_bytes(), provider, relative)
         return
     with path.open("rb") as stream:
         lead = stream.read(64).lstrip(b"\xef\xbb\xbf \t\r\n")

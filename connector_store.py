@@ -88,7 +88,7 @@ def adapter_catalog():
         "operations":list(ADAPTER_OPERATIONS),"formats":[suffix.lstrip(".") for suffix in sorted(SUPPORTED_SUFFIXES)],"read_only":True,
         "conversation_formats":["json","jsonl"]+(["md"] if provider=="aider" else []),
         "canonical_contract_version":"1.0",
-        "availability":"format_supported" if provider in {"codex","claude_code","gemini_cli","jan","aider","open_webui","folder"} else "requires_sample_validation"}
+        "availability":"format_supported" if provider in {"antigravity","codex","claude_code","gemini_cli","opencode","jan","exports","aider","open_webui","folder"} else "requires_sample_validation"}
         for provider,definition in PROVIDERS.items()]
 
 def discover():

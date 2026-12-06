@@ -2347,19 +2347,48 @@ body {
       </div>
       <div class="intake-card source-method-panel" data-source-panel="folder">
         <div style="display:flex;justify-content:space-between;gap:16px;align-items:flex-start;flex-wrap:wrap">
-          <div><h3>SeedBridge · connect local AI work</h3><p>Preview a specific folder of conversations from Codex, Claude Code, Gemini CLI, Jan, Aider, or an Open WebUI export. You can also choose another work folder. SeedBridge shows what it can read before you authorize a read-only import or sync.</p></div>
-          <span class="seed-badge" style="background:var(--green-glow);color:var(--green)">Local · consented · read only</span>
+          <div><h3>SeedBridge v2.0 · Automatic AI Discovery &amp; Sync</h3><p>Automatically discover local conversations from <strong>Antigravity, Codex, Claude Code, Gemini CLI, OpenCode, Cursor, Jan, Aider,</strong> and <strong>AI Exports in Downloads</strong> — choose specific platforms or Load All, without ever hunting for hidden folder paths.</p></div>
+          <span class="seed-badge" style="background:var(--green-glow);color:var(--green)">Consented · Scoped · Read Only</span>
         </div>
-        <div id="connector-discovery" style="font-size:12px;color:var(--text-muted);margin:10px 0">Checking this computer for supported AI work…</div>
-        <div style="display:grid;grid-template-columns:minmax(150px,.35fr) minmax(260px,1fr) auto;gap:8px;align-items:center">
-          <select id="connector-provider" class="filter-select" aria-label="AI application">
-            <option value="codex">Codex</option><option value="claude_code">Claude Code</option><option value="gemini_cli">Gemini CLI</option><option value="jan">Jan</option><option value="aider">Aider</option><option value="open_webui">Open WebUI export</option><option value="claude_cowork">Claude Cowork · preview required</option><option value="cursor">Cursor · preview required</option><option value="folder">Other AI or work folder</option>
-          </select>
-          <input id="connector-root-path" class="chat-input" style="width:100%;box-sizing:border-box" placeholder="Paste the specific local conversation folder path" aria-label="Conversation folder path">
-          <button class="btn btn-primary" onclick="connectConversationSource()">Preview source</button>
+        <div id="connector-discovery" style="font-size:12.5px;color:var(--text-muted);margin:12px 0">Checking this computer for supported AI work…</div>
+        <div id="seedbridge-hosted-auto" style="display:none;margin-top:12px">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px">
+            <div style="border:1px solid var(--border);border-radius:12px;padding:14px;background:var(--bg-elevated)">
+              <div style="font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--green);margin-bottom:6px">Option 1 · Automatic PC Discovery &amp; Watch Sync</div>
+              <div style="font-size:12.5px;color:var(--text-muted);line-height:1.5;margin-bottom:12px">Scans only known local AI folders (Antigravity, Codex, Claude Code, Gemini CLI, OpenCode, Cursor, Jan &amp; Downloads exports), shows exact conversation counts per platform, and lets you <strong>Load All</strong> or keep auto-syncing. Pure Python stdlib — zero pip install.</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <a href="/api/v2/seedbridge/download" download="seedreflections-seedbridge.zip" class="btn btn-primary btn-sm" style="text-decoration:none;display:inline-flex;align-items:center">↓ Download SeedBridge (.zip)</a>
+                <button type="button" id="seedbridge-token-btn" class="btn btn-ghost btn-sm" onclick="createSeedBridgeToken()">Create SeedBridge Token</button>
+              </div>
+              <div id="seedbridge-token-box" style="display:none;margin-top:10px;padding:10px;border-radius:8px;background:rgba(63,185,80,.08);border:1px solid rgba(63,185,80,.3);font-size:12px"></div>
+              <ol style="margin:10px 0 0;padding-left:18px;font-size:11.5px;color:var(--text-muted);line-height:1.55">
+                <li>Unzip <code>seedreflections-seedbridge.zip</code> anywhere.</li>
+                <li>Double-click <code>Run-SeedBridge.bat</code> (Windows) or run <code>bash run-seedbridge.sh</code> (Mac/Linux).</li>
+                <li>Paste your token once → review detected platforms → press <strong>A</strong> to load all (and optionally enable Watch Mode).</li>
+              </ol>
+            </div>
+            <div style="border:1px solid var(--border);border-radius:12px;padding:14px;background:var(--bg-elevated)">
+              <div style="font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--cyan);margin-bottom:6px">Option 2 · Instant Browser Folder Picker (No Install)</div>
+              <div style="font-size:12.5px;color:var(--text-muted);line-height:1.5;margin-bottom:12px">Pick any folder on your computer using your browser’s native folder dialog — zero path pasting, zero downloads. Automatically finds and imports <code>.json</code>, <code>.jsonl</code>, <code>.zip</code>, <code>.md</code>, <code>.pdf</code>, and <code>.docx</code> conversation files.</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                <button type="button" id="browser-folder-pick-btn" class="btn btn-ghost btn-sm" onclick="pickLocalFolderInBrowser()">📂 Browse a Local Folder</button>
+                <input type="file" id="browser-folder-fallback" webkitdirectory directory multiple style="display:none" onchange="handleFallbackFolderFiles(this.files)">
+              </div>
+              <div id="browser-folder-status" style="margin-top:10px;font-size:12px;color:var(--text-muted)"></div>
+            </div>
+          </div>
         </div>
-        <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-muted);margin-top:10px"><input type="checkbox" id="connector-consent"> I authorize SeedReflections to read supported conversation files in this folder. It will not modify or delete the source.</label>
-        <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-muted);margin-top:7px"><input type="checkbox" id="connector-auto-sync" checked> Keep new and updated conversations synchronized automatically.</label>
+        <div id="seedbridge-manual-local-box" style="margin-top:10px">
+          <div style="display:grid;grid-template-columns:minmax(150px,.35fr) minmax(260px,1fr) auto;gap:8px;align-items:center">
+            <select id="connector-provider" class="filter-select" aria-label="AI application">
+              <option value="antigravity">Antigravity</option><option value="codex">Codex</option><option value="claude_code">Claude Code</option><option value="gemini_cli">Gemini CLI</option><option value="opencode">OpenCode</option><option value="jan">Jan</option><option value="exports">AI Exports (Downloads)</option><option value="aider">Aider</option><option value="open_webui">Open WebUI export</option><option value="claude_cowork">Claude Cowork · preview required</option><option value="cursor">Cursor · preview required</option><option value="folder">Other AI or work folder</option>
+            </select>
+            <input id="connector-root-path" class="chat-input" style="width:100%;box-sizing:border-box" placeholder="Paste a custom local conversation folder path" aria-label="Conversation folder path">
+            <button class="btn btn-primary" onclick="connectConversationSource()">Preview source</button>
+          </div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-muted);margin-top:10px"><input type="checkbox" id="connector-consent"> I authorize SeedReflections to read supported conversation files in this folder. It will not modify or delete the source.</label>
+          <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-muted);margin-top:7px"><input type="checkbox" id="connector-auto-sync" checked> Keep new and updated conversations synchronized automatically.</label>
+        </div>
         <div id="connector-preview" style="display:none;margin-top:14px;border:1px solid var(--border);border-radius:10px;padding:14px;background:var(--bg-elevated)"></div>
         <div id="connector-list" style="margin-top:14px"></div>
       </div>
@@ -3472,9 +3501,15 @@ async function loadConnectedSources() {
   try {
     var response=await productFetch('/connectors'); var data=await response.json();
     if (!response.ok) throw new Error(data.error || 'Connector status unavailable');
+    var hostedBox=document.getElementById('seedbridge-hosted-auto');
+    var manualBox=document.getElementById('seedbridge-manual-local-box');
     if (data.desktop_bridge_required) {
-      discovery.innerHTML='<strong>Desktop connector required.</strong> Hosted SeedReflections cannot read files on this computer until its local connector is installed and authorized.';
+      discovery.innerHTML='<span style="color:var(--text)"><strong>Hosted workspace mode:</strong></span> Web browsers cannot scan your local hard drive directly. Use <strong>SeedBridge Auto-Scanner</strong> (automatic discovery across all local AI platforms + Watch Mode) or the <strong>Browser Folder Picker</strong> below — no manual path pasting required.';
+      if (hostedBox) hostedBox.style.display='block';
+      if (manualBox) manualBox.style.display='none';
     } else {
+      if (hostedBox) hostedBox.style.display='none';
+      if (manualBox) manualBox.style.display='block';
       var found=[];
       (data.discovered || []).forEach(function(source){
         (source.paths || []).forEach(function(path){ found.push('<button class="btn btn-ghost btn-sm" data-provider="'+escHtml(source.provider)+'" data-path="'+escHtml(path)+'" onclick="selectDetectedSource(this)">'+escHtml(source.name)+' detected</button>'); });
@@ -3487,9 +3522,9 @@ async function loadConnectedSources() {
         });
       });
       discovery.innerHTML=(found.length ? '<div style="display:flex;gap:7px;align-items:center;flex-wrap:wrap"><strong>Sources found:</strong>'+found.join('')+'</div>'
-        : '<strong>Nothing was found automatically.</strong> That usually means those tools were never used on this computer, or their history lives on the web (for example claude.ai or ChatGPT). For web history, use <strong>Upload export</strong> instead.')+
+        : '<strong>Nothing was found automatically.</strong> That usually means those tools were never used on this computer, or their history lives on the web (for example claude.ai or ChatGPT). For live web chats, use the <strong>Browser Clipper</strong>.')+
         '<details style="margin-top:8px"'+(found.length ? '' : ' open')+'><summary style="cursor:pointer">Where SeedBridge looked on this computer</summary><div style="margin-top:6px">'+looked.join('')+
-        '<div style="margin-top:6px">If you keep a project somewhere else, paste its folder path below. Windows folders such as <code>.claude</code> and <code>.codex</code> are hidden; paste <code>%USERPROFILE%\\.claude\\projects</code> into File Explorer\u2019s address bar to open one.</div></div></details>';
+        '<div style="margin-top:6px">If you keep a project somewhere else, paste its folder path below.</div></div></details>';
     }
     var connectors=Array.isArray(data.seedbridge_connectors) ? data.seedbridge_connectors : (data.connectors || []);
     if (!connectors.length) { list.innerHTML='<div style="font-size:12px;color:var(--text-muted)">No AI applications connected yet.</div>'; return; }
@@ -3506,7 +3541,118 @@ async function loadConnectedSources() {
 }
 
 function providerLabel(provider) {
-  return ({codex:'Codex',claude_code:'Claude Code',claude_cowork:'Claude Cowork',cursor:'Cursor',gemini_cli:'Gemini CLI',jan:'Jan',aider:'Aider',open_webui:'Open WebUI export',folder:'AI or work folder'})[provider] || provider;
+  return ({antigravity:'Antigravity',codex:'Codex',claude_code:'Claude Code',claude_cowork:'Claude Cowork',cursor:'Cursor',gemini_cli:'Gemini CLI',opencode:'OpenCode',jan:'Jan',exports:'AI Exports (Downloads)',aider:'Aider',open_webui:'Open WebUI export',folder:'AI or work folder'})[provider] || provider;
+}
+
+async function createSeedBridgeToken() {
+  var btn = document.getElementById('seedbridge-token-btn');
+  var box = document.getElementById('seedbridge-token-box');
+  if (btn) { btn.disabled = true; btn.textContent = 'Creating…'; }
+  try {
+    var resp = await productFetch('/integrations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'SeedBridge Auto-Scanner (' + new Date().toLocaleDateString() + ')', provider: 'automation' })
+    });
+    var data = await resp.json();
+    if (!resp.ok || !data.token) throw new Error(data.error || data.detail || 'Could not create SeedBridge token');
+    if (box) {
+      box.style.display = 'block';
+      box.innerHTML = '<div style="font-weight:700;color:var(--green);margin-bottom:6px">SeedBridge Token (shown once — paste into Run-SeedBridge):</div>'
+        + '<div style="display:flex;gap:8px;align-items:center"><input type="text" readonly value="' + escHtml(data.token) + '" class="chat-input" style="flex:1;font-family:monospace;font-size:12px" onfocus="this.select()">'
+        + '<button type="button" class="btn btn-ghost btn-sm" onclick="navigator.clipboard.writeText(this.previousElementSibling.value);showToast(\'Token copied.\')">Copy</button></div>';
+    }
+    showToast('SeedBridge token created.');
+  } catch (err) {
+    showToast((err && err.message) || 'Could not create SeedBridge token.');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Create SeedBridge Token'; }
+  }
+}
+
+var _BROWSER_PICK_EXTS = { '.json': 1, '.jsonl': 1, '.zip': 1, '.md': 1, '.txt': 1, '.pdf': 1, '.docx': 1, '.html': 1 };
+
+async function _collectDirectoryFiles(dirHandle, depth, out) {
+  if (depth > 4 || out.length >= 60) return;
+  for await (var entry of dirHandle.values()) {
+    if (out.length >= 60) break;
+    if (entry.kind === 'directory') {
+      var dn = (entry.name || '').toLowerCase();
+      if (dn === 'node_modules' || dn === '.git' || dn === '__pycache__' || dn === 'steps' || dn === 'browser_evidence') continue;
+      await _collectDirectoryFiles(entry, depth + 1, out);
+    } else if (entry.kind === 'file') {
+      var lower = (entry.name || '').toLowerCase();
+      var dot = lower.lastIndexOf('.');
+      var ext = dot >= 0 ? lower.slice(dot) : '';
+      if (_BROWSER_PICK_EXTS[ext]) {
+        try {
+          var f = await entry.getFile();
+          if (f && f.size > 0 && f.size <= 150 * 1024 * 1024) out.push(f);
+        } catch (e) {}
+      }
+    }
+  }
+}
+
+async function _uploadPickedFolderFiles(files, folderName) {
+  var statusEl = document.getElementById('browser-folder-status');
+  if (!files || !files.length) {
+    if (statusEl) statusEl.textContent = 'No supported conversation or document files (.json, .jsonl, .zip, .md, .pdf, .docx, .txt) were found in that folder.';
+    return;
+  }
+  if (statusEl) statusEl.innerHTML = 'Found <strong>' + files.length + '</strong> supported file(s) in <code>' + escHtml(folderName || 'selected folder') + '</code>. Importing…';
+  var okCount = 0;
+  var failCount = 0;
+  for (var i = 0; i < files.length; i++) {
+    var file = files[i];
+    if (statusEl) statusEl.textContent = 'Importing ' + (i + 1) + ' of ' + files.length + ': ' + file.name + '…';
+    try {
+      var fd = new FormData();
+      fd.append('file', file, file.name);
+      var resp = await productFetch('/imports/upload', { method: 'POST', body: fd });
+      if (resp.ok) okCount++; else failCount++;
+    } catch (e) {
+      failCount++;
+    }
+  }
+  if (statusEl) {
+    statusEl.innerHTML = '<span style="color:var(--green)">✓ Queued <strong>' + okCount + '</strong> file(s) into your Library'
+      + (failCount ? ' (' + failCount + ' skipped)' : '') + '.</span>';
+  }
+  showToast('Imported ' + okCount + ' file(s) from folder.');
+  if (typeof loadImportLedger === 'function') loadImportLedger();
+  if (typeof _workspaceBridge !== 'undefined' && _workspaceBridge && _workspaceBridge.reloadSources) _workspaceBridge.reloadSources();
+}
+
+async function pickLocalFolderInBrowser() {
+  var statusEl = document.getElementById('browser-folder-status');
+  if (typeof window.showDirectoryPicker === 'function') {
+    try {
+      var dirHandle = await window.showDirectoryPicker({ mode: 'read' });
+      if (statusEl) statusEl.textContent = 'Scanning ' + dirHandle.name + '…';
+      var files = [];
+      await _collectDirectoryFiles(dirHandle, 0, files);
+      await _uploadPickedFolderFiles(files, dirHandle.name);
+      return;
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    }
+  }
+  var fallback = document.getElementById('browser-folder-fallback');
+  if (fallback) fallback.click();
+}
+
+async function handleFallbackFolderFiles(fileList) {
+  var picked = [];
+  var arr = Array.prototype.slice.call(fileList || []);
+  for (var i = 0; i < arr.length && picked.length < 60; i++) {
+    var f = arr[i];
+    var lower = (f.name || '').toLowerCase();
+    var dot = lower.lastIndexOf('.');
+    var ext = dot >= 0 ? lower.slice(dot) : '';
+    if (_BROWSER_PICK_EXTS[ext] && f.size > 0 && f.size <= 150 * 1024 * 1024) picked.push(f);
+  }
+  await _uploadPickedFolderFiles(picked, 'selected folder');
 }
 
 function selectDetectedSource(button) {
