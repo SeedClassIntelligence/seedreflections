@@ -66,19 +66,19 @@ class WebClipperAndPrivateLinksTests(unittest.TestCase):
 
             with zipfile.ZipFile(io.BytesIO(resp.content), "r") as zf:
                 names = set(zf.namelist())
-                self.assertIn("seedreflections-browser-clipper/manifest.json", names)
-                self.assertIn("seedreflections-browser-clipper/popup.html", names)
-                self.assertIn("seedreflections-browser-clipper/popup.js", names)
-                self.assertIn("seedreflections-browser-clipper/lib/extract.js", names)
-                self.assertIn("seedreflections-browser-clipper/lib/send.js", names)
+                self.assertIn("manifest.json", names)
+                self.assertIn("popup.html", names)
+                self.assertIn("popup.js", names)
+                self.assertIn("lib/extract.js", names)
+                self.assertIn("lib/send.js", names)
 
-                manifest = json.loads(zf.read("seedreflections-browser-clipper/manifest.json").decode("utf-8"))
+                manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
                 self.assertEqual(manifest["manifest_version"], 3)
                 self.assertEqual(sorted(manifest["permissions"]), ["activeTab", "scripting", "storage"])
                 self.assertNotIn("host_permissions", manifest)
                 self.assertNotIn("background", manifest)
 
-                popup_html = zf.read("seedreflections-browser-clipper/popup.html").decode("utf-8")
+                popup_html = zf.read("popup.html").decode("utf-8")
                 self.assertIn("https://seedreflections.com", popup_html)
 
 

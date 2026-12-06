@@ -443,7 +443,7 @@ def download_browser_clipper_extension():
             rel = path.relative_to(_EXTENSION_DIR).as_posix()
             if any(part.startswith(".") or part == "__pycache__" for part in path.relative_to(_EXTENSION_DIR).parts):
                 continue
-            zf.write(path, arcname=f"seedreflections-browser-clipper/{rel}")
+            zf.write(path, arcname=rel)
     return Response(
         content=buf.getvalue(),
         media_type="application/zip",
@@ -496,13 +496,13 @@ def download_seedbridge_auto_scanner():
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.write(client_path, arcname="seedreflections-seedbridge/seedbridge_client.py")
-        zf.write(formats_path, arcname="seedreflections-seedbridge/source_formats.py")
-        zf.writestr("seedreflections-seedbridge/Run-SeedBridge.bat", run_bat)
-        sh_info = zipfile.ZipInfo("seedreflections-seedbridge/run-seedbridge.sh")
+        zf.write(client_path, arcname="seedbridge_client.py")
+        zf.write(formats_path, arcname="source_formats.py")
+        zf.writestr("Run-SeedBridge.bat", run_bat)
+        sh_info = zipfile.ZipInfo("run-seedbridge.sh")
         sh_info.external_attr = 0o755 << 16
         zf.writestr(sh_info, run_sh)
-        zf.writestr("seedreflections-seedbridge/README.txt", readme)
+        zf.writestr("README.txt", readme)
     return Response(
         content=buf.getvalue(),
         media_type="application/zip",

@@ -149,15 +149,15 @@ class SeedBridgeAutoDiscoveryTests(unittest.TestCase):
             extract_dir = Path(tmp) / "unpacked"
             with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
                 names = set(zf.namelist())
-                self.assertIn("seedreflections-seedbridge/seedbridge_client.py", names)
-                self.assertIn("seedreflections-seedbridge/source_formats.py", names)
-                self.assertIn("seedreflections-seedbridge/Run-SeedBridge.bat", names)
-                self.assertIn("seedreflections-seedbridge/run-seedbridge.sh", names)
-                self.assertIn("seedreflections-seedbridge/README.txt", names)
+                self.assertIn("seedbridge_client.py", names)
+                self.assertIn("source_formats.py", names)
+                self.assertIn("Run-SeedBridge.bat", names)
+                self.assertIn("run-seedbridge.sh", names)
+                self.assertIn("README.txt", names)
                 zf.extractall(extract_dir)
 
             # Execute the unpacked standalone script from an isolated directory with NO repo on PYTHONPATH!
-            pkg_dir = extract_dir / "seedreflections-seedbridge"
+            pkg_dir = extract_dir
             env = {k: v for k, v in os.environ.items() if k.upper() != "PYTHONPATH"}
             env["SEEDBRIDGE_HOME"] = str(Path(tmp) / "isolated-home")
             run = subprocess.run(
