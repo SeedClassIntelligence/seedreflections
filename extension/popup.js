@@ -1,7 +1,9 @@
 (function () {
   var S = globalThis.__seedSend;
+  var E = globalThis.__seedExtract;
   var $ = function (id) { return document.getElementById(id); };
   var captured = null;
+  var isPaired = false;
 
   function setStatus(msg) { $('status').textContent = msg || ''; }
   function setError(msg) { $('error').textContent = msg || ''; }
@@ -11,9 +13,37 @@
 
   async function load() {
     var saved = await store().get(['server', 'token']);
-    var paired = !!(saved.server && saved.token);
-    show('pair', !paired); show('capture', paired);
-    if (paired) $('paired-to').textContent = 'Connected to ' + saved.server;
+    isPaired = !!(saved.server && saved.token);
+    show('pair', !isPaired);
+    show('capture', isPaired);
+    show('send', isPaired);
+    if (isPaired) $('paired-to').textContent = 'Connected to ' + saved.server;
+  }
+
+  async function readCurrentTab() {
+    setError(''); setStatus(''); show('preview', false); show('diag-box', false); captured = null;
+    try {
+      var tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+      var tab = tabs[0]; if (!tab) throw new Error('No active tab.');
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['lib/extract.js'] });
+      var run = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: function () { return globalThis.__seedExtract.extract(document, location); } });
+      var result = run && run[0] && run[0].result;
+      if (!result || !result.ok) {
+        setError((result && result.message) || 'This page could not be read.');
+        if (result && result.platform) show('diag-box', true);
+        return;
+      }
+      captured = result;
+      var words = result.wordCount != null ? ' · ' + result.wordCount.toLocaleString() + ' words' : '';
+      $('p-title').textContent = result.title;
+      $('p-meta').textContent = result.messages.length + ' messages' + words + ' · ' + (result.platformLabel || result.platform);
+      $('p-first').textContent = result.messages[0].text.slice(0, 220);
+      $('p-notice').textContent = result.notice;
+      show('send', isPaired);
+      show('preview', true);
+    } catch (e) {
+      setError('This page could not be read. Open a supported conversation (ChatGPT, Claude, Gemini, DeepSeek, Perplexity, or Grok) and try again.');
+    }
   }
 
   $('pair-form').addEventListener('submit', async function (event) {
@@ -29,22 +59,41 @@
     } catch (e) { setError(e.message || 'Could not connect.'); }
   });
 
-  $('read').addEventListener('click', async function () {
-    setError(''); setStatus(''); show('preview', false); show('diag-box', false); captured = null;
+  $('read').addEventListener('click', readCurrentTab);
+  $('read-local').addEventListener('click', readCurrentTab);
+
+  $('copy-md').addEventListener('click', async function () {
+    if (!captured) return;
+    setError('');
     try {
-      var tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-      var tab = tabs[0]; if (!tab) throw new Error('No active tab.');
-      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['lib/extract.js'] });
-      var run = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: function () { return globalThis.__seedExtract.extract(document, location); } });
-      var result = run && run[0] && run[0].result;
-      if (!result || !result.ok) { setError((result && result.message) || 'This page could not be read.'); if (result && result.platform) show('diag-box', true); return; }
-      captured = result;
-      $('p-title').textContent = result.title;
-      $('p-meta').textContent = result.messages.length + ' messages from ' + result.platform;
-      $('p-first').textContent = result.messages[0].text.slice(0, 200);
-      $('p-notice').textContent = result.notice;
-      show('preview', true);
-    } catch (e) { setError('This page could not be read. Open a supported conversation (ChatGPT, Claude or Gemini) and try again.'); }
+      var md = E.toMarkdown(captured);
+      await navigator.clipboard.writeText(md);
+      var words = captured.wordCount != null ? captured.wordCount.toLocaleString() + ' words' : captured.messages.length + ' messages';
+      setStatus('Copied clean Markdown (' + words + ') to clipboard.');
+    } catch (e) {
+      setError('Could not copy Markdown to clipboard.');
+    }
+  });
+
+  $('download-md').addEventListener('click', function () {
+    if (!captured) return;
+    setError('');
+    try {
+      var md = E.toMarkdown(captured);
+      var filename = E.safeFilename(captured.title, captured.platform);
+      var blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+      setStatus('Downloaded ' + filename);
+    } catch (e) {
+      setError('Could not create Markdown download.');
+    }
   });
 
   $('diag').addEventListener('click', async function () {
@@ -62,7 +111,6 @@
       var saved = await store().get(['server', 'token']);
       var result = await S.send(saved.server, saved.token, captured);
       setStatus('Saved ' + (result.message_count || captured.messages.length) + ' messages. Open SeedReflections to review them.');
-      show('preview', false); captured = null;
     } catch (e) { setStatus(''); setError(e.message || 'Could not save.'); }
     button.disabled = false;
   });

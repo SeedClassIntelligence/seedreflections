@@ -39,18 +39,41 @@ class _HTMLText(HTMLParser):
             self.parts.append(data.strip())
 
 
+_PRINT_NOISE_PATTERNS = (
+    re.compile(r"(?im)^\s*Take your curiosity further\s*$"),
+    re.compile(r"(?im)^\s*Scan to get the ChatGPT app\s*$"),
+    re.compile(r"(?im)^\s*\d+\s*/\s*\d+\s*$"),
+)
+
+
+def _clean_pdf_page_text(text, strip_print_chrome=False):
+    cleaned = str(text or "").replace("\r\n", "\n")
+    if strip_print_chrome:
+        for pat in _PRINT_NOISE_PATTERNS:
+            cleaned = pat.sub("", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
 def _pdf(content):
     from pypdf import PdfReader
     reader = PdfReader(io.BytesIO(content))
-    pages = []
-    unreadable = []
+    raw_pages = []
     for index, page in enumerate(reader.pages, 1):
         try:
             text = page.extract_text() or ""
         except Exception:
             text = ""
-        if text.strip():
-            pages.append(f"[Page {index}]\n{text.strip()}")
+        raw_pages.append((index, text))
+    # Strip repeating ChatGPT print footer noise when detected across multiple pages
+    banner_hits = sum(1 for _, t in raw_pages if "Take your curiosity further" in t or "Scan to get the ChatGPT app" in t)
+    strip_chrome = banner_hits >= 2
+    pages = []
+    unreadable = []
+    for index, raw_text in raw_pages:
+        text = _clean_pdf_page_text(raw_text, strip_print_chrome=strip_chrome)
+        if text:
+            pages.append(f"[Page {index}]\n{text}")
         else:
             unreadable.append(index)
     coverage = {"unit": "pages", "detected": len(reader.pages), "processed": len(reader.pages) - len(unreadable),
@@ -143,6 +166,22 @@ def extract_document(content, filename, allow_zip=True):
         coverage["status"] = "partial"
         coverage["reason"] = "No readable text was extracted. OCR may be required."
     return {"text": text, "coverage": coverage}
+
+
+def ingest_uploaded_bytes(filename, content):
+    """Extract readable text (or structured JSON conversations) from uploaded bytes without writing to legacy stores."""
+    ext = Path(filename or "").suffix.lower()
+    if ext == ".json":
+        try:
+            data = json.loads(content.decode("utf-8-sig", errors="replace"))
+            if isinstance(data, dict) and isinstance(data.get("conversations"), list):
+                return {"conversations": data["conversations"], "coverage": {"unit": "conversations", "detected": len(data["conversations"]), "processed": len(data["conversations"]), "unreadable": [], "status": "complete"}}
+            if isinstance(data, list) and data and isinstance(data[0], dict) and ("messages" in data[0] or "mapping" in data[0]):
+                return {"conversations": data, "coverage": {"unit": "conversations", "detected": len(data), "processed": len(data), "unreadable": [], "status": "complete"}}
+            return {"text": json.dumps(data, indent=2, ensure_ascii=False), "coverage": {"unit": "file", "detected": 1, "processed": 1, "unreadable": [], "status": "complete"}}
+        except Exception:
+            return {"text": content.decode("utf-8-sig", errors="replace"), "coverage": {"unit": "file", "detected": 1, "processed": 1, "unreadable": [], "status": "complete"}}
+    return extract_document(content, filename)
 
 
 def archive_coverage(conversations):

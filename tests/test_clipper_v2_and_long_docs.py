@@ -1,0 +1,296 @@
+"""End-to-end verification for SeedReflections Capture v0.2 (lossless Markdown)
+and zero-truncation long-thread / PDF ingestion and Workspace AI reading.
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+import archive_store
+import document_ingest
+from scia_api.app import create_app
+from scia_api.model_gateway_v2 import GatewayEvent, ToolCall
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _make_text_pdf_bytes(pages: list[str]) -> bytes:
+    """Create a valid minimal multi-page PDF with real selectable text using pypdf."""
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    for page_text in pages:
+        page = writer.add_blank_page(width=612, height=792)
+        # Minimal valid PDF content stream drawing lines with Helvetica
+        lines = [ln.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") for ln in page_text.splitlines()]
+        ops = ["BT", "/F1 11 Tf", "50 740 Td", "14 TL"]
+        for idx, ln in enumerate(lines):
+            if idx == 0:
+                ops.append(f"({ln}) Tj")
+            else:
+                ops.append(f"T* ({ln}) Tj")
+        ops.append("ET")
+        stream_bytes = "\n".join(ops).encode("latin-1", errors="replace")
+
+        from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+        font_dict = DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+            }
+        )
+        font_ref = writer._add_object(font_dict)
+        page[NameObject("/Resources")] = DictionaryObject(
+            {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font_ref})}
+        )
+        content_stream = DecodedStreamObject()
+        content_stream.set_data(stream_bytes)
+        content_ref = writer._add_object(content_stream)
+        page[NameObject("/Contents")] = content_ref
+
+    buf = io.BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+class ClipperV2AndLongDocsTests(unittest.TestCase):
+    def test_clipper_v2_markdown_serializer_and_manifest(self):
+        manifest = json.loads((ROOT / "extension/manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["version"], "0.2.0")
+        self.assertEqual(sorted(manifest["permissions"]), ["activeTab", "scripting", "storage"])
+        self.assertNotIn("host_permissions", manifest)
+        self.assertNotIn("content_scripts", manifest)
+        self.assertNotIn("background", manifest)
+
+        popup_html = (ROOT / "extension/popup.html").read_text(encoding="utf-8")
+        self.assertIn('id="copy-md"', popup_html)
+        self.assertIn('id="download-md"', popup_html)
+        self.assertIn('id="read-local"', popup_html)
+
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "Node.js is required to test extension/lib/extract.js")
+        js_check = r"""
+const ext = require('./extension/lib/extract.js');
+// Minimal DOM mock for testing code blocks, tables, UI chrome stripping, headings, and lists
+function el(tag, attrs, children) {
+  const node = {
+    nodeType: 1,
+    tagName: tag.toUpperCase(),
+    className: (attrs && attrs.className) || '',
+    _attrs: attrs || {},
+    childNodes: [],
+    children: [],
+    parentElement: null,
+    getAttribute(k) { return this._attrs[k] !== undefined ? this._attrs[k] : null; },
+    matches(sel) {
+      return sel.split(',').some(s => {
+        s = s.trim();
+        if (s.startsWith('[data-message-author-role]')) return !!this._attrs['data-message-author-role'];
+        return false;
+      });
+    },
+    closest() { return null; },
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (n) => {
+        for (const c of n.childNodes || []) {
+          if (c.nodeType !== 1) continue;
+          const match = sel.split(',').some(s => {
+            s = s.trim();
+            if (s === '[data-message-author-role]') return !!c._attrs['data-message-author-role'];
+            return c.tagName.toLowerCase() === s.toLowerCase();
+          });
+          if (match) out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    },
+    get textContent() { return this.childNodes.map(c => c.nodeType === 3 ? c.nodeValue : c.textContent).join(''); }
+  };
+  for (const ch of (children || [])) {
+    const n = typeof ch === 'string' ? { nodeType: 3, nodeValue: ch } : ch;
+    if (n.nodeType === 1) { n.parentElement = node; node.children.push(n); }
+    node.childNodes.push(n);
+  }
+  return node;
+}
+
+const doc = el('body', {}, [
+  el('div', { 'data-message-author-role': 'user' }, [
+    el('p', {}, ['Summarize the harness skeleton.'])
+  ]),
+  el('div', { 'data-message-author-role': 'assistant' }, [
+    el('h2', {}, ['Universal Harness']),
+    el('p', {}, ['Keep ', el('strong', {}, ['contracts']), ' clean.']),
+    el('pre', {}, [
+      el('div', {}, ['python', el('button', {}, ['Copy code'])]),
+      el('code', { className: 'language-python' }, ['def run_harness():\n    return "ok"\n'])
+    ]),
+    el('table', {}, [
+      el('tr', {}, [el('th', {}, ['Layer']), el('th', {}, ['Role'])]),
+      el('tr', {}, [el('td', {}, ['Sandbox']), el('td', {}, ['OS boundary'])])
+    ]),
+    el('button', {}, ['Copy']),
+    el('div', { 'data-testid': 'copy-turn-action-button' }, ['Copied!'])
+  ])
+]);
+doc.title = 'DeepSeek Harness Concepts | ChatGPT';
+
+const res = ext.extract(doc, { hostname: 'chatgpt.com', pathname: '/c/6a56250e-af50-83e8-9f9c-50c866e2dbcc', origin: 'https://chatgpt.com' });
+const md = ext.toMarkdown(res);
+const fn = ext.safeFilename(res.title, res.platform);
+const ds = ext.siteFor('chat.deepseek.com');
+const px = ext.siteFor('www.perplexity.ai');
+const gk = ext.siteFor('grok.com');
+const bad = ext.siteFor('example.com');
+console.log(JSON.stringify({ ok: res.ok, count: res.messages.length, wordCount: res.wordCount, md, fn, ds: ds && ds.platform, px: px && px.platform, gk: gk && gk.platform, bad }));
+"""
+        done = subprocess.run([node, "-e", js_check], cwd=str(ROOT), capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        data = json.loads(done.stdout.strip())
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["count"], 2)
+        self.assertGreater(data["wordCount"], 10)
+        md = data["md"]
+        self.assertIn("# DeepSeek Harness Concepts", md)
+        self.assertIn("## You", md)
+        self.assertIn("## ChatGPT", md)
+        self.assertIn("```python\ndef run_harness():\n    return \"ok\"\n```", md)
+        self.assertIn("| Layer | Role |", md)
+        self.assertIn("| --- | --- |", md)
+        self.assertIn("| Sandbox | OS boundary |", md)
+        self.assertNotIn("Copy code", md)
+        self.assertNotIn("Copied!", md)
+        self.assertEqual(data["fn"], "deepseek-harness-concepts.md")
+        self.assertEqual(data["ds"], "deepseek")
+        self.assertEqual(data["px"], "perplexity")
+        self.assertEqual(data["gk"], "grok")
+        self.assertIsNone(data["bad"])
+
+        # Round-trip: exported Markdown parses straight back into user/assistant turns in SeedReflections
+        parsed = archive_store.split_text_into_messages(md)
+        roles = [m["role"] for m in parsed]
+        self.assertIn("user", roles)
+        self.assertIn("assistant", roles)
+        self.assertTrue(any("def run_harness()" in m["content"] for m in parsed if m["role"] == "assistant"))
+
+    def test_pdf_print_noise_stripped_and_long_pdf_auto_indexed_zero_truncation(self):
+        # Build a 12-page printed ChatGPT-like PDF totaling > 18,000 chars with a unique fact on Page 12
+        pages = []
+        for idx in range(1, 13):
+            filler = f"Architecture section {idx}: " + ("deterministic contract boundary verification " * 42)
+            special = "FINAL_PAGE_12_MARKER: Build/Learn/Inspect/Lab projection contract." if idx == 12 else ""
+            pages.append(
+                f"{idx} / 12\n"
+                f"{filler}\n"
+                f"{special}\n"
+                "Take your curiosity further\n"
+                "Scan to get the ChatGPT app"
+            )
+        pdf_bytes = _make_text_pdf_bytes(pages)
+
+        extracted = document_ingest.extract_document(pdf_bytes, "DeepSeek_Harness_Printed.pdf")
+        self.assertEqual(extracted["coverage"]["detected"], 12)
+        self.assertEqual(extracted["coverage"]["processed"], 12)
+        self.assertNotIn("Take your curiosity further", extracted["text"])
+        self.assertNotIn("Scan to get the ChatGPT app", extracted["text"])
+        self.assertIn("FINAL_PAGE_12_MARKER", extracted["text"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            data_dir.mkdir(parents=True, exist_ok=True)
+            app = create_app(mode="local", data_dir=data_dir)
+            client = TestClient(app)
+
+            # 1) Upload PDF to /api/v2/work/extract-attachment -> must extract real text, NOT raw %PDF binary,
+            #    and auto-archive the full multi-page PDF into the workspace archive.
+            resp = client.post(
+                "/api/v2/work/extract-attachment",
+                files={"file": ("DeepSeek_Harness_Printed.pdf", pdf_bytes, "application/pdf")},
+            )
+            self.assertEqual(resp.status_code, 200, resp.text)
+            payload = resp.json()
+            self.assertFalse(payload["text"].startswith("%PDF"))
+            self.assertGreater(payload["total_chars"], 16000)
+            self.assertTrue(payload["truncated"])
+            self.assertGreaterEqual(payload["total_chunks"], 3)
+            archived_cid = payload.get("conversation_id")
+            self.assertTrue(archived_cid, "Large PDF must auto-archive with conversation_id")
+
+            # 2) Verify search_in_conversation + paged read_conversation reach Page 12 with zero truncation!
+            tool_results_seen = []
+
+            def fake_stream(route, messages, tools, caller="workspace_stream"):
+                # Inspect tool results fed back into messages
+                tool_msgs = [m["content"] for m in messages if isinstance(m.get("content"), str) and m["content"].startswith("TOOL RESULT")]
+                if len(tool_msgs) == 0:
+                    yield GatewayEvent(kind="tool_call", tool_call=ToolCall(
+                        id="tc-search",
+                        name="search_in_conversation",
+                        arguments={"conversation_id": archived_cid, "query": "FINAL_PAGE_12_MARKER"},
+                    ))
+                    return
+                if len(tool_msgs) == 1:
+                    tool_results_seen.append(tool_msgs[-1])
+                    # Parse ordinal from search hit and read that chunk with char_offset paging
+                    parsed_res = json.loads(tool_msgs[-1].split("\n", 1)[1])
+                    hit_ordinal = parsed_res["matches"][0]["ordinal"]
+                    yield GatewayEvent(kind="tool_call", tool_call=ToolCall(
+                        id="tc-read-p1",
+                        name="read_conversation",
+                        arguments={"conversation_id": archived_cid, "start": hit_ordinal, "count": 1, "char_offset": 0, "max_chars": 800},
+                    ))
+                    return
+                if len(tool_msgs) == 2:
+                    tool_results_seen.append(tool_msgs[-1])
+                    parsed_read = json.loads(tool_msgs[-1].split("\n", 1)[1])
+                    next_off = parsed_read["messages"][0].get("next_char_offset")
+                    ordinal = parsed_read["messages"][0]["ordinal"]
+                    if next_off:
+                        yield GatewayEvent(kind="tool_call", tool_call=ToolCall(
+                            id="tc-read-p2",
+                            name="read_conversation",
+                            arguments={"conversation_id": archived_cid, "start": ordinal, "count": 1, "char_offset": next_off, "max_chars": 4000},
+                        ))
+                        return
+                tool_results_seen.append(tool_msgs[-1])
+                yield GatewayEvent(kind="delta", text="Verified Page 12 Build/Learn/Inspect/Lab projection contract.")
+                yield GatewayEvent(kind="done", prompt_tokens=10, completion_tokens=10, cost_usd=0.0)
+
+            runtime = app.state.runtime
+            runtime.gateway.stream_chat = fake_stream
+
+            stream_resp = client.post(
+                "/api/v2/work/stream",
+                json={
+                    "prompt": "Find the Page 12 projection contract in this PDF.",
+                    "attached_files": [payload],
+                },
+            )
+            self.assertEqual(stream_resp.status_code, 200, stream_resp.text)
+            self.assertIn("Verified Page 12", stream_resp.text)
+            self.assertGreaterEqual(len(tool_results_seen), 2)
+            search_json = json.loads(tool_results_seen[0].split("\n", 1)[1])
+            self.assertGreaterEqual(search_json["total_matches"], 1)
+            self.assertIn("FINAL_PAGE_12_MARKER", search_json["matches"][0]["excerpt"])
+            # Confirm paged char_offset read returned has_more + next_char_offset cleanly
+            read1_json = json.loads(tool_results_seen[1].split("\n", 1)[1])
+            self.assertTrue(read1_json["messages"][0]["has_more"])
+            self.assertEqual(read1_json["messages"][0]["next_char_offset"], 800)
+
+
+if __name__ == "__main__":
+    unittest.main()

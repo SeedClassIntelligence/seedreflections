@@ -17,8 +17,8 @@
   } catch (e) {}
 })();
 </script>
-<link id="seed-agent-workspace-css" rel="stylesheet" href="/assets/agent-workspace.css?v=20261205-10">
-<script defer src="/assets/agent-workspace.js?v=20261205-10"></script>
+<link id="seed-agent-workspace-css" rel="stylesheet" href="/assets/agent-workspace.css?v=20261206-01">
+<script defer src="/assets/agent-workspace.js?v=20261206-01"></script>
 <style>
 html.aw-booting .section:not(#section-workspace),
 html.aw-booting #section-workspace .section-head,
@@ -7376,8 +7376,8 @@ async function loadWorkspaceTools() {
     var clipperHtml = ''
       + '<div class="mcp-cli-box">'
       + '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">'
-      + '<div><strong style="font-size:14px">1-Click Browser Clipper (ChatGPT, Claude &amp; Gemini)</strong>'
-      + '<div class="mcp-hint">Save any private <code>chatgpt.com/c/...</code>, <code>claude.ai/chat/...</code>, or <code>gemini.google.com/app/...</code> conversation straight from your open browser tab into your SeedReflections Library. Runs only when you click (zero background tracking, MIT-licensed).</div></div>'
+      + '<div><strong style="font-size:14px">1-Click Browser Clipper v0.2 (Clean Markdown + Direct Save)</strong>'
+      + '<div class="mcp-hint">Capture any open <code>ChatGPT</code>, <code>Claude</code>, <code>Gemini</code>, <code>DeepSeek</code>, <code>Perplexity</code>, or <code>Grok</code> thread as lossless Markdown (preserving code blocks, tables &amp; turns) — <strong>Save to SeedReflections</strong>, <strong>Copy Markdown</strong>, or <strong>Download .md</strong>. Runs only when you click (zero background tracking, MIT-licensed).</div></div>'
       + '<div style="display:flex;gap:8px;flex-wrap:wrap">'
       + '<a href="/api/v2/extension/download" download="seedreflections-browser-clipper.zip" class="tool-action" style="text-decoration:none;display:inline-flex;align-items:center">↓ Download Extension (.zip)</a>'
       + '<button type="button" class="btn btn-primary btn-sm" id="clipper-token-btn" onclick="createClipperTokenFromTools()">Create Clipper Token</button>'
@@ -8544,13 +8544,13 @@ async function mountAgentWorkspaceIfAvailable() {
       var link = document.createElement('link');
       link.id = 'seed-agent-workspace-css';
       link.rel = 'stylesheet';
-      link.href = '/assets/agent-workspace.css?v=20261205-10';
+      link.href = '/assets/agent-workspace.css?v=20261206-01';
       document.head.appendChild(link);
     }
     await new Promise(function(resolve, reject) {
       if (window.SeedAgentWorkspace) { resolve(); return; }
       var script = document.createElement('script');
-      script.src = '/assets/agent-workspace.js?v=20261205-10';
+      script.src = '/assets/agent-workspace.js?v=20261206-01';
       script.onload = resolve;
       script.onerror = reject;
       document.body.appendChild(script);

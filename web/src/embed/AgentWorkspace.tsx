@@ -28,6 +28,10 @@ interface AttachedFile {
   bytes: number;
   preview: string;
   text: string;
+  conversation_id?: string | null;
+  total_chars?: number;
+  total_chunks?: number;
+  truncated?: boolean;
 }
 
 interface AttachedConversation {
@@ -1025,6 +1029,10 @@ export const AgentWorkspace: React.FC<{
           body: fd,
         });
         setAttachedFiles((prev) => [...prev, extracted]);
+        if (extracted.conversation_id) {
+          void loadSourcesAndArtifacts(libraryQuery, libraryPage);
+          callbacks?.onSourcesImported?.();
+        }
       }
       textareaRef.current?.focus();
     } catch (err) {
@@ -1448,6 +1456,10 @@ export const AgentWorkspace: React.FC<{
             data_b64: f.data_b64,
             text: f.text,
             preview: f.preview,
+            conversation_id: f.conversation_id,
+            total_chars: f.total_chars,
+            total_chunks: f.total_chunks,
+            truncated: f.truncated,
           })),
         }),
       });
@@ -1863,7 +1875,10 @@ export const AgentWorkspace: React.FC<{
               ) : (
                 <span aria-hidden="true">{f.kind === "audio" ? "🎙️" : "📎"}</span>
               )}
-              <span>{f.filename}</span>
+              <span>
+                {f.filename}
+                {f.conversation_id && f.total_chunks ? ` (${f.total_chunks} chunks · indexed)` : ""}
+              </span>
               <button
                 type="button"
                 aria-label={`Remove ${f.filename}`}
@@ -3085,7 +3100,10 @@ export const AgentWorkspace: React.FC<{
                               ) : (
                                 <span aria-hidden="true">📎</span>
                               )}
-                              <span>{f.filename}</span>
+                              <span>
+                {f.filename}
+                {f.conversation_id && f.total_chunks ? ` (${f.total_chunks} chunks · indexed)` : ""}
+              </span>
                             </span>
                           ))}
                         </div>

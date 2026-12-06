@@ -1,14 +1,14 @@
 # SeedReflections Capture (browser extension)
 
-Saves the one AI conversation you have open to your own SeedReflections archive. It reads the page only when you click the toolbar button, shows you what it found, and sends it only after you click **Save**.
+Captures the AI conversation you have open as clean, lossless Markdown (preserving code blocks, tables, headings, and turns) — copy to clipboard, download `.md`, or save straight to your SeedReflections archive. It reads the page only when you click the toolbar button, shows you what it found, and sends it only after you click **Save**.
 
-Supported pages: ChatGPT (chatgpt.com), Claude (claude.ai), Gemini (gemini.google.com). For everything else, and for complete history, use each service's data export and import it in SeedReflections.
+Supported pages: ChatGPT (`chatgpt.com`), Claude (`claude.ai`), Gemini (`gemini.google.com`), DeepSeek (`chat.deepseek.com`), Perplexity (`perplexity.ai`), and Grok (`grok.com`). For complete account-wide history, use each service's data export and import it in SeedReflections.
 
 ## Try it (unpacked)
 1. Chrome → `chrome://extensions` → turn on Developer mode → **Load unpacked** → choose this `extension` folder.
-2. In SeedReflections open Settings, create an API connection (name it "Browser extension"), and copy the token.
-3. Click the extension icon, paste your SeedReflections address and the token, press **Connect**, and approve Chrome's prompt (it covers that one address only).
-4. Open a conversation, click the icon, **Read this conversation**, check the preview, **Save to SeedReflections**.
+2. In SeedReflections open **Tools → Browser Clipper** (or Settings), click **Create Clipper Token**, and copy the token.
+3. Click the extension icon, paste your SeedReflections address (`https://seedreflections.com`) and the token, press **Connect**, and approve Chrome's prompt (it covers that one address only).
+4. Open a conversation, click the icon, **Read this conversation**, check the preview, then **Save to SeedReflections**, **Copy Markdown**, or **Download .md**. (You can also export clean Markdown locally without pairing.)
 
 For a local install the address is `http://127.0.0.1:8476` (or your port). Plain http is accepted only for localhost.
 

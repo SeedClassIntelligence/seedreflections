@@ -497,30 +497,119 @@ def import_json_path(path, filename="export.json"):
     return {"import_id":import_id,"platform":platform,"message_count":message_total,"conversations":normalized,"duplicate":False,"reconciliation":{"added":added,"updated":updated,"unchanged":unchanged}}
 
 
+_ROLE_MAP = {
+    "user": "user",
+    "human": "user",
+    "you": "user",
+    "assistant": "assistant",
+    "chatgpt": "assistant",
+    "claude": "assistant",
+    "gemini": "assistant",
+    "deepseek": "assistant",
+    "perplexity": "assistant",
+    "grok": "assistant",
+    "system": "system",
+}
+
+
+def _chunk_long_message(role, text, max_chunk_chars=6000):
+    """Split an overlong message on [Page N] or paragraph boundaries so nothing is truncated."""
+    cleaned = str(text or "").strip()
+    if not cleaned:
+        return []
+    if max_chunk_chars <= 0 or len(cleaned) <= max_chunk_chars:
+        return [{"role": role, "content": cleaned}]
+    # Prefer splitting at [Page N] markers when present (e.g. multi-page PDFs), then double-newlines.
+    if "[Page " in cleaned:
+        blocks = re.split(r"(?=\[Page \d+\])", cleaned)
+    else:
+        blocks = re.split(r"\n{2,}", cleaned)
+    chunks = []
+    buf = []
+    buf_len = 0
+    for block in blocks:
+        part = block.strip()
+        if not part:
+            continue
+        if len(part) > max_chunk_chars:
+            if buf:
+                chunks.append({"role": role, "content": "\n\n".join(buf)})
+                buf, buf_len = [], 0
+            for pos in range(0, len(part), max_chunk_chars):
+                piece = part[pos : pos + max_chunk_chars].strip()
+                if piece:
+                    chunks.append({"role": role, "content": piece})
+            continue
+        if buf and buf_len + len(part) + 2 > max_chunk_chars:
+            chunks.append({"role": role, "content": "\n\n".join(buf)})
+            buf, buf_len = [part], len(part)
+        else:
+            buf.append(part)
+            buf_len += len(part) + (2 if buf_len else 0)
+    if buf:
+        chunks.append({"role": role, "content": "\n\n".join(buf)})
+    return chunks
+
+
+def split_text_into_messages(text, max_chunk_chars=6000):
+    """Parse pasted text, Markdown transcripts, or multi-page PDFs into structured, readable message chunks."""
+    content = str(text or "").strip()
+    if not content:
+        return []
+    raw_messages = []
+    current_role = "user"
+    buffer = []
+    in_fence = False
+    for line in content.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            buffer.append(line)
+            continue
+        mapped = None
+        remainder = ""
+        if not in_fence:
+            # 1) Markdown heading speakers from SeedReflections Capture (.md): "## You", "## ChatGPT", "## Assistant"
+            heading_match = re.match(r"^#{1,3}\s+([A-Za-z][A-Za-z0-9 _-]{0,24})\s*$", stripped)
+            if heading_match:
+                mapped = _ROLE_MAP.get(heading_match.group(1).strip().lower())
+            # 2) Colon-delimited labels: "You: ...", "ChatGPT: ...", "User: ..."
+            if not mapped:
+                label, separator, rem = stripped.partition(":")
+                if separator and len(label) <= 24:
+                    mapped = _ROLE_MAP.get(label.strip().lower())
+                    if mapped:
+                        remainder = rem.strip()
+            # 3) Standalone speaker line from browser-printed ChatGPT/Claude PDFs ("You" / "ChatGPT")
+            if not mapped and stripped.lower() in {"you", "chatgpt", "claude", "gemini", "deepseek"}:
+                mapped = _ROLE_MAP.get(stripped.lower())
+        if mapped:
+            if buffer:
+                body = "\n".join(buffer).strip()
+                if body and body != "---":
+                    raw_messages.append({"role": current_role, "content": body})
+            current_role = mapped
+            buffer = [remainder] if remainder else []
+        else:
+            buffer.append(line)
+    if buffer:
+        body = "\n".join(buffer).strip()
+        if body and body != "---":
+            raw_messages.append({"role": current_role, "content": body})
+    raw_messages = [m for m in raw_messages if m["content"]]
+    if not raw_messages:
+        raw_messages = [{"role": "user", "content": content}]
+    chunked = []
+    for msg in raw_messages:
+        chunked.extend(_chunk_long_message(msg["role"], msg["content"], max_chunk_chars=max_chunk_chars))
+    return chunked
+
+
 def import_text(text, title="Pasted conversation", filename="pasted-conversation.txt"):
     content = str(text or "").strip()
     if not content:
         raise ValueError("Conversation text is required")
-    messages = []
-    current_role = "user"
-    buffer = []
-    role_names = {"user": "user", "human": "user", "you": "user", "assistant": "assistant",
-                  "chatgpt": "assistant", "claude": "assistant", "gemini": "assistant", "system": "system"}
-    for line in content.splitlines():
-        stripped = line.strip()
-        label, separator, remainder = stripped.partition(":")
-        mapped = role_names.get(label.lower()) if separator else None
-        if mapped:
-            if buffer:
-                messages.append({"role": current_role, "content": "\n".join(buffer).strip()})
-            current_role, buffer = mapped, [remainder.strip()]
-        else:
-            buffer.append(line)
-    if buffer:
-        messages.append({"role": current_role, "content": "\n".join(buffer).strip()})
-    messages = [message for message in messages if message["content"]]
-    if not messages:
-        messages = [{"role": "user", "content": content}]
+    messages = split_text_into_messages(content, max_chunk_chars=6000)
     payload = [{"id": uuid.uuid4().hex, "title": str(title or "Pasted conversation"),
                 "created_at": _now(), "messages": messages}]
     return import_json(json.dumps(payload, ensure_ascii=False), filename)
