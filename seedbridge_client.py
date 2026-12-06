@@ -9,7 +9,7 @@ conversation files incrementally via SHA-256 hashing.
 """
 from __future__ import annotations
 
-import argparse, base64, ctypes, hashlib, json, os, sqlite3, sys, time, urllib.error, urllib.parse, urllib.request
+import argparse, base64, ctypes, hashlib, json, os, platform, shutil, socket, sqlite3, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 from contextlib import contextmanager
 from ctypes import wintypes
 from datetime import datetime, timezone
@@ -32,7 +32,7 @@ except ImportError:
         provider_catalog,
     )
 
-VERSION = "2.0"
+VERSION = "3.0"
 DEFAULT_SERVER = "https://seedreflections.com"
 MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024
 MAX_SESSION_FILE_BYTES = 250 * 1024 * 1024
@@ -181,6 +181,423 @@ def _request(server, path, token, payload=None):
         except Exception:
             detail = {"error": str(exc)}
         return exc.code, detail
+
+
+def _validate_server_url(server):
+    parsed = urllib.parse.urlparse(str(server or "").strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("SeedBridge server must be an http(s) URL")
+    if parsed.scheme != "https" and parsed.hostname not in {"127.0.0.1", "localhost"}:
+        raise ValueError("Remote SeedBridge pairing requires HTTPS")
+    return str(server).strip().rstrip("/")
+
+
+def _save_protected_token(config, token):
+    try:
+        protected = protect_token(token)
+        token_settings = {"token": protected, "token_storage": "windows_dpapi" if os.name == "nt" else "restricted_file"}
+    except OSError:
+        token_settings = {"token_env": "SEEDBRIDGE_TOKEN", "token_storage": "environment_required"}
+    config.pop("token", None)
+    config.pop("token_env", None)
+    config.update(token_settings)
+    return token_settings
+
+
+def _load_saved_token(config):
+    if config.get("token"):
+        return unprotect_token(config["token"])
+    token = os.environ.get(config.get("token_env") or "SEEDBRIDGE_TOKEN")
+    if not token:
+        raise RuntimeError("Set SEEDBRIDGE_TOKEN for this paired bridge; protected OS token storage was unavailable")
+    return token
+
+
+def claim_pair_code(server, code, name=None):
+    """Exchange a short-lived single-use srpair_ code for a revocable device token (never shown to users)."""
+    new_server = _validate_server_url(server)
+    clean_code = str(code or "").strip()
+    if not clean_code.startswith("srpair_"):
+        raise ValueError("A valid short-lived SeedBridge pairing code is required")
+    device_name = (name or socket.gethostname() or "My Computer").strip()[:80]
+    plat_os = f"{platform.system()} {platform.release()}".strip()[:40]
+    status_code, result = _request(
+        new_server,
+        "/api/v2/seedbridge/device/claim",
+        "",
+        {"code": clean_code, "name": device_name, "platform_os": plat_os},
+    )
+    if status_code not in {200, 201} or not result.get("token"):
+        raise RuntimeError(result.get("detail") or result.get("error") or f"Pairing failed ({status_code})")
+
+    current = load_config(False)
+    previous_server = (current.get("server") or "").rstrip("/")
+    previous_device = current.get("device_id")
+    if (previous_server and previous_server != new_server) or (previous_device and previous_device != result.get("device_id")):
+        try:
+            _state_path().unlink(missing_ok=True)
+        except OSError:
+            pass
+    token_settings = _save_protected_token(current, result["token"])
+    current.update({
+        "server": new_server,
+        "auth_mode": "device",
+        "device_id": result["device_id"],
+        "device_name": device_name,
+        "paired_at": _now(),
+    })
+    _atomic_json(_config_path(), current)
+    return {
+        "status": "paired",
+        "server": new_server,
+        "device_id": result["device_id"],
+        "device_name": device_name,
+        "token_storage": token_settings["token_storage"],
+    }
+
+
+def _silent_python_exe():
+    if os.name == "nt":
+        py = Path(sys.executable)
+        pyw = py.with_name("pythonw.exe")
+        if pyw.is_file():
+            return str(pyw)
+    return sys.executable
+
+
+def _app_dir():
+    return bridge_home() / "app"
+
+
+def _pid_path():
+    return bridge_home() / "daemon.pid"
+
+
+def _is_pid_running(pid):
+    try:
+        pid = int(pid)
+        if pid <= 0:
+            return False
+        if os.name == "nt":
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            handle = kernel32.OpenProcess(0x1000, False, pid)
+            if not handle:
+                return False
+            try:
+                exit_code = wintypes.DWORD()
+                if kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                    return exit_code.value == 259  # STILL_ACTIVE
+                return False
+            finally:
+                kernel32.CloseHandle(handle)
+        os.kill(pid, 0)
+        return True
+    except Exception:
+        return False
+
+
+def _spawn_silent_daemon(script_path=None):
+    pid_file = _pid_path()
+    if pid_file.is_file():
+        try:
+            old_pid = int(pid_file.read_text(encoding="utf-8").strip())
+            if _is_pid_running(old_pid):
+                return {"started": False, "already_running": True, "pid": old_pid}
+        except Exception:
+            pass
+    target_script = str(script_path or (_app_dir() / "seedbridge_client.py"))
+    if not Path(target_script).is_file():
+        target_script = str(Path(__file__).resolve())
+    cmd = [_silent_python_exe(), target_script, "daemon"]
+    kwargs = {"cwd": str(Path(target_script).parent), "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "stdin": subprocess.DEVNULL}
+    if os.name == "nt":
+        kwargs["creationflags"] = 0x08000000 | 0x00000008  # CREATE_NO_WINDOW | DETACHED_PROCESS
+    else:
+        kwargs["start_new_session"] = True
+    proc = subprocess.Popen(cmd, **kwargs)
+    return {"started": True, "already_running": False, "pid": proc.pid}
+
+
+def _register_windows_protocol_and_startup(installed_script: Path):
+    if os.name != "nt":
+        return {"protocol_registered": False, "startup_registered": False}
+    import winreg
+    pyw = _silent_python_exe()
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\seedbridge") as k:
+        winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "URL:SeedBridge Companion Protocol")
+        winreg.SetValueEx(k, "URL Protocol", 0, winreg.REG_SZ, "")
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\seedbridge\shell\open\command") as k:
+        winreg.SetValueEx(k, "", 0, winreg.REG_SZ, f'"{pyw}" "{installed_script}" handle-uri "%1"')
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as k:
+        winreg.SetValueEx(k, "SeedBridgeCompanion", 0, winreg.REG_SZ, f'"{pyw}" "{installed_script}" daemon')
+    return {"protocol_registered": True, "startup_registered": True}
+
+
+def _report_device(server, token, *, state=None, discovered=None, progress=None, errors=None, sync_completed=False, rescan_completed=False):
+    payload = {
+        "state": state,
+        "discovered": discovered,
+        "progress": progress,
+        "errors": errors,
+        "sync_completed": bool(sync_completed),
+        "rescan_completed": bool(rescan_completed),
+    }
+    return _request(server, "/api/v2/seedbridge/device/report", token, payload)
+
+
+def _sync_authorized_providers_to_server(server, token, authorized_providers, discovered_entries):
+    """Sync ONLY user-authorized platforms via /api/v2/seedbridge/device/import with live progress reporting."""
+    by_provider = {entry["provider"]: entry for entry in (discovered_entries or [])}
+    all_errors = []
+    total_delivered = 0
+    with _state_db() as db:
+        for provider in authorized_providers:
+            entry = by_provider.get(provider)
+            if not entry or not entry.get("paths"):
+                continue
+            for raw_root in entry["paths"]:
+                root = _safe_root(raw_root)
+                source_key = hashlib.sha256((provider + "\0" + str(root)).encode()).hexdigest()[:24]
+                candidates = [
+                    p for p in candidate_conversation_files(root, provider)
+                    if eligible_file(p, provider) and p.stat().st_size <= _file_limit(p)
+                ]
+                synced_files = failed_files = delivered_here = 0
+                _report_device(
+                    server,
+                    token,
+                    state="syncing",
+                    progress={"provider": provider, "checked": 0, "total": len(candidates), "synced": 0, "delivered": 0, "failed": 0},
+                )
+                for idx, path in enumerate(candidates, 1):
+                    relative = path.relative_to(root).as_posix()
+                    digest = _file_sha256(path)
+                    prior = db.execute("SELECT sha256 FROM files WHERE source_id=? AND path=?", (source_key, relative)).fetchone()
+                    if prior and prior[0] == digest:
+                        continue
+                    try:
+                        batch = []
+                        batch_bytes = 0
+                        imported = 0
+
+                        def flush_batch():
+                            nonlocal batch, batch_bytes, imported
+                            if not batch:
+                                return
+                            sc, res = _request(
+                                server,
+                                "/api/v2/seedbridge/device/import",
+                                token,
+                                {"provider": provider, "conversations": batch},
+                            )
+                            if sc == 401:
+                                raise PermissionError("Device was disconnected")
+                            if sc == 409:
+                                raise InterruptedError("Sync paused in SeedReflections")
+                            if sc not in {200, 201, 202}:
+                                raise RuntimeError(res.get("detail") or res.get("error") or f"Delivery failed ({sc})")
+                            imported += int(res.get("conversation_count") or len(batch))
+                            batch = []
+                            batch_bytes = 0
+
+                        for record in iter_conversations_from_file(path, root, provider):
+                            item_bytes = len(json.dumps(record, ensure_ascii=False).encode("utf-8"))
+                            if batch and (len(batch) >= 50 or batch_bytes + item_bytes > 2 * 1024 * 1024):
+                                flush_batch()
+                            batch.append(record)
+                            batch_bytes += item_bytes
+                        flush_batch()
+                        if not imported:
+                            continue
+                        if _file_sha256(path) != digest:
+                            raise ValueError("Source changed during sync; will retry next cycle")
+                        db.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?)", (source_key, relative, digest, _now()))
+                        synced_files += 1
+                        delivered_here += imported
+                        total_delivered += imported
+                        if idx % 5 == 0 or idx == len(candidates):
+                            sc_rep, pol = _report_device(
+                                server,
+                                token,
+                                state="syncing",
+                                progress={"provider": provider, "checked": idx, "total": len(candidates), "synced": synced_files, "delivered": delivered_here, "failed": failed_files},
+                            )
+                            if sc_rep == 401:
+                                raise PermissionError("Device was disconnected")
+                            if isinstance(pol, dict) and pol.get("paused"):
+                                raise InterruptedError("Sync paused in SeedReflections")
+                    except (PermissionError, InterruptedError):
+                        raise
+                    except Exception as exc:
+                        failed_files += 1
+                        if len(all_errors) < 20:
+                            all_errors.append({"provider": provider, "path": relative, "error": str(exc)})
+    return {"delivered": total_delivered, "errors": all_errors}
+
+
+def run_daemon(poll_interval=6, max_cycles=0):
+    """Silent background SeedBridge daemon controlled entirely from the SeedReflections web UI."""
+    pid_file = _pid_path()
+    pid_file.parent.mkdir(parents=True, exist_ok=True)
+    pid_file.write_text(str(os.getpid()), encoding="utf-8")
+    last_scan_at = 0.0
+    last_sync_at = 0.0
+    last_handled_sync_req = 0
+    last_handled_rescan_req = 0
+    cached_discovered = []
+    cycles = 0
+    try:
+        while True:
+            config = load_config(False)
+            if not config.get("server") or config.get("auth_mode") != "device":
+                time.sleep(poll_interval)
+                cycles += 1
+                if max_cycles and cycles >= max_cycles:
+                    break
+                continue
+            server = config["server"]
+            token = _load_saved_token(config)
+            now_mono = time.monotonic()
+
+            if not cached_discovered or (now_mono - last_scan_at) >= 300:
+                _report_device(server, token, state="scanning")
+                report = scan()
+                cached_discovered = [p for p in report["platforms"] if p["detected"]]
+                last_scan_at = now_mono
+                sc, policy = _report_device(
+                    server, token, state="ready", discovered=cached_discovered, rescan_completed=True
+                )
+            else:
+                sc, policy = _report_device(server, token, state="idle")
+
+            if sc == 401:
+                config.pop("token", None)
+                config.pop("device_id", None)
+                _atomic_json(_config_path(), config)
+                return {"status": "disconnected"}
+
+            if sc == 200 and isinstance(policy, dict):
+                rescan_req = int(policy.get("rescan_requested_at") or 0)
+                if rescan_req > last_handled_rescan_req:
+                    _report_device(server, token, state="scanning")
+                    report = scan()
+                    cached_discovered = [p for p in report["platforms"] if p["detected"]]
+                    last_scan_at = time.monotonic()
+                    last_handled_rescan_req = rescan_req
+                    sc, policy = _report_device(
+                        server, token, state="ready", discovered=cached_discovered, rescan_completed=True
+                    )
+
+                paused = bool(policy.get("paused"))
+                authorized = list(policy.get("authorized_providers") or [])
+                sync_req = int(policy.get("sync_requested_at") or 0)
+                due_periodic = authorized and (time.monotonic() - last_sync_at) >= 60
+                due_explicit = authorized and sync_req > last_handled_sync_req
+
+                if not paused and (due_explicit or due_periodic):
+                    try:
+                        res = _sync_authorized_providers_to_server(server, token, authorized, cached_discovered)
+                        last_sync_at = time.monotonic()
+                        if sync_req:
+                            last_handled_sync_req = sync_req
+                        _report_device(
+                            server,
+                            token,
+                            state="idle",
+                            progress={"done": True, "delivered": res["delivered"]},
+                            errors=res["errors"],
+                            sync_completed=True,
+                        )
+                    except PermissionError:
+                        config.pop("token", None)
+                        config.pop("device_id", None)
+                        _atomic_json(_config_path(), config)
+                        return {"status": "disconnected"}
+                    except InterruptedError:
+                        _report_device(server, token, state="paused")
+
+            cycles += 1
+            if max_cycles and cycles >= max_cycles:
+                break
+            time.sleep(max(2, int(poll_interval)))
+    finally:
+        try:
+            if pid_file.is_file() and pid_file.read_text(encoding="utf-8").strip() == str(os.getpid()):
+                pid_file.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return {"status": "stopped"}
+
+
+def handle_protocol_uri(uri):
+    """Handle seedbridge://pair?origin=...&code=srpair_... launched directly from SeedReflections."""
+    parsed = urllib.parse.urlparse(str(uri or "").strip())
+    if parsed.scheme.lower() != "seedbridge":
+        raise ValueError("Unsupported protocol URI")
+    qs = urllib.parse.parse_qs(parsed.query)
+    action = (parsed.netloc or parsed.path.strip("/") or "pair").lower()
+    if action == "pair":
+        origin = (qs.get("origin") or [DEFAULT_SERVER])[0]
+        code = (qs.get("code") or [""])[0]
+        paired = claim_pair_code(origin, code)
+        # Push initial discovery manifest immediately so the browser shows detected apps within ~2s
+        cfg = load_config()
+        tok = _load_saved_token(cfg)
+        report = scan()
+        found = [p for p in report["platforms"] if p["detected"]]
+        _report_device(cfg["server"], tok, state="ready", discovered=found, rescan_completed=True)
+        daemon = _spawn_silent_daemon()
+        return {"paired": paired, "discovered_count": len(found), "daemon": daemon}
+    daemon = _spawn_silent_daemon()
+    return {"action": action, "daemon": daemon}
+
+
+def install_companion(server=None):
+    """Install SeedBridge into AppData, register seedbridge:// protocol, claim bootstrap code if present, and start silent daemon."""
+    src_dir = Path(__file__).resolve().parent
+    app_dir = _app_dir()
+    app_dir.mkdir(parents=True, exist_ok=True)
+    installed_client = app_dir / "seedbridge_client.py"
+    shutil.copy2(Path(__file__).resolve(), installed_client)
+    src_formats = src_dir / "source_formats.py"
+    if not src_formats.is_file():
+        src_formats = src_dir / "cli" / "cli_anything" / "seedreflections" / "core" / "source_formats.py"
+    if src_formats.is_file():
+        shutil.copy2(src_formats, app_dir / "source_formats.py")
+
+    reg = _register_windows_protocol_and_startup(installed_client)
+
+    paired = None
+    bootstrap_path = src_dir / "pair_bootstrap.json"
+    if bootstrap_path.is_file():
+        try:
+            boot = json.loads(bootstrap_path.read_text(encoding="utf-8"))
+            if boot.get("code"):
+                paired = claim_pair_code(boot.get("server") or server or DEFAULT_SERVER, boot["code"])
+        finally:
+            try:
+                bootstrap_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    discovered_count = 0
+    if paired:
+        cfg = load_config()
+        tok = _load_saved_token(cfg)
+        report = scan()
+        found = [p for p in report["platforms"] if p["detected"]]
+        discovered_count = len(found)
+        _report_device(cfg["server"], tok, state="ready", discovered=found, rescan_completed=True)
+
+    daemon = _spawn_silent_daemon(installed_client)
+    return {
+        "installed": True,
+        "app_dir": str(app_dir),
+        "registration": reg,
+        "paired": bool(paired),
+        "discovered_count": discovered_count,
+        "daemon": daemon,
+    }
 
 
 def pair(server, token):
@@ -563,17 +980,18 @@ def run_auto_wizard(server=None, token=None, select_all=False, start_watch=False
 
     print(f"\nFound {report['total_conversations']:,} conversation(s) across {len(found)} platform(s):\n", flush=True)
     for idx, entry in enumerate(found, 1):
-        print(f"  [{idx}] {entry['name']:<24} {entry['conversation_count']:>5,} conversation(s)  ({entry['file_count']} file(s))")
+        opt_note = "  [opt-in: personal Downloads folder]" if entry["provider"] == "exports" else ""
+        print(f"  [{idx}] {entry['name']:<24} {entry['conversation_count']:>5,} conversation(s)  ({entry['file_count']} file(s)){opt_note}")
         for p in entry["paths"]:
             print(f"      {p}")
 
     chosen = []
     if select_all:
-        chosen = found
+        chosen = [e for e in found if e["provider"] != "exports"]
     else:
-        choice = input("\nLoad [A]ll, enter numbers (e.g. 1,3), or [Q]uit [A]: ").strip() or "A"
-        if choice.lower().startswith("q"):
-            print("Cancelled.")
+        choice = input("\nEnter platform numbers to authorize (e.g. 1,2), [A]ll (including Downloads), or [Q]uit: ").strip()
+        if not choice or choice.lower().startswith("q"):
+            print("Cancelled — nothing was authorized.")
             return {"status": "cancelled"}
         if choice.lower().startswith("a"):
             chosen = found
@@ -584,7 +1002,7 @@ def run_auto_wizard(server=None, token=None, select_all=False, start_watch=False
                     if 1 <= num <= len(found) and found[num - 1] not in chosen:
                         chosen.append(found[num - 1])
             if not chosen:
-                print("No valid selection made.")
+                print("No valid selection made — nothing was authorized.")
                 return {"status": "cancelled"}
 
     print(f"\nAuthorizing {len(chosen)} platform(s) (read-only) and syncing to SeedReflections...\n", flush=True)
@@ -651,6 +1069,16 @@ def main(argv=None):
     auto_cmd.add_argument("--all", dest="select_all", action="store_true")
     auto_cmd.add_argument("--watch", dest="start_watch", action="store_true")
     auto_cmd.add_argument("--interval", type=int, default=60)
+    install_cmd = commands.add_parser("install")
+    install_cmd.add_argument("--server", default=None)
+    uri_cmd = commands.add_parser("handle-uri")
+    uri_cmd.add_argument("uri")
+    daemon_cmd = commands.add_parser("daemon")
+    daemon_cmd.add_argument("--interval", type=int, default=6)
+    claim_cmd = commands.add_parser("claim")
+    claim_cmd.add_argument("--server", required=True)
+    claim_cmd.add_argument("--code", required=True)
+    claim_cmd.add_argument("--name", default=None)
     args = parser.parse_args(argv)
     try:
         if args.command == "auto":
@@ -664,6 +1092,18 @@ def main(argv=None):
             return 0
         if args.command == "watch":
             watch(interval=args.interval, source_id=args.source_id)
+            return 0
+        if args.command == "daemon":
+            run_daemon(poll_interval=args.interval)
+            return 0
+        if args.command == "install":
+            print(json.dumps(install_companion(server=args.server), indent=2))
+            return 0
+        if args.command == "handle-uri":
+            print(json.dumps(handle_protocol_uri(args.uri), indent=2))
+            return 0
+        if args.command == "claim":
+            print(json.dumps(claim_pair_code(args.server, args.code, name=args.name), indent=2))
             return 0
         if args.command == "connect-all":
             provs = [p.strip() for p in args.providers.split(",") if p.strip()] if args.providers else None

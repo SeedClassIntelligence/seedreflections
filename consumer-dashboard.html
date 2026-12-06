@@ -2347,36 +2347,32 @@ body {
       </div>
       <div class="intake-card source-method-panel" data-source-panel="folder">
         <div style="display:flex;justify-content:space-between;gap:16px;align-items:flex-start;flex-wrap:wrap">
-          <div><h3>SeedBridge v2.0 · Automatic AI Discovery &amp; Sync</h3><p>Automatically discover local conversations from <strong>Antigravity, Codex, Claude Code, Gemini CLI, OpenCode, Cursor, Jan, Aider,</strong> and <strong>AI Exports in Downloads</strong> — choose specific platforms or Load All, without ever hunting for hidden folder paths.</p></div>
-          <span class="seed-badge" style="background:var(--green-glow);color:var(--green)">Consented · Scoped · Read Only</span>
+          <div><h3>SeedBridge · Find &amp; Sync Local AI Conversations</h3><p>Automatically preview AI conversations on your computer (<strong>Antigravity, Codex, Claude Code, Gemini CLI, OpenCode, Cursor, Jan</strong>), choose exactly which apps to sync, and control progress, pause, and disconnect right here — no API keys to copy and no terminal window to leave open.</p></div>
+          <span class="seed-badge" style="background:var(--green-glow);color:var(--green)">Consented · Silent · Read Only</span>
         </div>
-        <div id="connector-discovery" style="font-size:12.5px;color:var(--text-muted);margin:12px 0">Checking this computer for supported AI work…</div>
+        <div id="connector-discovery" style="font-size:12.5px;color:var(--text-muted);margin:12px 0">Checking connected computers…</div>
         <div id="seedbridge-hosted-auto" style="display:none;margin-top:12px">
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:12px">
             <div style="border:1px solid var(--border);border-radius:12px;padding:14px;background:var(--bg-elevated)">
-              <div style="font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--green);margin-bottom:6px">Option 1 · Automatic PC Discovery &amp; Watch Sync</div>
-              <div style="font-size:12.5px;color:var(--text-muted);line-height:1.5;margin-bottom:12px">Scans only known local AI folders (Antigravity, Codex, Claude Code, Gemini CLI, OpenCode, Cursor, Jan &amp; Downloads exports), shows exact conversation counts per platform, and lets you <strong>Load All</strong> or keep auto-syncing. Pure Python stdlib — zero pip install.</div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap">
-                <a href="/api/v2/seedbridge/download" download="seedreflections-seedbridge.zip" class="btn btn-primary btn-sm" style="text-decoration:none;display:inline-flex;align-items:center">↓ Download SeedBridge (.zip)</a>
-                <button type="button" id="seedbridge-token-btn" class="btn btn-ghost btn-sm" onclick="createSeedBridgeToken()">Create SeedBridge Token</button>
+              <div style="font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--green);margin-bottom:6px">Automatic Local Discovery (SeedBridge Companion)</div>
+              <div style="font-size:12.5px;color:var(--text-muted);line-height:1.5;margin-bottom:12px">Pairs through a short-lived browser approval — no API token copied or shown. Runs silently in the background and lets you choose exactly which apps to authorize before anything syncs.</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                <button type="button" id="seedbridge-find-btn" class="btn btn-primary btn-sm" onclick="startSeedBridgeFindFlow()">Find conversations on this computer</button>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="loadSeedBridgeDevices()">↻ Refresh status</button>
               </div>
-              <div id="seedbridge-token-box" style="display:none;margin-top:10px;padding:10px;border-radius:8px;background:rgba(63,185,80,.08);border:1px solid rgba(63,185,80,.3);font-size:12px"></div>
-              <ol style="margin:10px 0 0;padding-left:18px;font-size:11.5px;color:var(--text-muted);line-height:1.55">
-                <li>Unzip <code>seedreflections-seedbridge.zip</code> anywhere.</li>
-                <li>Double-click <code>Run-SeedBridge.bat</code> (Windows) or run <code>bash run-seedbridge.sh</code> (Mac/Linux).</li>
-                <li>Paste your token once → review detected platforms → press <strong>A</strong> to load all (and optionally enable Watch Mode).</li>
-              </ol>
+              <div id="seedbridge-pair-flow" style="display:none;margin-top:12px;padding:12px;border-radius:10px;background:rgba(63,185,80,.07);border:1px solid rgba(63,185,80,.28);font-size:12.5px"></div>
             </div>
             <div style="border:1px solid var(--border);border-radius:12px;padding:14px;background:var(--bg-elevated)">
-              <div style="font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--cyan);margin-bottom:6px">Option 2 · Instant Browser Folder Picker (No Install)</div>
-              <div style="font-size:12.5px;color:var(--text-muted);line-height:1.5;margin-bottom:12px">Pick any folder on your computer using your browser’s native folder dialog — zero path pasting, zero downloads. Automatically finds and imports <code>.json</code>, <code>.jsonl</code>, <code>.zip</code>, <code>.md</code>, <code>.pdf</code>, and <code>.docx</code> conversation files.</div>
+              <div style="font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--cyan);margin-bottom:6px">Browser-Only Import (No Install Needed)</div>
+              <div style="font-size:12.5px;color:var(--text-muted);line-height:1.5;margin-bottom:12px">Prefer not to install anything? Pick any folder directly from your browser’s native dialog to import <code>.json</code>, <code>.jsonl</code>, <code>.zip</code>, <code>.md</code>, <code>.pdf</code>, and <code>.docx</code> conversation files.</div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-                <button type="button" id="browser-folder-pick-btn" class="btn btn-ghost btn-sm" onclick="pickLocalFolderInBrowser()">📂 Browse a Local Folder</button>
+                <button type="button" id="browser-folder-pick-btn" class="btn btn-ghost btn-sm" onclick="pickLocalFolderInBrowser()">📂 Choose files or folder</button>
                 <input type="file" id="browser-folder-fallback" webkitdirectory directory multiple style="display:none" onchange="handleFallbackFolderFiles(this.files)">
               </div>
               <div id="browser-folder-status" style="margin-top:10px;font-size:12px;color:var(--text-muted)"></div>
             </div>
           </div>
+          <div id="seedbridge-devices-panel" style="margin-top:14px"></div>
         </div>
         <div id="seedbridge-manual-local-box" style="margin-top:10px">
           <div style="display:grid;grid-template-columns:minmax(150px,.35fr) minmax(260px,1fr) auto;gap:8px;align-items:center">
@@ -3504,9 +3500,10 @@ async function loadConnectedSources() {
     var hostedBox=document.getElementById('seedbridge-hosted-auto');
     var manualBox=document.getElementById('seedbridge-manual-local-box');
     if (data.desktop_bridge_required) {
-      discovery.innerHTML='<span style="color:var(--text)"><strong>Hosted workspace mode:</strong></span> Web browsers cannot scan your local hard drive directly. Use <strong>SeedBridge Auto-Scanner</strong> (automatic discovery across all local AI platforms + Watch Mode) or the <strong>Browser Folder Picker</strong> below — no manual path pasting required.';
+      discovery.innerHTML='<span style="color:var(--text)"><strong>Connected computers &amp; local imports:</strong></span> Click <strong>Find conversations on this computer</strong> to pair the silent SeedBridge companion (no API keys or open terminal windows) and choose which apps to sync — or use the browser-only folder picker.';
       if (hostedBox) hostedBox.style.display='block';
       if (manualBox) manualBox.style.display='none';
+      loadSeedBridgeDevices();
     } else {
       if (hostedBox) hostedBox.style.display='none';
       if (manualBox) manualBox.style.display='block';
@@ -3544,29 +3541,177 @@ function providerLabel(provider) {
   return ({antigravity:'Antigravity',codex:'Codex',claude_code:'Claude Code',claude_cowork:'Claude Cowork',cursor:'Cursor',gemini_cli:'Gemini CLI',opencode:'OpenCode',jan:'Jan',exports:'AI Exports (Downloads)',aider:'Aider',open_webui:'Open WebUI export',folder:'AI or work folder'})[provider] || provider;
 }
 
-async function createSeedBridgeToken() {
-  var btn = document.getElementById('seedbridge-token-btn');
-  var box = document.getElementById('seedbridge-token-box');
-  if (btn) { btn.disabled = true; btn.textContent = 'Creating…'; }
+var _seedBridgePollTimer = null;
+
+function _stopSeedBridgePolling() {
+  if (_seedBridgePollTimer) { clearInterval(_seedBridgePollTimer); _seedBridgePollTimer = null; }
+}
+
+function _ensureSeedBridgePolling() {
+  if (_seedBridgePollTimer) return;
+  _seedBridgePollTimer = setInterval(function () {
+    var panel = document.getElementById('seedbridge-hosted-auto');
+    if (!panel || panel.style.display === 'none') { _stopSeedBridgePolling(); return; }
+    loadSeedBridgeDevices(true);
+  }, 4000);
+}
+
+async function startSeedBridgeFindFlow() {
+  var btn = document.getElementById('seedbridge-find-btn');
+  var box = document.getElementById('seedbridge-pair-flow');
+  if (btn) { btn.disabled = true; btn.textContent = 'Preparing approval…'; }
   try {
-    var resp = await productFetch('/integrations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'SeedBridge Auto-Scanner (' + new Date().toLocaleDateString() + ')', provider: 'automation' })
-    });
+    var resp = await productFetch('/seedbridge/pair/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     var data = await resp.json();
-    if (!resp.ok || !data.token) throw new Error(data.error || data.detail || 'Could not create SeedBridge token');
+    if (!resp.ok || !data.protocol_url) throw new Error(data.detail || data.error || 'Could not start SeedBridge pairing');
+    // Attempt to open an already-installed SeedBridge companion silently via seedbridge:// protocol
+    try {
+      var iframe = document.createElement('iframe');
+      iframe.style.display = 'none';
+      iframe.src = data.protocol_url;
+      document.body.appendChild(iframe);
+      setTimeout(function () { try { iframe.remove(); } catch (e) {} }, 1500);
+    } catch (e) {}
     if (box) {
       box.style.display = 'block';
-      box.innerHTML = '<div style="font-weight:700;color:var(--green);margin-bottom:6px">SeedBridge Token (shown once — paste into Run-SeedBridge):</div>'
-        + '<div style="display:flex;gap:8px;align-items:center"><input type="text" readonly value="' + escHtml(data.token) + '" class="chat-input" style="flex:1;font-family:monospace;font-size:12px" onfocus="this.select()">'
-        + '<button type="button" class="btn btn-ghost btn-sm" onclick="navigator.clipboard.writeText(this.previousElementSibling.value);showToast(\'Token copied.\')">Copy</button></div>';
+      box.innerHTML = ''
+        + '<div style="font-weight:700;color:var(--green);margin-bottom:6px">Waiting for SeedBridge on this computer…</div>'
+        + '<div style="color:var(--text-muted);line-height:1.5;margin-bottom:10px">If SeedBridge is already installed, it will connect automatically in a few seconds. First time on this computer? Download the 1-click silent installer below (includes your 10-minute approval — no API key to copy or paste).</div>'
+        + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">'
+        + '<a href="' + escHtml(data.installer_url) + '" download="seedreflections-seedbridge.zip" class="btn btn-primary btn-sm" style="text-decoration:none;display:inline-flex;align-items:center">↓ Download &amp; Install SeedBridge</a>'
+        + '<a href="' + escHtml(data.protocol_url) + '" class="btn btn-ghost btn-sm" style="text-decoration:none;display:inline-flex;align-items:center">Open installed SeedBridge</a>'
+        + '</div>'
+        + '<div style="font-size:11.5px;color:var(--text-dim);margin-top:8px">Unzip &amp; double-click <code>Install-SeedBridge.cmd</code> (Windows) or <code>bash install-seedbridge.sh</code> (Mac/Linux). Runs silently with no open command window.</div>';
     }
-    showToast('SeedBridge token created.');
+    _ensureSeedBridgePolling();
+    showToast('Approval ready — opening SeedBridge or download the installer.');
   } catch (err) {
-    showToast((err && err.message) || 'Could not create SeedBridge token.');
+    showToast((err && err.message) || 'Could not start SeedBridge pairing.');
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = 'Create SeedBridge Token'; }
+    if (btn) { btn.disabled = false; btn.textContent = 'Find conversations on this computer'; }
+  }
+}
+
+async function loadSeedBridgeDevices(silent) {
+  var panel = document.getElementById('seedbridge-devices-panel');
+  if (!panel) return;
+  try {
+    var resp = await productFetch('/seedbridge/devices');
+    if (!resp.ok) return;
+    var data = await resp.json();
+    var devices = Array.isArray(data.devices) ? data.devices : [];
+    if (!devices.length) {
+      panel.innerHTML = '';
+      return;
+    }
+    var pairBox = document.getElementById('seedbridge-pair-flow');
+    if (pairBox && devices.some(function (d) { return d.online; })) {
+      pairBox.style.display = 'none';
+    }
+    var anyBusy = devices.some(function (d) { return d.state === 'scanning' || d.state === 'syncing'; });
+    if (anyBusy) _ensureSeedBridgePolling();
+
+    panel.innerHTML = devices.map(function (dev) {
+      var authSet = {};
+      (dev.authorized_providers || []).forEach(function (p) { authSet[p] = true; });
+      var statusPill = dev.paused
+        ? '<span class="seed-badge" style="background:rgba(210,153,34,.18);color:#e3a94a">⏸ Paused</span>'
+        : dev.state === 'syncing'
+          ? '<span class="seed-badge" style="background:rgba(57,208,216,.18);color:var(--cyan)">↻ Syncing…</span>'
+          : dev.state === 'scanning'
+            ? '<span class="seed-badge" style="background:rgba(57,208,216,.18);color:var(--cyan)">◎ Scanning…</span>'
+            : dev.online
+              ? '<span class="seed-badge" style="background:var(--green-glow);color:var(--green)">● Online</span>'
+              : '<span class="seed-badge" style="background:rgba(139,148,158,.15);color:var(--text-muted)">○ Offline</span>';
+      var lastSyncTxt = dev.last_sync_at ? new Date(dev.last_sync_at * 1000).toLocaleString() : 'Not synced yet';
+      var progressHtml = '';
+      if (dev.state === 'syncing' && dev.progress && dev.progress.provider) {
+        progressHtml = '<div style="margin:10px 0;padding:8px 10px;border-radius:8px;background:rgba(57,208,216,.08);border:1px solid rgba(57,208,216,.25);font-size:12px;color:var(--cyan)">'
+          + 'Syncing <strong>' + escHtml(providerLabel(dev.progress.provider)) + '</strong>: '
+          + Number(dev.progress.checked || 0).toLocaleString() + ' / ' + Number(dev.progress.total || 0).toLocaleString()
+          + ' files (' + Number(dev.progress.delivered || 0).toLocaleString() + ' conversations delivered)</div>';
+      }
+      var errorsHtml = '';
+      if (Array.isArray(dev.errors) && dev.errors.length) {
+        errorsHtml = '<details style="margin:10px 0;padding:8px 10px;border-radius:8px;background:rgba(248,81,73,.08);border:1px solid rgba(248,81,73,.28);font-size:12px"><summary style="cursor:pointer;color:var(--red);font-weight:600">'
+          + dev.errors.length + ' file(s) had sync errors</summary><div style="margin-top:6px;display:grid;gap:4px">'
+          + dev.errors.slice(0, 8).map(function (e) { return '<div><code>' + escHtml(e.path || '') + '</code>: ' + escHtml(e.error || '') + '</div>'; }).join('')
+          + '</div></details>';
+      }
+      var discovered = Array.isArray(dev.discovered) ? dev.discovered : [];
+      var checklistHtml = '';
+      if (!discovered.length) {
+        checklistHtml = '<div style="font-size:12px;color:var(--text-muted);padding:8px 0">Scanning this computer for local AI conversations…</div>';
+      } else {
+        checklistHtml = '<div style="font-size:12px;color:var(--text-muted);margin:10px 0 8px">Choose which AI apps to authorize (read-only). Nothing syncs until you check and save:</div>'
+          + '<div class="sb-dev-checks" data-device-id="' + escHtml(dev.device_id) + '" style="display:grid;gap:6px">'
+          + discovered.map(function (p) {
+              var checked = authSet[p.provider] ? ' checked' : '';
+              var isDownloads = p.provider === 'exports';
+              var badge = isDownloads ? ' <span style="font-size:11px;color:#e3a94a">(opt-in · personal Downloads folder)</span>' : '';
+              var pathHint = (p.paths && p.paths[0]) ? '<div style="font-size:11px;color:var(--text-dim);margin-left:22px;word-break:break-all">' + escHtml(p.paths[0]) + '</div>' : '';
+              return '<label style="display:block;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);cursor:pointer">'
+                + '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">'
+                + '<span style="display:flex;align-items:center;gap:8px"><input type="checkbox" value="' + escHtml(p.provider) + '"' + checked + '> <strong>' + escHtml(p.name || providerLabel(p.provider)) + '</strong>' + badge + '</span>'
+                + '<span style="font-size:12px;color:var(--text-muted)">' + Number(p.conversation_count || 0).toLocaleString() + ' conversations · ' + Number(p.message_count || 0).toLocaleString() + ' messages</span>'
+                + '</div>' + pathHint + '</label>';
+            }).join('')
+          + '</div>'
+          + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">'
+          + '<button type="button" class="btn btn-primary btn-sm" onclick="saveSeedBridgeAuthorization(\'' + escHtml(dev.device_id) + '\')">Save &amp; Sync Selected</button>'
+          + '</div>';
+      }
+      return '<div style="border:1px solid var(--border);border-radius:12px;padding:14px;background:var(--bg-elevated);margin-bottom:10px">'
+        + '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">'
+        + '<div><strong style="font-size:14px">💻 ' + escHtml(dev.name || 'My Computer') + '</strong> ' + statusPill
+        + '<div style="font-size:12px;color:var(--text-muted);margin-top:3px">Last sync: ' + escHtml(lastSyncTxt) + ' · ' + Number(dev.total_delivered || 0).toLocaleString() + ' delivered</div></div>'
+        + '<div style="display:flex;gap:6px;flex-wrap:wrap">'
+        + '<button type="button" class="btn btn-ghost btn-sm" onclick="controlSeedBridgeDevice(\'' + escHtml(dev.device_id) + '\',\'sync_now\')">Sync Now</button>'
+        + '<button type="button" class="btn btn-ghost btn-sm" onclick="controlSeedBridgeDevice(\'' + escHtml(dev.device_id) + '\',\'rescan\')">Re-scan</button>'
+        + '<button type="button" class="btn btn-ghost btn-sm" onclick="controlSeedBridgeDevice(\'' + escHtml(dev.device_id) + '\',\'' + (dev.paused ? 'resume' : 'pause') + '\')">' + (dev.paused ? 'Resume' : 'Pause') + '</button>'
+        + '<button type="button" class="btn btn-ghost btn-sm" style="color:var(--red)" onclick="controlSeedBridgeDevice(\'' + escHtml(dev.device_id) + '\',\'disconnect\')">Disconnect</button>'
+        + '</div></div>'
+        + progressHtml + errorsHtml + checklistHtml
+        + '</div>';
+    }).join('');
+  } catch (err) {
+    if (!silent) showToast('Could not load SeedBridge devices.');
+  }
+}
+
+async function saveSeedBridgeAuthorization(deviceId) {
+  var box = document.querySelector('.sb-dev-checks[data-device-id="' + deviceId + '"]');
+  if (!box) return;
+  var providers = Array.prototype.slice.call(box.querySelectorAll('input[type="checkbox"]:checked')).map(function (el) { return el.value; });
+  try {
+    var resp = await productFetch('/seedbridge/devices/' + encodeURIComponent(deviceId) + '/authorize', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ providers: providers })
+    });
+    if (!resp.ok) throw new Error('Could not save authorization');
+    showToast(providers.length ? ('Authorized ' + providers.length + ' platform(s) — syncing in background.') : 'Cleared authorized platforms.');
+    _ensureSeedBridgePolling();
+    await loadSeedBridgeDevices(true);
+  } catch (err) {
+    showToast((err && err.message) || 'Could not update SeedBridge authorization.');
+  }
+}
+
+async function controlSeedBridgeDevice(deviceId, action) {
+  if (action === 'disconnect' && !window.confirm('Disconnect this computer from SeedBridge? Already imported conversations will remain in your Library.')) return;
+  try {
+    var resp = await productFetch('/seedbridge/devices/' + encodeURIComponent(deviceId) + '/control', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: action })
+    });
+    if (!resp.ok) throw new Error('Action failed');
+    showToast(action === 'disconnect' ? 'Computer disconnected.' : action === 'pause' ? 'SeedBridge paused.' : action === 'resume' ? 'SeedBridge resumed.' : 'Command sent to SeedBridge.');
+    if (action === 'sync_now' || action === 'rescan' || action === 'resume') _ensureSeedBridgePolling();
+    await loadSeedBridgeDevices(true);
+  } catch (err) {
+    showToast((err && err.message) || 'Could not control SeedBridge device.');
   }
 }
 

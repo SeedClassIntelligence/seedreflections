@@ -151,8 +151,9 @@ class SeedBridgeAutoDiscoveryTests(unittest.TestCase):
                 names = set(zf.namelist())
                 self.assertIn("seedbridge_client.py", names)
                 self.assertIn("source_formats.py", names)
+                self.assertIn("Install-SeedBridge.cmd", names)
                 self.assertIn("Run-SeedBridge.bat", names)
-                self.assertIn("run-seedbridge.sh", names)
+                self.assertIn("install-seedbridge.sh", names)
                 self.assertIn("README.txt", names)
                 zf.extractall(extract_dir)
 
@@ -171,7 +172,114 @@ class SeedBridgeAutoDiscoveryTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stderr)
             st = json.loads(run.stdout)
             self.assertEqual(st["name"], "SeedBridge")
-            self.assertEqual(st["version"], "2.0")
+            self.assertEqual(st["version"], "3.0")
+
+    def test_tokenless_pairing_opt_in_consent_pause_and_disconnect_control_plane(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            data_dir.mkdir(parents=True, exist_ok=True)
+            app = create_app(mode="local", data_dir=data_dir)
+            client = TestClient(app)
+
+            # 1) Start short-lived browser pairing (zero API key displayed)
+            started = client.post("/api/v2/seedbridge/pair/start", json={})
+            self.assertEqual(started.status_code, 201, started.text)
+            pair_data = started.json()
+            self.assertTrue(pair_data["code"].startswith("srpair_"))
+            self.assertTrue(pair_data["protocol_url"].startswith("seedbridge://pair?"))
+            self.assertIn(pair_data["code"], pair_data["installer_url"])
+
+            # Verify installer embeds pair_bootstrap.json with short-lived code (no sr_live_ key)
+            zip_resp = client.get(pair_data["installer_url"])
+            self.assertEqual(zip_resp.status_code, 200)
+            with zipfile.ZipFile(io.BytesIO(zip_resp.content)) as zf:
+                boot = json.loads(zf.read("pair_bootstrap.json").decode("utf-8"))
+                self.assertEqual(boot["code"], pair_data["code"])
+
+            # 2) Companion claims single-use code once; second claim must fail
+            claimed = client.post(
+                "/api/v2/seedbridge/device/claim",
+                json={"code": pair_data["code"], "name": "Billy-Desktop", "platform_os": "Windows 11"},
+            )
+            self.assertEqual(claimed.status_code, 201, claimed.text)
+            dev_id = claimed.json()["device_id"]
+            dev_token = claimed.json()["token"]
+            self.assertTrue(dev_token.startswith("srdevice_"))
+            self.assertEqual(claimed.json()["device"]["authorized_providers"], [])
+
+            reused = client.post(
+                "/api/v2/seedbridge/device/claim",
+                json={"code": pair_data["code"], "name": "ReuseAttempt"},
+            )
+            self.assertEqual(reused.status_code, 400)
+
+            dev_headers = {"Authorization": f"Bearer {dev_token}"}
+
+            # 3) Companion reports discovered platforms; user sees them inside SeedReflections
+            rep = client.post(
+                "/api/v2/seedbridge/device/report",
+                headers=dev_headers,
+                json={
+                    "state": "ready",
+                    "discovered": [
+                        {"provider": "antigravity", "name": "Antigravity", "conversation_count": 12, "message_count": 200},
+                        {"provider": "exports", "name": "AI Exports (Downloads)", "conversation_count": 50, "message_count": 800},
+                    ],
+                    "rescan_completed": True,
+                },
+            )
+            self.assertEqual(rep.status_code, 200, rep.text)
+            self.assertEqual(rep.json()["authorized_providers"], [])
+
+            # 4) Fail-closed consent: importing BEFORE authorization must be 403 Forbidden
+            sample_conv = [{"id": "ag-test-1", "title": "Consent test", "messages": [{"role": "user", "content": "hi"}]}]
+            denied = client.post(
+                "/api/v2/seedbridge/device/import",
+                headers=dev_headers,
+                json={"provider": "antigravity", "conversations": sample_conv},
+            )
+            self.assertEqual(denied.status_code, 403)
+
+            # 5) User explicitly authorizes ONLY antigravity (Downloads stays unchecked & blocked!)
+            auth_resp = client.post(
+                f"/api/v2/seedbridge/devices/{dev_id}/authorize",
+                json={"providers": ["antigravity"]},
+            )
+            self.assertEqual(auth_resp.status_code, 200, auth_resp.text)
+            self.assertEqual(auth_resp.json()["device"]["authorized_providers"], ["antigravity"])
+
+            # Antigravity succeeds (202), Downloads/exports still blocked (403)
+            ok_imp = client.post(
+                "/api/v2/seedbridge/device/import",
+                headers=dev_headers,
+                json={"provider": "antigravity", "conversations": sample_conv},
+            )
+            self.assertEqual(ok_imp.status_code, 202, ok_imp.text)
+            still_denied = client.post(
+                "/api/v2/seedbridge/device/import",
+                headers=dev_headers,
+                json={"provider": "exports", "conversations": sample_conv},
+            )
+            self.assertEqual(still_denied.status_code, 403)
+
+            # 6) Pause blocks imports (409), Resume re-enables (202)
+            p_resp = client.post(f"/api/v2/seedbridge/devices/{dev_id}/control", json={"action": "pause"})
+            self.assertEqual(p_resp.status_code, 200)
+            paused_imp = client.post(
+                "/api/v2/seedbridge/device/import",
+                headers=dev_headers,
+                json={"provider": "antigravity", "conversations": sample_conv},
+            )
+            self.assertEqual(paused_imp.status_code, 409)
+
+            r_resp = client.post(f"/api/v2/seedbridge/devices/{dev_id}/control", json={"action": "resume"})
+            self.assertEqual(r_resp.status_code, 200)
+
+            # 7) Disconnect revokes device token immediately (401 on subsequent report/import)
+            d_resp = client.post(f"/api/v2/seedbridge/devices/{dev_id}/control", json={"action": "disconnect"})
+            self.assertEqual(d_resp.status_code, 200)
+            after_disc = client.post("/api/v2/seedbridge/device/report", headers=dev_headers, json={"state": "idle"})
+            self.assertEqual(after_disc.status_code, 401)
 
 
 if __name__ == "__main__":
