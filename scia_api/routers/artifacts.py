@@ -30,11 +30,11 @@ class ArtifactCreateBody(BaseModel):
 
 
 class ArtifactUpdateBody(BaseModel):
-    title: str = Field(..., min_length=1, max_length=200)
+    title: str | None = Field(default=None, min_length=1, max_length=200)
     content_md: str | None = Field(default=None, max_length=200000)
     content: str | None = Field(default=None, max_length=200000)
     status: str | None = Field(default=None, max_length=40)
-    evidence_manifest: list[dict[str, Any]] = Field(default_factory=list)
+    evidence_manifest: list[dict[str, Any]] | None = Field(default=None)
 
 
 class ArtifactSignatureBody(BaseModel):
@@ -128,27 +128,40 @@ def _update_artifact_impl(
     session: SessionContext,
     runtime: AppRuntime,
 ):
-    content = _resolve_content(body.content_md, body.content)
+    existing = archive_bridge.get_artifact(runtime, session.workspace_id, artifact_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Artifact not found")
+    if body.title is not None:
+        title = body.title.strip()
+        if not title:
+            raise HTTPException(status_code=422, detail="Artifact title cannot be empty")
+    else:
+        title = str(existing.get("title") or "Untitled artifact").strip()
+    if body.content_md is not None or body.content is not None:
+        content = _resolve_content(body.content_md, body.content)
+    else:
+        content = str(existing.get("content_md") or existing.get("content") or "")
+        if not content.strip():
+            raise HTTPException(status_code=422, detail="Artifact content is required")
+    manifest = body.evidence_manifest if body.evidence_manifest is not None else (existing.get("evidence_manifest") or [])
+    kind = str(existing.get("kind") or existing.get("type") or "note")
     try:
         artifact = runtime.repo.save_artifact(
             session.workspace_id,
-            kind="note",
-            title=body.title,
+            kind=kind,
+            title=title,
             content_md=content,
-            evidence_manifest=body.evidence_manifest,
+            evidence_manifest=manifest,
             artifact_id=artifact_id,
         )
     except KeyError:
-        # Check if this artifact only exists in legacy workspace_store and promote it cleanly
-        legacy = archive_bridge.get_artifact(runtime, session.workspace_id, artifact_id)
-        if not legacy:
-            raise HTTPException(status_code=404, detail="Artifact not found") from None
+        # Artifact only exists in legacy workspace_store: promote it cleanly
         artifact = runtime.repo.save_artifact(
             session.workspace_id,
-            kind=legacy.get("kind", "note"),
-            title=body.title,
+            kind=kind,
+            title=title,
             content_md=content,
-            evidence_manifest=body.evidence_manifest,
+            evidence_manifest=manifest,
         )
     norm = archive_bridge.normalize_artifact({**artifact, "status": body.status or artifact.get("status", "draft")})
     archive_bridge.sync_artifact_to_legacy(runtime, session.workspace_id, norm)
