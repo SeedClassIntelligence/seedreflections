@@ -368,6 +368,13 @@ export const AgentWorkspace: React.FC<{
   const [webImporting, setWebImporting] = useState(false);
   const [webError, setWebError] = useState<string | null>(null);
 
+  // Inline Browser Clipper Modal (1-click ZIP download + Clipper token generator)
+  const [clipperModalOpen, setClipperModalOpen] = useState(false);
+  const [clipperToken, setClipperToken] = useState<string | null>(null);
+  const [clipperBusy, setClipperBusy] = useState(false);
+  const [clipperError, setClipperError] = useState<string | null>(null);
+  const [clipperCopied, setClipperCopied] = useState(false);
+
   // Inline Tools Quick Modal (live workspace tools & connectors)
   const [toolsModalOpen, setToolsModalOpen] = useState(false);
   const [toolsLoading, setToolsLoading] = useState(false);
@@ -1261,6 +1268,28 @@ export const AgentWorkspace: React.FC<{
       setWebError((err as Error).message || "That web page could not be imported.");
     } finally {
       setWebImporting(false);
+    }
+  };
+
+  const createInlineClipperToken = async () => {
+    setClipperBusy(true);
+    setClipperError(null);
+    setClipperCopied(false);
+    try {
+      const res = await apiJson<{ token?: string; error?: string; detail?: string }>("/api/v2/integrations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: `Browser Clipper (${new Date().toLocaleDateString()})`,
+          provider: "browser_extension",
+        }),
+      });
+      if (!res.token) throw new Error(res.error || res.detail || "Could not create Clipper token.");
+      setClipperToken(res.token);
+    } catch (err) {
+      setClipperError((err as Error).message || "Could not create Clipper token.");
+    } finally {
+      setClipperBusy(false);
     }
   };
 
@@ -2609,6 +2638,17 @@ export const AgentWorkspace: React.FC<{
                   <button
                     type="button"
                     className="aw-action-pill"
+                    onClick={() => {
+                      setClipperError(null);
+                      setClipperModalOpen(true);
+                    }}
+                  >
+                    <span className="aw-pill-dot aw-dot-purple">✂</span>
+                    <span>Clipper</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="aw-action-pill"
                     onClick={() => callbacks?.onOpenSources?.("folder")}
                   >
                     <span className="aw-pill-dot aw-dot-green">⇄</span>
@@ -3629,6 +3669,110 @@ export const AgentWorkspace: React.FC<{
       )}
 
       {/* Inline Web Page Importer Modal */}
+      {clipperModalOpen && (
+        <div className="aw-modal-backdrop" onClick={() => !clipperBusy && setClipperModalOpen(false)}>
+          <div className="aw-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="aw-modal-head">
+              <h3>Browser Clipper v0.3 (100% Full Thread)</h3>
+              <button type="button" className="aw-icon-btn" onClick={() => setClipperModalOpen(false)}>
+                ×
+              </button>
+            </div>
+            <div style={{ fontSize: 12.5, color: "var(--aw-text-muted)", lineHeight: 1.5, marginBottom: 12 }}>
+              Capture 100% of any open <strong>ChatGPT, Claude, Gemini, DeepSeek, Perplexity, or Grok</strong> thread —
+              including lazy-loaded &amp; virtualized chats — as clean Markdown. Save directly to SeedReflections, copy
+              Markdown, or download <code>.md</code>. Runs only when you click (zero background tracking).
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
+              <a
+                href="/api/v2/extension/download"
+                download="seedreflections-browser-clipper.zip"
+                className="aw-btn-primary"
+                style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }}
+              >
+                ↓ Download Extension (.zip)
+              </a>
+              <button
+                type="button"
+                className="aw-btn-secondary"
+                disabled={clipperBusy}
+                onClick={() => void createInlineClipperToken()}
+              >
+                {clipperBusy ? "Creating token…" : clipperToken ? "Create Another Token" : "Create Clipper Token"}
+              </button>
+            </div>
+            {clipperError && (
+              <div style={{ color: "var(--aw-danger, #f87171)", fontSize: 12.5, marginBottom: 10 }}>{clipperError}</div>
+            )}
+            {clipperToken && (
+              <div
+                style={{
+                  background: "rgba(63, 185, 80, 0.1)",
+                  border: "1px solid rgba(63, 185, 80, 0.35)",
+                  borderRadius: 10,
+                  padding: "10px 12px",
+                  marginBottom: 14,
+                  fontSize: 12.5,
+                }}
+              >
+                <div style={{ fontWeight: 700, color: "var(--aw-green)", marginBottom: 6 }}>
+                  Clipper Token Created (shown once — paste into the extension popup):
+                </div>
+                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <input
+                    type="text"
+                    readOnly
+                    value={clipperToken}
+                    className="aw-pop-input"
+                    style={{ flex: 1, fontFamily: "monospace", fontSize: 12 }}
+                    onFocus={(e) => e.currentTarget.select()}
+                  />
+                  <button
+                    type="button"
+                    className="aw-btn-secondary"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(clipperToken);
+                      setClipperCopied(true);
+                    }}
+                  >
+                    {clipperCopied ? "Copied ✓" : "Copy"}
+                  </button>
+                </div>
+              </div>
+            )}
+            <ol
+              style={{
+                margin: 0,
+                paddingLeft: 18,
+                display: "grid",
+                gap: 6,
+                fontSize: 12,
+                color: "var(--aw-text-muted)",
+                lineHeight: 1.5,
+              }}
+            >
+              <li>
+                Download &amp; unzip <code>seedreflections-browser-clipper.zip</code>.
+              </li>
+              <li>
+                In Chrome or Edge open <code>chrome://extensions</code> → enable <strong>Developer mode</strong> →{" "}
+                <strong>Load unpacked</strong> → pick the unzipped folder.
+              </li>
+              <li>
+                Pin <strong>SeedReflections Capture</strong>, paste your token with{" "}
+                <code>{window.location.origin}</code>, and click <strong>Capture full thread (100%)</strong> on any AI
+                chat.
+              </li>
+            </ol>
+            <div className="aw-modal-actions" style={{ marginTop: 14 }}>
+              <button type="button" className="aw-btn-secondary" onClick={() => setClipperModalOpen(false)}>
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {webModalOpen && (() => {
         const privateProvider = detectPrivateAiChatProvider(webUrl);
         return (
@@ -3698,18 +3842,17 @@ export const AgentWorkspace: React.FC<{
                     >
                       ↓ Download Browser Clipper (.zip)
                     </a>
-                    {callbacks?.onOpenTools && (
-                      <button
-                        type="button"
-                        className="aw-lib-action-btn"
-                        onClick={() => {
-                          setWebModalOpen(false);
-                          callbacks.onOpenTools?.();
-                        }}
-                      >
-                        Clipper Setup →
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      className="aw-lib-action-btn"
+                      onClick={() => {
+                        setWebModalOpen(false);
+                        setClipperError(null);
+                        setClipperModalOpen(true);
+                      }}
+                    >
+                      Clipper Setup →
+                    </button>
                   </div>
                 </div>
               )}
