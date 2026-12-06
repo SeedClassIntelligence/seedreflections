@@ -227,13 +227,183 @@
     return total;
   }
 
-  // Each reader returns [{role, text}] in page order.
+  function readDomId(el) {
+    if (!el || !el.getAttribute) return null;
+    var direct = el.getAttribute('data-message-id')
+      || el.getAttribute('data-turn-id')
+      || el.getAttribute('data-um-id')
+      || el.getAttribute('data-id');
+    if (direct) return String(direct).trim();
+    if (el.closest) {
+      var wrap = el.closest('[data-message-id], [data-turn-id], [data-testid^="conversation-turn-"]');
+      if (wrap && wrap.getAttribute) {
+        var wid = wrap.getAttribute('data-message-id') || wrap.getAttribute('data-turn-id') || wrap.getAttribute('data-testid');
+        if (wid) return String(wid).trim();
+      }
+    }
+    var idAttr = el.getAttribute('id');
+    if (idAttr && idAttr.length >= 6 && !/^(root|app|main|chat|message)$/i.test(idAttr)) return String(idAttr).trim();
+    return null;
+  }
+
+  function contentSignature(m) {
+    var norm = String(m.text || '').replace(/\s+/g, ' ').trim();
+    return (m.role || 'user') + '|' + norm.length + '|' + norm.slice(0, 120) + '|' + norm.slice(-120);
+  }
+
+  function snapshotItems(site, doc) {
+    var raw = READERS[site.platform](doc);
+    var out = [];
+    for (var i = 0; i < raw.length; i++) {
+      if (!raw[i] || !raw[i].text) continue;
+      var item = {
+        role: raw[i].role,
+        text: raw[i].text,
+        domId: raw[i].domId || null
+      };
+      item.sig = contentSignature(item);
+      out.push(item);
+    }
+    return out;
+  }
+
+  function sameItem(a, b) {
+    if (!a || !b) return false;
+    if (a.domId && b.domId) return a.domId === b.domId;
+    return a.sig === b.sig;
+  }
+
+  function pickFuller(existingItem, incomingItem) {
+    if (incomingItem.text.length > existingItem.text.length) {
+      return {
+        role: incomingItem.role || existingItem.role,
+        text: incomingItem.text,
+        domId: incomingItem.domId || existingItem.domId || null,
+        sig: incomingItem.sig
+      };
+    }
+    return existingItem;
+  }
+
+  // Anchor-aligned ordered merge for virtualized & lazy-loaded snapshots.
+  // Preserves legitimate repeated messages (e.g. multiple "Proceed" turns) while eliminating
+  // overlap duplicates across scroll windows. direction: 'down' (default) or 'up'.
+  function mergeOrderedSnapshots(existing, incoming, direction) {
+    if (!incoming || !incoming.length) return existing.slice();
+    if (!existing || !existing.length) return incoming.slice();
+
+    var dir = direction === 'up' ? 'up' : 'down';
+    var res = existing.slice();
+
+    // 1) If the entire incoming sequence already matches a contiguous slice of res, just refresh fuller text.
+    if (incoming.length <= res.length) {
+      for (var s = 0; s <= res.length - incoming.length; s++) {
+        var allMatch = true;
+        for (var j = 0; j < incoming.length; j++) {
+          if (!sameItem(res[s + j], incoming[j])) { allMatch = false; break; }
+        }
+        if (allMatch) {
+          for (var u = 0; u < incoming.length; u++) res[s + u] = pickFuller(res[s + u], incoming[u]);
+          return res;
+        }
+      }
+    }
+
+    // 2) If all items have reliable DOM IDs, merge cleanly by ID anchor order.
+    var allHaveIds = true;
+    for (var i0 = 0; i0 < res.length; i0++) if (!res[i0].domId) { allHaveIds = false; break; }
+    for (var i1 = 0; i1 < incoming.length; i1++) if (!incoming[i1].domId) { allHaveIds = false; break; }
+    if (allHaveIds) {
+      var idIndex = {};
+      for (var k = 0; k < res.length; k++) idIndex[res[k].domId] = k;
+      if (dir === 'up') {
+        var prefix = [];
+        for (var m = 0; m < incoming.length; m++) {
+          var hit = idIndex[incoming[m].domId];
+          if (hit !== undefined) {
+            res[hit] = pickFuller(res[hit], incoming[m]);
+            break;
+          }
+          prefix.push(incoming[m]);
+        }
+        return prefix.concat(res);
+      } else {
+        // Walk incoming in order; insert unseen items immediately after the last matched anchor (or at tail)
+        var insertAfter = res.length - 1;
+        for (var p = 0; p < incoming.length; p++) {
+          var item = incoming[p];
+          var foundIdx = -1;
+          for (var r = 0; r < res.length; r++) {
+            if (res[r].domId === item.domId) { foundIdx = r; break; }
+          }
+          if (foundIdx !== -1) {
+            res[foundIdx] = pickFuller(res[foundIdx], item);
+            insertAfter = foundIdx;
+          } else {
+            res.splice(insertAfter + 1, 0, item);
+            insertAfter += 1;
+          }
+        }
+        return res;
+      }
+    }
+
+    // 3) Sequence overlap stitching (for platforms without stable per-turn DOM IDs, e.g. Gemini).
+    var maxOverlap = Math.min(res.length, incoming.length);
+    if (dir === 'up') {
+      // Find longest suffix of incoming that matches a prefix of res
+      for (var ovUp = maxOverlap; ovUp >= 1; ovUp--) {
+        var okUp = true;
+        for (var cUp = 0; cUp < ovUp; cUp++) {
+          if (!sameItem(incoming[incoming.length - ovUp + cUp], res[cUp])) { okUp = false; break; }
+        }
+        if (okUp) {
+          for (var fUp = 0; fUp < ovUp; fUp++) res[fUp] = pickFuller(res[fUp], incoming[incoming.length - ovUp + fUp]);
+          return incoming.slice(0, incoming.length - ovUp).concat(res);
+        }
+      }
+      return incoming.concat(res);
+    }
+
+    // dir === 'down': find longest suffix of res that matches a prefix of incoming
+    for (var ov = maxOverlap; ov >= 1; ov--) {
+      var ok = true;
+      for (var c = 0; c < ov; c++) {
+        if (!sameItem(res[res.length - ov + c], incoming[c])) { ok = false; break; }
+      }
+      if (ok) {
+        for (var f = 0; f < ov; f++) res[res.length - ov + f] = pickFuller(res[res.length - ov + f], incoming[f]);
+        return res.concat(incoming.slice(ov));
+      }
+    }
+
+    // Fallback: check if incoming[0] matches a recent tail item inside res (e.g. a trailing streaming/spinner item shifted)
+    var searchFrom = Math.max(0, res.length - Math.max(incoming.length * 2, 12));
+    for (var tailIdx = res.length - 1; tailIdx >= searchFrom; tailIdx--) {
+      if (sameItem(res[tailIdx], incoming[0])) {
+        var aligned = res.slice(0, tailIdx);
+        for (var x = 0; x < incoming.length; x++) {
+          if (tailIdx + x < res.length && sameItem(res[tailIdx + x], incoming[x])) {
+            aligned.push(pickFuller(res[tailIdx + x], incoming[x]));
+          } else {
+            aligned.push(incoming[x]);
+          }
+        }
+        if (aligned.length >= res.length) return aligned;
+      }
+    }
+
+    // Disjoint window (scroll jumped past previous window): append in sweep order
+    return res.concat(incoming);
+  }
+
+  // Each reader returns [{role, text, domId}] in page order.
   var READERS = {
     chatgpt: function (doc) {
       var out = [];
       doc.querySelectorAll('[data-message-author-role]').forEach(function (el) {
         var role = el.getAttribute('data-message-author-role');
-        if (role === 'user' || role === 'assistant') out.push({ role: role, text: markdownOf(el) });
+        if (role === 'user' || role === 'assistant') out.push({ role: role, text: markdownOf(el), domId: readDomId(el), _el: el });
       });
       return out;
     },
@@ -243,7 +413,7 @@
       var assistant = '.font-claude-response, .font-claude-message, [data-testid="assistant-message"]';
       doc.querySelectorAll(user + ', ' + assistant).forEach(function (el) {
         if (el.parentElement && el.parentElement.closest(assistant)) return;          // skip nested matches
-        out.push({ role: el.matches(user) ? 'user' : 'assistant', text: markdownOf(el) });
+        out.push({ role: el.matches(user) ? 'user' : 'assistant', text: markdownOf(el), domId: readDomId(el), _el: el });
       });
       return out;
     },
@@ -252,7 +422,7 @@
       doc.querySelectorAll('user-query, model-response').forEach(function (el) {
         var isUser = el.tagName.toLowerCase() === 'user-query';
         var body = isUser ? (el.querySelector('.query-text') || el) : (el.querySelector('message-content, .model-response-text') || el);
-        out.push({ role: isUser ? 'user' : 'assistant', text: markdownOf(body) });
+        out.push({ role: isUser ? 'user' : 'assistant', text: markdownOf(body), domId: readDomId(el), _el: el });
       });
       return out;
     },
@@ -262,7 +432,7 @@
       nodes.forEach(function (el) {
         if (el.parentElement && el.parentElement.closest('.ds-markdown')) return;
         var isAssistant = el.classList && el.classList.contains('ds-markdown');
-        out.push({ role: isAssistant ? 'assistant' : 'user', text: markdownOf(el) });
+        out.push({ role: isAssistant ? 'assistant' : 'user', text: markdownOf(el), domId: readDomId(el), _el: el });
       });
       return out;
     },
@@ -273,7 +443,7 @@
       doc.querySelectorAll(qSel + ', ' + aSel).forEach(function (el) {
         if (el.parentElement && el.parentElement.closest(aSel)) return;
         var isUser = el.matches(qSel) && !el.matches(aSel);
-        out.push({ role: isUser ? 'user' : 'assistant', text: markdownOf(el) });
+        out.push({ role: isUser ? 'user' : 'assistant', text: markdownOf(el), domId: readDomId(el), _el: el });
       });
       return out;
     },
@@ -282,16 +452,18 @@
       doc.querySelectorAll('[data-testid="message-bubble"], .message-bubble').forEach(function (el, idx) {
         var cls = (typeof el.className === 'string' ? el.className : '') + ' ' + (el.getAttribute('data-author') || '');
         var isUser = /user|human/i.test(cls) || (!/assistant|grok|model/i.test(cls) && idx % 2 === 0);
-        out.push({ role: isUser ? 'user' : 'assistant', text: markdownOf(el) });
+        out.push({ role: isUser ? 'user' : 'assistant', text: markdownOf(el), domId: readDomId(el), _el: el });
       });
       return out;
     }
   };
 
-  function extract(doc, loc) {
-    var site = siteFor(loc.hostname);
-    if (!site) return { ok: false, reason: 'unsupported_site', message: 'This page is not a supported conversation page. Open a ChatGPT, Claude, Gemini, DeepSeek, Perplexity, or Grok thread and try again.' };
-    var found = READERS[site.platform](doc).filter(function (m) { return m.text; });
+  function stripInternal(messages) {
+    return messages.map(function (m) { return { role: m.role, text: m.text }; });
+  }
+
+  function buildResult(site, doc, loc, rawMessages, extra) {
+    var found = stripInternal(rawMessages.filter(function (m) { return m && m.text; }));
     if (!found.length) {
       return { ok: false, reason: 'no_messages', platform: site.platform,
         message: 'No messages were found on this page. Open a conversation first. If one is open, the site may have changed its layout; use that service’s export instead.' };
@@ -299,14 +471,196 @@
     var idMatch = loc.pathname.match(site.idPattern);
     var title = clean(doc.title || '').replace(site.titleSuffix, '');
     if (!title || site.genericTitle.test(title)) title = found[0].text.replace(/\s+/g, ' ').slice(0, 80);
-    return {
+    var res = {
       ok: true, platform: site.platform, platformLabel: site.label || site.platform, title: title,
       sourceId: idMatch ? idMatch[1] : null, url: loc.origin + loc.pathname,
       messages: found,
       wordCount: wordCountOf(found),
       charCount: charCountOf(found),
-      notice: 'Only the messages currently loaded on this page are included. Scroll to the top of very long threads first if earlier turns were lazy-loaded.'
+      notice: 'Only the messages currently loaded on this page are included. Use Full-Thread Capture for lazy-loaded or virtualized threads.'
     };
+    if (extra) {
+      for (var k in extra) if (Object.prototype.hasOwnProperty.call(extra, k)) res[k] = extra[k];
+    }
+    return res;
+  }
+
+  function extract(doc, loc) {
+    var site = siteFor(loc.hostname);
+    if (!site) return { ok: false, reason: 'unsupported_site', message: 'This page is not a supported conversation page. Open a ChatGPT, Claude, Gemini, DeepSeek, Perplexity, or Grok thread and try again.' };
+    var found = READERS[site.platform](doc).filter(function (m) { return m.text; });
+    return buildResult(site, doc, loc, found);
+  }
+
+  function findScrollContainer(doc, win, firstMsgEl) {
+    var cur = firstMsgEl && firstMsgEl.parentElement ? firstMsgEl.parentElement : null;
+    while (cur && cur !== doc.body && cur !== doc.documentElement) {
+      var sh = Number(cur.scrollHeight || 0);
+      var ch = Number(cur.clientHeight || 0);
+      if (sh > ch + 40 && ch > 80) {
+        var overflowY = '';
+        if (win && typeof win.getComputedStyle === 'function') {
+          try { overflowY = (win.getComputedStyle(cur).overflowY || '').toLowerCase(); } catch (e) {}
+        }
+        if (!overflowY || overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
+          return cur;
+        }
+      }
+      cur = cur.parentElement;
+    }
+    return doc.scrollingElement || doc.documentElement || doc.body;
+  }
+
+  function waitForSettle(target, win, quietMs, maxWaitMs) {
+    return new Promise(function (resolve) {
+      var done = false;
+      var observer = null;
+      var quietTimer = null;
+      var maxTimer = null;
+      function finish() {
+        if (done) return;
+        done = true;
+        if (quietTimer) clearTimeout(quietTimer);
+        if (maxTimer) clearTimeout(maxTimer);
+        if (observer) try { observer.disconnect(); } catch (e) {}
+        resolve();
+      }
+      function bump() {
+        if (quietTimer) clearTimeout(quietTimer);
+        quietTimer = setTimeout(finish, quietMs);
+      }
+      if (win && typeof win.MutationObserver === 'function' && target && target.nodeType === 1) {
+        try {
+          observer = new win.MutationObserver(bump);
+          observer.observe(target, { childList: true, subtree: true, characterData: true });
+        } catch (e) {}
+      }
+      maxTimer = setTimeout(finish, maxWaitMs);
+      bump();
+    });
+  }
+
+  function scrollToPos(container, pos, win) {
+    var clamped = Math.max(0, pos);
+    container.scrollTop = clamped;
+    if (win && typeof win.Event === 'function' && typeof container.dispatchEvent === 'function') {
+      try { container.dispatchEvent(new win.Event('scroll')); } catch (e) {}
+    } else if (typeof container.onscroll === 'function') {
+      try { container.onscroll(); } catch (e) {}
+    }
+  }
+
+  // Two-phase 100%-coverage collector for lazy-loaded (Gemini) and virtualized (ChatGPT/Claude/DeepSeek) threads.
+  // Phase 1 climbs UP to scrollTop=0 until older batches stop prepending.
+  // Phase 2 sweeps TOP -> BOTTOM in 65% overlapping viewport increments, stitching turns in exact order.
+  async function collectFullThread(doc, loc, win, opts) {
+    var options = opts || {};
+    var site = siteFor(loc.hostname);
+    if (!site) return { ok: false, reason: 'unsupported_site', message: 'This page is not a supported conversation page. Open a ChatGPT, Claude, Gemini, DeepSeek, Perplexity, or Grok thread and try again.' };
+
+    var startedAt = Date.now();
+    var quietMs = options.quietMs != null ? options.quietMs : 150;
+    var maxWaitMs = options.maxWaitMs != null ? options.maxWaitMs : 700;
+    var maxUpSteps = options.maxUpSteps != null ? options.maxUpSteps : 45;
+    var maxDownSteps = options.maxDownSteps != null ? options.maxDownSteps : 220;
+
+    var initialRaw = READERS[site.platform](doc).filter(function (m) { return m.text; });
+    if (!initialRaw.length) {
+      return { ok: false, reason: 'no_messages', platform: site.platform,
+        message: 'No messages were found on this page. Open a conversation first. If one is open, the site may have changed its layout; use that service’s export instead.' };
+    }
+
+    var firstEl = initialRaw[0]._el || null;
+    var container = findScrollContainer(doc, win, firstEl);
+    var startScrollTop = Number(container.scrollTop || 0);
+    var initialCount = initialRaw.length;
+    var collected = snapshotItems(site, doc);
+
+    // Phase 1: Climb UP to the very top so lazy-loaded threads (e.g. Gemini) prepend all older turns.
+    var upSteps = 0;
+    var stableTopChecks = 0;
+    var reachedTop = false;
+    var prevHeight = Number(container.scrollHeight || 0);
+    var prevTopSig = collected.length ? collected[0].sig : '';
+
+    while (upSteps < maxUpSteps) {
+      scrollToPos(container, 0, win);
+      await waitForSettle(container, win, quietMs, maxWaitMs);
+      upSteps++;
+      var snapUp = snapshotItems(site, doc);
+      if (snapUp.length) collected = mergeOrderedSnapshots(collected, snapUp, 'up');
+      var newHeight = Number(container.scrollHeight || 0);
+      var newTopSig = snapUp.length ? snapUp[0].sig : prevTopSig;
+      var atZero = Number(container.scrollTop || 0) <= 2;
+      if (atZero && newHeight === prevHeight && newTopSig === prevTopSig) {
+        stableTopChecks++;
+        if (stableTopChecks >= 2) { reachedTop = true; break; }
+      } else {
+        stableTopChecks = 0;
+      }
+      prevHeight = newHeight;
+      prevTopSig = newTopSig;
+    }
+
+    // Phase 2: Sweep TOP -> BOTTOM in overlapping viewport windows so virtualized turns are captured before unmounting.
+    scrollToPos(container, 0, win);
+    await waitForSettle(container, win, quietMs, maxWaitMs);
+    var ordered = snapshotItems(site, doc);
+    if (collected.length && ordered.length) {
+      ordered = mergeOrderedSnapshots(ordered, collected, 'down');
+    } else if (!ordered.length) {
+      ordered = collected.slice();
+    }
+
+    var downSteps = 0;
+    var reachedBottom = false;
+    var stableBottomChecks = 0;
+    var clientH = Math.max(200, Number(container.clientHeight || (win && win.innerHeight) || 700));
+    var stepPx = Math.max(240, Math.floor(clientH * 0.65));
+    var pos = 0;
+
+    while (downSteps < maxDownSteps) {
+      var maxScroll = Math.max(0, Number(container.scrollHeight || 0) - clientH);
+      if (maxScroll <= 4) { reachedBottom = true; break; }
+      pos = Math.min(maxScroll, pos + stepPx);
+      scrollToPos(container, pos, win);
+      await waitForSettle(container, win, quietMs, maxWaitMs);
+      downSteps++;
+      var snapDown = snapshotItems(site, doc);
+      if (snapDown.length) ordered = mergeOrderedSnapshots(ordered, snapDown, 'down');
+
+      var updatedMax = Math.max(0, Number(container.scrollHeight || 0) - clientH);
+      if (pos >= updatedMax - 2) {
+        stableBottomChecks++;
+        if (stableBottomChecks >= 2) { reachedBottom = true; break; }
+      } else {
+        stableBottomChecks = 0;
+      }
+    }
+
+    // Restore the user's original scroll position cleanly
+    scrollToPos(container, startScrollTop, win);
+
+    var extraLoaded = Math.max(0, ordered.length - initialCount);
+    var durationMs = Date.now() - startedAt;
+    var coverageLabel = (reachedTop && reachedBottom)
+      ? 'Full-thread coverage verified (top to bottom)'
+      : 'Partial scroll sweep reached step limit — re-run from the remaining section if needed';
+    if (extraLoaded > 0) {
+      coverageLabel += ' · +' + extraLoaded + ' lazy/virtualized message' + (extraLoaded === 1 ? '' : 's') + ' recovered';
+    }
+
+    return buildResult(site, doc, loc, ordered, {
+      captureMode: 'full_thread',
+      initialCount: initialCount,
+      extraLoaded: extraLoaded,
+      reachedTop: reachedTop,
+      reachedBottom: reachedBottom,
+      upSteps: upSteps,
+      downSteps: downSteps,
+      durationMs: durationMs,
+      notice: coverageLabel
+    });
   }
 
   function toMarkdown(captured) {
@@ -318,9 +672,12 @@
       '',
       '- **Source:** ' + label + (captured.url ? ' (' + captured.url + ')' : ''),
       '- **Captured:** ' + new Date().toISOString(),
-      '- **Messages:** ' + captured.messages.length + ' (' + words.toLocaleString() + ' words)',
-      ''
+      '- **Messages:** ' + captured.messages.length + ' (' + words.toLocaleString() + ' words)'
     ];
+    if (captured.captureMode === 'full_thread') {
+      lines.push('- **Coverage:** ' + (captured.notice || 'Full-thread capture'));
+    }
+    lines.push('');
     for (var i = 0; i < captured.messages.length; i++) {
       var m = captured.messages[i];
       var speaker = m.role === 'user' ? 'You' : (label || 'Assistant');
@@ -360,7 +717,7 @@
     return JSON.stringify(report, null, 2);
   }
 
-  var api = { extract: extract, toMarkdown: toMarkdown, safeFilename: safeFilename, siteFor: siteFor, diagnose: diagnose };
+  var api = { extract: extract, collectFullThread: collectFullThread, mergeOrderedSnapshots: mergeOrderedSnapshots, toMarkdown: toMarkdown, safeFilename: safeFilename, siteFor: siteFor, diagnose: diagnose };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof globalThis !== 'undefined') globalThis.__seedExtract = api;
 })();

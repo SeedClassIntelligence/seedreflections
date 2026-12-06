@@ -66,7 +66,7 @@ def _make_text_pdf_bytes(pages: list[str]) -> bytes:
 class ClipperV2AndLongDocsTests(unittest.TestCase):
     def test_clipper_v2_markdown_serializer_and_manifest(self):
         manifest = json.loads((ROOT / "extension/manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.2.0")
+        self.assertEqual(manifest["version"], "0.3.0")
         self.assertEqual(sorted(manifest["permissions"]), ["activeTab", "scripting", "storage"])
         self.assertNotIn("host_permissions", manifest)
         self.assertNotIn("content_scripts", manifest)
@@ -186,6 +186,200 @@ console.log(JSON.stringify({ ok: res.ok, count: res.messages.length, wordCount: 
         self.assertIn("user", roles)
         self.assertIn("assistant", roles)
         self.assertTrue(any("def run_harness()" in m["content"] for m in parsed if m["role"] == "assistant"))
+
+    def test_clipper_v3_two_phase_collector_recovers_gemini_lazy_load_and_virtualized_dom(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node)
+        js_check = r"""
+const ext = require('./extension/lib/extract.js');
+
+function makeNode(tag, attrs, children, parent) {
+  const n = {
+    nodeType: 1,
+    tagName: tag.toUpperCase(),
+    className: (attrs && attrs.className) || '',
+    _attrs: attrs || {},
+    childNodes: [],
+    children: [],
+    parentElement: parent || null,
+    getAttribute(k) { return this._attrs[k] !== undefined ? this._attrs[k] : null; },
+    closest() { return null; },
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (node) => {
+        for (const c of node.childNodes || []) {
+          if (c.nodeType !== 1) continue;
+          const match = sel.split(',').some(s => {
+            s = s.trim();
+            if (s === '[data-message-author-role]') return !!c._attrs['data-message-author-role'];
+            if (s === '.query-text') return c.className.includes('query-text');
+            if (s === 'message-content') return c.tagName.toLowerCase() === 'message-content';
+            return c.tagName.toLowerCase() === s.toLowerCase();
+          });
+          if (match) out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    },
+    get textContent() { return this.childNodes.map(c => c.nodeType === 3 ? c.nodeValue : c.textContent).join(''); }
+  };
+  for (const ch of (children || [])) {
+    const child = typeof ch === 'string' ? { nodeType: 3, nodeValue: ch } : ch;
+    if (child.nodeType === 1) { child.parentElement = n; n.children.push(child); }
+    n.childNodes.push(child);
+  }
+  return n;
+}
+
+(async () => {
+  // === SCENARIO 1: Gemini lazy-loads older batches ONLY when scrolling up to scrollTop=0 ===
+  const allGemini = [];
+  for (let i = 1; i <= 30; i++) {
+    const isUser = i % 2 === 1;
+    // Include repeated identical "Proceed" user turns at 5, 15, 25 to verify zero false dedup!
+    const text = (isUser && (i === 5 || i === 15 || i === 25))
+      ? 'Proceed'
+      : (isUser ? `User prompt #${i} about cross-platform harness` : `Gemini detailed answer #${i} explaining architecture`);
+    allGemini.push({ role: isUser ? 'user' : 'assistant', text });
+  }
+  let loadedFrom = 24; // initially only turns 25..30 (6 turns) are loaded!
+  const gemContainer = makeNode('div', {}, []);
+  gemContainer.clientHeight = 600;
+  gemContainer._scrollTop = 2400;
+  Object.defineProperty(gemContainer, 'scrollHeight', { get() { return (30 - loadedFrom) * 300; } });
+  Object.defineProperty(gemContainer, 'scrollTop', {
+    get() { return this._scrollTop; },
+    set(v) {
+      this._scrollTop = v;
+      if (v <= 2 && loadedFrom > 0) {
+        loadedFrom = Math.max(0, loadedFrom - 6);
+        this._scrollTop = 6 * 300; // realistic scroll anchor shift when older batch prepends
+      }
+    }
+  });
+  function mountGeminiNodes() {
+    gemContainer.childNodes = [];
+    gemContainer.children = [];
+    for (let i = loadedFrom; i < 30; i++) {
+      const m = allGemini[i];
+      const el = m.role === 'user'
+        ? makeNode('user-query', {}, [makeNode('div', { className: 'query-text' }, [m.text])], gemContainer)
+        : makeNode('model-response', {}, [makeNode('message-content', {}, [m.text])], gemContainer);
+      gemContainer.childNodes.push(el);
+      gemContainer.children.push(el);
+    }
+  }
+  const gemDoc = {
+    title: 'Long Gemini Thread - Gemini',
+    body: { parentElement: null },
+    scrollingElement: gemContainer,
+    querySelectorAll(sel) { mountGeminiNodes(); return gemContainer.querySelectorAll(sel); }
+  };
+  gemContainer.parentElement = gemDoc.body;
+
+  const gemRes = await ext.collectFullThread(
+    gemDoc,
+    { hostname: 'gemini.google.com', pathname: '/app/longthread999', origin: 'https://gemini.google.com' },
+    { innerHeight: 600 },
+    { quietMs: 5, maxWaitMs: 25 }
+  );
+
+  // === SCENARIO 2: ChatGPT windowed DOM virtualization (only 6 turns mounted at any scrollTop!) ===
+  const allGpt = [];
+  for (let i = 1; i <= 24; i++) {
+    const isUser = i % 2 === 1;
+    const text = (isUser && (i === 3 || i === 19))
+      ? 'Yes'
+      : (isUser ? `Question ${i}` : `Answer ${i} with full specification details`);
+    allGpt.push({ id: `msg-${i}`, role: isUser ? 'user' : 'assistant', text });
+  }
+  const gptContainer = makeNode('div', {}, []);
+  gptContainer.clientHeight = 600;
+  gptContainer.scrollHeight = 24 * 250; // 6000px total
+  gptContainer.scrollTop = 5000; // user currently at bottom of thread!
+  function mountVirtualWindow() {
+    gptContainer.childNodes = [];
+    gptContainer.children = [];
+    const firstIdx = Math.max(0, Math.min(18, Math.floor(gptContainer.scrollTop / 250)));
+    const lastIdx = Math.min(24, firstIdx + 6);
+    for (let i = firstIdx; i < lastIdx; i++) {
+      const m = allGpt[i];
+      const el = makeNode('div', { 'data-message-author-role': m.role, 'data-message-id': m.id }, [makeNode('p', {}, [m.text])], gptContainer);
+      gptContainer.childNodes.push(el);
+      gptContainer.children.push(el);
+    }
+  }
+  const gptDoc = {
+    title: 'Virtualized ChatGPT Thread | ChatGPT',
+    body: { parentElement: null },
+    scrollingElement: gptContainer,
+    querySelectorAll(sel) { mountVirtualWindow(); return gptContainer.querySelectorAll(sel); }
+  };
+  gptContainer.parentElement = gptDoc.body;
+
+  const gptRes = await ext.collectFullThread(
+    gptDoc,
+    { hostname: 'chatgpt.com', pathname: '/c/6a56250e-af50-83e8-9f9c-50c866e2dbcc', origin: 'https://chatgpt.com' },
+    { innerHeight: 600 },
+    { quietMs: 5, maxWaitMs: 25 }
+  );
+
+  console.log(JSON.stringify({
+    gem: {
+      ok: gemRes.ok,
+      count: gemRes.messages.length,
+      initialCount: gemRes.initialCount,
+      extraLoaded: gemRes.extraLoaded,
+      reachedTop: gemRes.reachedTop,
+      reachedBottom: gemRes.reachedBottom,
+      first: gemRes.messages[0].text,
+      last: gemRes.messages[gemRes.messages.length - 1].text,
+      proceedCount: gemRes.messages.filter(m => m.text === 'Proceed').length,
+      exactOrder: gemRes.messages.map(m => m.text).join('||') === allGemini.map(m => m.text).join('||'),
+      mdHasCoverage: ext.toMarkdown(gemRes).includes('Full-thread coverage verified')
+    },
+    gpt: {
+      ok: gptRes.ok,
+      count: gptRes.messages.length,
+      initialCount: gptRes.initialCount,
+      extraLoaded: gptRes.extraLoaded,
+      reachedTop: gptRes.reachedTop,
+      reachedBottom: gptRes.reachedBottom,
+      restoredScrollTop: gptContainer.scrollTop,
+      yesCount: gptRes.messages.filter(m => m.text === 'Yes').length,
+      exactOrder: gptRes.messages.map(m => m.text).join('||') === allGpt.map(m => m.text).join('||')
+    }
+  }));
+})();
+"""
+        done = subprocess.run([node, "-e", js_check], cwd=str(ROOT), capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        res = json.loads(done.stdout.strip())
+        # Verify Gemini lazy-loading recovery (6 initial -> 30 total, 3x "Proceed" intact, exact order!)
+        gem = res["gem"]
+        self.assertTrue(gem["ok"])
+        self.assertEqual(gem["initialCount"], 6)
+        self.assertEqual(gem["count"], 30)
+        self.assertEqual(gem["extraLoaded"], 24)
+        self.assertTrue(gem["reachedTop"])
+        self.assertTrue(gem["reachedBottom"])
+        self.assertEqual(gem["proceedCount"], 3)
+        self.assertTrue(gem["exactOrder"])
+        self.assertTrue(gem["mdHasCoverage"])
+        # Verify ChatGPT DOM virtualization recovery (6 windowed -> 24 total, 2x "Yes" intact, exact order, scroll restored!)
+        gpt = res["gpt"]
+        self.assertTrue(gpt["ok"])
+        self.assertEqual(gpt["initialCount"], 6)
+        self.assertEqual(gpt["count"], 24)
+        self.assertEqual(gpt["extraLoaded"], 18)
+        self.assertTrue(gpt["reachedTop"])
+        self.assertTrue(gpt["reachedBottom"])
+        self.assertEqual(gpt["yesCount"], 2)
+        self.assertTrue(gpt["exactOrder"])
+        self.assertEqual(gpt["restoredScrollTop"], 5000)
 
     def test_pdf_print_noise_stripped_and_long_pdf_auto_indexed_zero_truncation(self):
         # Build a 12-page printed ChatGPT-like PDF totaling > 18,000 chars with a unique fact on Page 12

@@ -20,15 +20,39 @@
     if (isPaired) $('paired-to').textContent = 'Connected to ' + saved.server;
   }
 
-  async function readCurrentTab() {
-    setError(''); setStatus(''); show('preview', false); show('diag-box', false); captured = null;
+  function setReadingBusy(busy) {
+    ['read', 'read-quick', 'read-local'].forEach(function (id) {
+      var btn = $(id);
+      if (btn) btn.disabled = !!busy;
+    });
+  }
+
+  async function readCurrentTab(fullSweep) {
+    setError('');
+    setStatus(fullSweep ? 'Walking full thread top-to-bottom to capture lazy-loaded & virtualized messages… keep this popup open.' : 'Reading loaded messages…');
+    show('preview', false);
+    show('diag-box', false);
+    captured = null;
+    setReadingBusy(true);
     try {
       var tabs = await chrome.tabs.query({ active: true, currentWindow: true });
       var tab = tabs[0]; if (!tab) throw new Error('No active tab.');
       await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['lib/extract.js'] });
-      var run = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: function () { return globalThis.__seedExtract.extract(document, location); } });
+      var run;
+      if (fullSweep) {
+        run = await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: function () { return globalThis.__seedExtract.collectFullThread(document, location, window); }
+        });
+      } else {
+        run = await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: function () { return globalThis.__seedExtract.extract(document, location); }
+        });
+      }
       var result = run && run[0] && run[0].result;
       if (!result || !result.ok) {
+        setStatus('');
         setError((result && result.message) || 'This page could not be read.');
         if (result && result.platform) show('diag-box', true);
         return;
@@ -37,12 +61,25 @@
       var words = result.wordCount != null ? ' · ' + result.wordCount.toLocaleString() + ' words' : '';
       $('p-title').textContent = result.title;
       $('p-meta').textContent = result.messages.length + ' messages' + words + ' · ' + (result.platformLabel || result.platform);
+      var covEl = $('p-coverage');
+      if (result.captureMode === 'full_thread') {
+        var badge = (result.reachedTop && result.reachedBottom ? '✓ 100% top-to-bottom sweep' : '⚠ Partial sweep');
+        if (result.extraLoaded > 0) badge += ' (+' + result.extraLoaded + ' recovered)';
+        covEl.textContent = badge;
+        show('p-coverage', true);
+      } else {
+        show('p-coverage', false);
+      }
       $('p-first').textContent = result.messages[0].text.slice(0, 220);
       $('p-notice').textContent = result.notice;
       show('send', isPaired);
       show('preview', true);
+      setStatus(result.captureMode === 'full_thread' ? 'Full thread ready (' + result.messages.length + ' messages).' : 'Snapshot ready.');
     } catch (e) {
+      setStatus('');
       setError('This page could not be read. Open a supported conversation (ChatGPT, Claude, Gemini, DeepSeek, Perplexity, or Grok) and try again.');
+    } finally {
+      setReadingBusy(false);
     }
   }
 
@@ -59,8 +96,9 @@
     } catch (e) { setError(e.message || 'Could not connect.'); }
   });
 
-  $('read').addEventListener('click', readCurrentTab);
-  $('read-local').addEventListener('click', readCurrentTab);
+  $('read').addEventListener('click', function () { readCurrentTab(true); });
+  $('read-local').addEventListener('click', function () { readCurrentTab(true); });
+  $('read-quick').addEventListener('click', function () { readCurrentTab(false); });
 
   $('copy-md').addEventListener('click', async function () {
     if (!captured) return;

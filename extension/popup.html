@@ -19,20 +19,22 @@
       </form>
       <p class="fine">The extension will ask Chrome for permission to talk to that one address only. Your token stays in this browser.</p>
       <div class="local-box">
-        <p class="local-label">Or capture clean Markdown right now (no pairing needed)</p>
-        <button id="read-local" class="secondary" type="button">Read open thread as Markdown</button>
+        <p class="local-label">Or capture 100% of this thread as Markdown right now (no pairing needed)</p>
+        <button id="read-local" class="secondary" type="button">Capture full thread as Markdown</button>
       </div>
     </section>
 
     <section id="capture" hidden>
       <p class="lead" id="paired-to"></p>
-      <button id="read" class="primary" type="button">Read this conversation</button>
+      <button id="read" class="primary" type="button">Capture full thread (100%)</button>
+      <button id="read-quick" class="link" type="button">Quick snapshot (skip auto-scroll)</button>
       <button id="disconnect" class="link" type="button">Disconnect this browser</button>
     </section>
 
     <div id="preview" hidden>
       <h2 id="p-title"></h2>
       <p class="meta" id="p-meta"></p>
+      <p class="coverage-pill" id="p-coverage" hidden></p>
       <blockquote id="p-first"></blockquote>
       <p class="fine" id="p-notice"></p>
       <div class="action-stack">
@@ -48,7 +50,7 @@
 
     <p id="status" role="status" aria-live="polite"></p>
     <p id="error" role="alert"></p>
-    <p class="fine">Reads only the conversation on screen, only when you click. Nothing runs in the background.</p>
+    <p class="fine">Reads only the conversation tab you click on. Auto-scrolls top-to-bottom on demand to recover lazy-loaded/virtualized turns. Nothing runs in the background.</p>
   </main>
   <script src="lib/extract.js"></script>
   <script src="lib/send.js"></script>

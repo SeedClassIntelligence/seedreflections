@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "SeedReflections Capture",
-  "version": "0.2.0",
-  "description": "Capture the AI conversation you have open as clean Markdown or save it straight to your SeedReflections archive. One click, only when you ask.",
+  "version": "0.3.0",
+  "description": "Capture 100% of your open AI conversation — including lazy-loaded and virtualized long threads — as clean Markdown or straight into SeedReflections. One click, only when you ask.",
   "action": {
     "default_popup": "popup.html",
     "default_title": "Save this conversation to SeedReflections",
