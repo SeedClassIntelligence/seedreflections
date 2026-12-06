@@ -539,7 +539,12 @@ def run_auto_wizard(server=None, token=None, select_all=False, start_watch=False
         print("Paired successfully.\n", flush=True)
     elif needs_pair:
         default_srv = desired_server or DEFAULT_SERVER
-        target_server = input(f"SeedReflections address [{default_srv}]: ").strip() or default_srv
+        if desired_server:
+            target_server = desired_server
+            print(f"Target server: {target_server}", flush=True)
+        else:
+            entered_srv = input(f"SeedReflections address [{default_srv}]: ").strip()
+            target_server = default_srv if (not entered_srv or entered_srv.lower() in {"y", "yes"}) else entered_srv
         entered_token = input("Paste your SeedBridge token (sr_live_...): ").strip()
         if not entered_token:
             raise RuntimeError("A SeedBridge token is required. Create one in SeedReflections -> Sources & SeedBridge.")
