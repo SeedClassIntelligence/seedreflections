@@ -195,6 +195,13 @@ def pair(server, token):
     if status != 200:
         raise RuntimeError(result.get("error") or "SeedBridge pairing validation failed")
     current = load_config(False)
+    previous_server = (current.get("server") or "").rstrip("/")
+    new_server = server.rstrip("/")
+    if previous_server and previous_server != new_server:
+        try:
+            _state_path().unlink(missing_ok=True)
+        except OSError:
+            pass
     try:
         protected = protect_token(token)
         token_settings = {"token": protected, "token_storage": "windows_dpapi" if os.name == "nt" else "restricted_file"}
@@ -202,7 +209,7 @@ def pair(server, token):
         token_settings = {"token_env": "SEEDBRIDGE_TOKEN", "token_storage": "environment_required"}
     current.pop("token", None)
     current.pop("token_env", None)
-    current.update({"server": server.rstrip("/"), "paired_at": _now(), "integration": result, **token_settings})
+    current.update({"server": new_server, "paired_at": _now(), "integration": result, **token_settings})
     _atomic_json(_config_path(), current)
     return {
         "status": "paired",
@@ -381,7 +388,7 @@ def _state_db():
         db.close()
 
 
-def sync(source_id=None):
+def sync(source_id=None, progress=False):
     config = load_config()
     if config.get("token"):
         token = unprotect_token(config["token"])
@@ -398,9 +405,13 @@ def sync(source_id=None):
             root = _safe_root(source["root_path"])
             changed = unchanged = failed = conversations_delivered = 0
             errors = []
-            for path in candidate_conversation_files(root, source["provider"]):
-                if not eligible_file(path, source["provider"]) or path.stat().st_size > _file_limit(path):
-                    continue
+            candidates = [
+                p for p in candidate_conversation_files(root, source["provider"])
+                if eligible_file(p, source["provider"]) and p.stat().st_size <= _file_limit(p)
+            ]
+            if progress:
+                print(f"  [{source['provider']}] checking {len(candidates)} file(s)...", flush=True)
+            for idx, path in enumerate(candidates, 1):
                 relative = path.relative_to(root).as_posix()
                 digest = _file_sha256(path)
                 prior = db.execute("SELECT sha256 FROM files WHERE source_id=? AND path=?", (source["id"], relative)).fetchone()
@@ -437,10 +448,16 @@ def sync(source_id=None):
                     db.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?)", (source["id"], relative, digest, _now()))
                     changed += 1
                     conversations_delivered += imported
+                    if progress and (changed % 10 == 0 or idx == len(candidates)):
+                        print(f"    -> {idx}/{len(candidates)} checked ({changed} synced, {conversations_delivered} conversations)", flush=True)
                 except Exception as exc:
                     failed += 1
                     if len(errors) < 20:
                         errors.append({"path": relative, "error": str(exc)})
+                    if progress and failed <= 3:
+                        print(f"    ! skipped {relative}: {exc}", flush=True)
+            if progress:
+                print(f"  [{source['provider']}] done: {changed} synced ({conversations_delivered} conversations), {unchanged} unchanged, {failed} failed.", flush=True)
             outcomes.append({
                 "source_id": source["id"],
                 "provider": source["provider"],
@@ -474,26 +491,64 @@ def watch(interval=60, source_id=None):
         return {"status": "stopped", "stopped_at": _now()}
 
 
+def _verify_saved_connection():
+    """Return (ok, reason) by pinging the saved server with the saved token."""
+    try:
+        config = load_config()
+        if config.get("token"):
+            tok = unprotect_token(config["token"])
+        else:
+            tok = os.environ.get(config.get("token_env") or "SEEDBRIDGE_TOKEN") or ""
+        if not tok:
+            return False, "No saved token found"
+        code, res = _request(config["server"], "/api/v2/integrations/ping", tok)
+        if code == 200:
+            return True, ""
+        return False, res.get("error") or f"Server returned HTTP {code}"
+    except Exception as exc:
+        return False, str(exc)
+
+
 def run_auto_wizard(server=None, token=None, select_all=False, start_watch=False, interval=60):
     """Interactive zero-path-pasting wizard: pair -> auto-scan PC -> pick or Load All -> sync -> optional watch."""
-    print("\n=== SeedBridge v2.0 · Automatic AI Conversation Discovery ===\n")
+    print("\n=== SeedBridge v2.0 · Automatic AI Conversation Discovery ===\n", flush=True)
     st = status()
+    desired_server = (server or "").strip().rstrip("/")
+    saved_server = (st.get("server") or "").strip().rstrip("/")
+    needs_pair = not st["paired"]
+
+    if not needs_pair and desired_server and saved_server != desired_server:
+        print(f"Previously paired to: {saved_server}")
+        print(f"Requested server:     {desired_server}")
+        ans = input(f"Switch SeedBridge to {desired_server}? [Y/n]: ").strip().lower()
+        if ans in {"", "y", "yes"}:
+            needs_pair = True
+        else:
+            desired_server = saved_server
+
+    if not needs_pair and not token:
+        ok, reason = _verify_saved_connection()
+        if not ok:
+            print(f"Saved connection to {saved_server} failed ({reason}). Let's re-pair.")
+            needs_pair = True
+
     if token:
-        target_server = (server or st.get("server") or DEFAULT_SERVER).strip()
-        print(f"Pairing with {target_server} ...")
+        target_server = desired_server or saved_server or DEFAULT_SERVER
+        print(f"Pairing with {target_server} ...", flush=True)
         pair(target_server, token.strip())
-        print("Paired successfully.\n")
-    elif not st["paired"]:
-        target_server = (server or input(f"SeedReflections address [{DEFAULT_SERVER}]: ").strip() or DEFAULT_SERVER)
+        print("Paired successfully.\n", flush=True)
+    elif needs_pair:
+        default_srv = desired_server or DEFAULT_SERVER
+        target_server = input(f"SeedReflections address [{default_srv}]: ").strip() or default_srv
         entered_token = input("Paste your SeedBridge token (sr_live_...): ").strip()
         if not entered_token:
             raise RuntimeError("A SeedBridge token is required. Create one in SeedReflections -> Sources & SeedBridge.")
         pair(target_server, entered_token)
-        print(f"Paired with {target_server}.\n")
+        print(f"Paired with {target_server}.\n", flush=True)
     else:
-        print(f"Connected to {st['server']}\n")
+        print(f"Connected to {saved_server} (verified ✓)\n", flush=True)
 
-    print("Scanning known AI folders on this computer (read-only)...")
+    print("Scanning known AI folders on this computer (read-only)...", flush=True)
     report = scan()
     found = [p for p in report["platforms"] if p["detected"]]
     if not found:
@@ -501,7 +556,7 @@ def run_auto_wizard(server=None, token=None, select_all=False, start_watch=False
         print("Tip: For live web chats (ChatGPT, Claude, Gemini), use SeedReflections Capture (Browser Clipper).")
         return {"status": "none_found", "scan": report}
 
-    print(f"\nFound {report['total_conversations']:,} conversation(s) across {len(found)} platform(s):\n")
+    print(f"\nFound {report['total_conversations']:,} conversation(s) across {len(found)} platform(s):\n", flush=True)
     for idx, entry in enumerate(found, 1):
         print(f"  [{idx}] {entry['name']:<24} {entry['conversation_count']:>5,} conversation(s)  ({entry['file_count']} file(s))")
         for p in entry["paths"]:
@@ -527,13 +582,17 @@ def run_auto_wizard(server=None, token=None, select_all=False, start_watch=False
                 print("No valid selection made.")
                 return {"status": "cancelled"}
 
-    print(f"\nAuthorizing {len(chosen)} platform(s) (read-only) and syncing to SeedReflections...")
+    print(f"\nAuthorizing {len(chosen)} platform(s) (read-only) and syncing to SeedReflections...\n", flush=True)
     connected = connect_all([c["provider"] for c in chosen], authorize=True)
-    sync_result = sync()
+    sync_result = sync(progress=True)
     total_files = sum(s["files_synced"] for s in sync_result["sources"])
     total_convs = sum(s["conversations_delivered"] for s in sync_result["sources"])
     total_unchanged = sum(s["files_unchanged"] for s in sync_result["sources"])
-    print(f"\nDone! Synced {total_files} file(s) ({total_convs:,} conversations delivered, {total_unchanged} already up to date).")
+    total_failed = sum(s["files_failed"] for s in sync_result["sources"])
+    print(f"\nDone! Synced {total_files} file(s) ({total_convs:,} conversations delivered, {total_unchanged} unchanged, {total_failed} failed).", flush=True)
+    if total_failed:
+        first_err = next((e["error"] for s in sync_result["sources"] for e in s.get("errors", [])), "Unknown error")
+        print(f"First error: {first_err}", flush=True)
 
     should_watch = start_watch
     if not should_watch and not select_all:
