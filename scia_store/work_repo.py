@@ -24,6 +24,46 @@ def _now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
+def _derive_thread_title(raw_text: str, max_len: int = 68) -> str:
+    """Turn a raw user prompt into a crisp, human-readable active-work thread title."""
+    text = str(raw_text or "").strip()
+    if "User request:\n" in text:
+        text = text.split("User request:\n", 1)[-1].strip()
+    # Use first non-empty line, collapsing whitespace and stripping leading markdown markers
+    first_line = ""
+    for line in text.splitlines():
+        cleaned = " ".join(line.strip().lstrip("#>-*• ").split())
+        if cleaned:
+            first_line = cleaned
+            break
+    if not first_line:
+        return "Untitled work thread"
+    if len(first_line) <= max_len:
+        return first_line.rstrip(".,;: ") or first_line
+    cut = first_line[: max_len - 1]
+    if " " in cut[20:]:
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip(".,;: ") + "…"
+
+
+def _clean_preview(raw_text: str, max_len: int = 160) -> str:
+    text = str(raw_text or "").strip()
+    if "User request:\n" in text:
+        text = text.split("User request:\n", 1)[-1].strip()
+    collapsed = " ".join(text.split())
+    if len(collapsed) <= max_len:
+        return collapsed
+    return collapsed[: max_len - 1].rstrip() + "…"
+
+
+def _ensure_session_columns(conn) -> None:
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(work_sessions)").fetchall()}
+    if "title" not in cols:
+        conn.execute("ALTER TABLE work_sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+    if "pinned" not in cols:
+        conn.execute("ALTER TABLE work_sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+
+
 def compute_unified_diff(old_text: str, new_text: str, title: str = "artifact") -> str:
     old_lines = str(old_text or "").splitlines(keepends=True)
     new_lines = str(new_text or "").splitlines(keepends=True)
@@ -54,35 +94,103 @@ class WorkSessionRepository:
         seed_id: str | None = None,
         runtime_kind: str = "builtin",
         model_id: str = "",
+        title: str = "",
     ) -> dict[str, Any]:
         ws = _require_workspace(workspace_id)
         now = _now()
+        clean_title = " ".join(str(title or "").split())[:100]
         with self.db.connect() as conn:
+            _ensure_session_columns(conn)
             if session_id:
                 existing = conn.execute(
                     "SELECT * FROM work_sessions WHERE workspace_id = ? AND id = ?",
                     (ws, session_id),
                 ).fetchone()
                 if existing:
-                    return dict(existing)
+                    out = dict(existing)
+                    out["pinned"] = bool(out.get("pinned", 0))
+                    return out
                 raise KeyError("Work session not found in workspace")
             sid = uuid.uuid4().hex
             conn.execute(
-                """INSERT INTO work_sessions(id, workspace_id, project_id, seed_id, runtime_kind, model_id, created_at, updated_at)
-                   VALUES(?, ?, ?, ?, ?, ?, ?, ?)""",
-                (sid, ws, project_id, seed_id, runtime_kind, model_id, now, now),
+                """INSERT INTO work_sessions(id, workspace_id, project_id, seed_id, runtime_kind, model_id, title, pinned, created_at, updated_at)
+                   VALUES(?, ?, ?, ?, ?, ?, ?, 0, ?, ?)""",
+                (sid, ws, project_id, seed_id, runtime_kind, model_id, clean_title, now, now),
             )
             row = conn.execute("SELECT * FROM work_sessions WHERE id = ?", (sid,)).fetchone()
-        return dict(row)
+        out = dict(row)
+        out["pinned"] = bool(out.get("pinned", 0))
+        return out
 
     def list_sessions(self, workspace_id: str, limit: int = 50) -> list[dict[str, Any]]:
         ws = _require_workspace(workspace_id)
+        lim = max(1, min(int(limit), 100))
         with self.db.connect() as conn:
+            _ensure_session_columns(conn)
             rows = conn.execute(
-                "SELECT * FROM work_sessions WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT ?",
-                (ws, max(1, min(int(limit), 100))),
+                """SELECT s.*,
+                          (SELECT COUNT(*) FROM work_turns t WHERE t.session_id = s.id AND t.workspace_id = s.workspace_id) AS turn_count,
+                          (SELECT t.content FROM work_turns t WHERE t.session_id = s.id AND t.workspace_id = s.workspace_id AND t.role = 'user' ORDER BY t.ordinal ASC LIMIT 1) AS first_user_msg,
+                          (SELECT t.content FROM work_turns t WHERE t.session_id = s.id AND t.workspace_id = s.workspace_id ORDER BY t.ordinal DESC LIMIT 1) AS last_msg,
+                          (SELECT t.role FROM work_turns t WHERE t.session_id = s.id AND t.workspace_id = s.workspace_id ORDER BY t.ordinal DESC LIMIT 1) AS last_role,
+                          (SELECT COUNT(*) FROM work_proposals p WHERE p.session_id = s.id AND p.workspace_id = s.workspace_id AND p.status = 'pending') AS pending_proposals
+                   FROM work_sessions s
+                   WHERE s.workspace_id = ?
+                   ORDER BY s.pinned DESC, s.updated_at DESC
+                   LIMIT ?""",
+                (ws, lim),
             ).fetchall()
-        return [dict(r) for r in rows]
+        results: list[dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            first_user = d.pop("first_user_msg", None) or ""
+            last_msg = d.pop("last_msg", None) or ""
+            last_role = d.pop("last_role", None) or ""
+            raw_title = (d.get("title") or "").strip()
+            d["title"] = raw_title or (_derive_thread_title(first_user) if first_user else "Untitled work thread")
+            d["pinned"] = bool(d.get("pinned", 0))
+            d["turn_count"] = int(d.get("turn_count") or 0)
+            d["pending_proposals"] = int(d.get("pending_proposals") or 0)
+            d["preview"] = _clean_preview(last_msg or first_user)
+            d["last_role"] = last_role
+            results.append(d)
+        return results
+
+    def update_session(
+        self,
+        workspace_id: str,
+        session_id: str,
+        *,
+        title: str | None = None,
+        pinned: bool | None = None,
+    ) -> dict[str, Any] | None:
+        ws = _require_workspace(workspace_id)
+        with self.db.connect() as conn:
+            _ensure_session_columns(conn)
+            existing = conn.execute(
+                "SELECT * FROM work_sessions WHERE workspace_id = ? AND id = ?",
+                (ws, session_id),
+            ).fetchone()
+            if not existing:
+                return None
+            new_title = existing["title"]
+            if title is not None:
+                cleaned = " ".join(str(title).split())[:100]
+                if not cleaned:
+                    raise ValueError("Thread title cannot be empty")
+                new_title = cleaned
+            new_pinned = int(existing["pinned"] or 0) if pinned is None else (1 if pinned else 0)
+            conn.execute(
+                "UPDATE work_sessions SET title = ?, pinned = ?, updated_at = ? WHERE workspace_id = ? AND id = ?",
+                (new_title, new_pinned, _now(), ws, session_id),
+            )
+            row = conn.execute(
+                "SELECT * FROM work_sessions WHERE workspace_id = ? AND id = ?",
+                (ws, session_id),
+            ).fetchone()
+        out = dict(row)
+        out["pinned"] = bool(out.get("pinned", 0))
+        return out
 
     def append_turn(
         self,
@@ -98,8 +206,9 @@ class WorkSessionRepository:
         ws = _require_workspace(workspace_id)
         now = _now()
         with self.db.connect() as conn:
+            _ensure_session_columns(conn)
             sess = conn.execute(
-                "SELECT id FROM work_sessions WHERE workspace_id = ? AND id = ?",
+                "SELECT id, title FROM work_sessions WHERE workspace_id = ? AND id = ?",
                 (ws, session_id),
             ).fetchone()
             if not sess:
@@ -123,7 +232,15 @@ class WorkSessionRepository:
                     now,
                 ),
             )
-            conn.execute("UPDATE work_sessions SET updated_at = ? WHERE id = ?", (now, session_id))
+            current_title = (sess["title"] or "").strip()
+            if role == "user" and not current_title:
+                auto_title = _derive_thread_title(content)
+                conn.execute(
+                    "UPDATE work_sessions SET title = ?, updated_at = ? WHERE id = ?",
+                    (auto_title, now, session_id),
+                )
+            else:
+                conn.execute("UPDATE work_sessions SET updated_at = ? WHERE id = ?", (now, session_id))
             row = conn.execute("SELECT * FROM work_turns WHERE id = ?", (turn_id,)).fetchone()
         return self._decode_turn(row)
 
@@ -145,6 +262,7 @@ class WorkSessionRepository:
     def get_session(self, workspace_id: str, session_id: str) -> dict[str, Any] | None:
         ws = _require_workspace(workspace_id)
         with self.db.connect() as conn:
+            _ensure_session_columns(conn)
             sess = conn.execute(
                 "SELECT * FROM work_sessions WHERE workspace_id = ? AND id = ?",
                 (ws, session_id),
@@ -159,9 +277,17 @@ class WorkSessionRepository:
                 "SELECT * FROM work_proposals WHERE workspace_id = ? AND session_id = ? ORDER BY created_at ASC, rowid ASC",
                 (ws, session_id),
             ).fetchall()
+        decoded_turns = [self._decode_turn(t) for t in turns]
+        sess_dict = dict(sess)
+        first_user = next((t["content"] for t in decoded_turns if t.get("role") == "user"), "")
+        sess_dict["title"] = (sess_dict.get("title") or "").strip() or (
+            _derive_thread_title(first_user) if first_user else "Untitled work thread"
+        )
+        sess_dict["pinned"] = bool(sess_dict.get("pinned", 0))
+        sess_dict["turn_count"] = len(decoded_turns)
         return {
-            "session": dict(sess),
-            "turns": [self._decode_turn(t) for t in turns],
+            "session": sess_dict,
+            "turns": decoded_turns,
             "proposals": [self._decode_proposal(p) for p in proposals],
         }
 

@@ -17,8 +17,8 @@
   } catch (e) {}
 })();
 </script>
-<link id="seed-agent-workspace-css" rel="stylesheet" href="/assets/agent-workspace.css?v=20261205-8">
-<script defer src="/assets/agent-workspace.js?v=20261205-8"></script>
+<link id="seed-agent-workspace-css" rel="stylesheet" href="/assets/agent-workspace.css?v=20261205-9">
+<script defer src="/assets/agent-workspace.js?v=20261205-9"></script>
 <style>
 html.aw-booting .section:not(#section-workspace),
 html.aw-booting #section-workspace .section-head,
@@ -8486,13 +8486,13 @@ async function mountAgentWorkspaceIfAvailable() {
       var link = document.createElement('link');
       link.id = 'seed-agent-workspace-css';
       link.rel = 'stylesheet';
-      link.href = '/assets/agent-workspace.css?v=20261205-8';
+      link.href = '/assets/agent-workspace.css?v=20261205-9';
       document.head.appendChild(link);
     }
     await new Promise(function(resolve, reject) {
       if (window.SeedAgentWorkspace) { resolve(); return; }
       var script = document.createElement('script');
-      script.src = '/assets/agent-workspace.js?v=20261205-8';
+      script.src = '/assets/agent-workspace.js?v=20261205-9';
       script.onload = resolve;
       script.onerror = reject;
       document.body.appendChild(script);

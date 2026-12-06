@@ -101,9 +101,29 @@ interface ThreadTurn {
 
 interface SessionSummary {
   id: string;
+  title?: string;
+  pinned?: boolean;
+  turn_count?: number;
+  preview?: string;
+  pending_proposals?: number;
   runtime_kind: string;
   model_id: string;
   updated_at: string;
+}
+
+function formatRelativeTime(iso?: string): string {
+  if (!iso) return "";
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return "";
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return "just now";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days < 14) return `${days}d ago`;
+  return new Date(ts).toLocaleDateString();
 }
 
 interface RunnerSpec {
@@ -296,6 +316,10 @@ export const AgentWorkspace: React.FC<{
   const [userName, setUserName] = useState("");
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sessionTitle, setSessionTitle] = useState<string>("");
+  const [activeWorkTab, setActiveWorkTab] = useState<"threads" | "drafts">("threads");
+  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState<string>("");
   const [turns, setTurns] = useState<ThreadTurn[]>([]);
   const [prompt, setPrompt] = useState("");
   const [streaming, setStreaming] = useState(false);
@@ -780,6 +804,7 @@ export const AgentWorkspace: React.FC<{
         proposals?: ProposalRecord[];
       }>(`/api/v2/work/sessions/${encodeURIComponent(sid)}`);
       setSessionId(sid);
+      setSessionTitle(data.session?.title || "");
       const restored: ThreadTurn[] = (data.turns || []).map((t, idx) => ({
         id: t.id || `t-${idx}`,
         role: t.role,
@@ -798,10 +823,53 @@ export const AgentWorkspace: React.FC<{
     }
   }, []);
 
+  const togglePinSession = async (sess: SessionSummary) => {
+    try {
+      await apiJson(`/api/v2/work/sessions/${encodeURIComponent(sess.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ pinned: !sess.pinned }),
+      });
+      await loadSessions();
+    } catch {
+      // ignore
+    }
+  };
+
+  const commitRenameSession = async (sid: string) => {
+    const cleaned = renameDraft.trim();
+    setRenamingSessionId(null);
+    if (!cleaned) return;
+    try {
+      await apiJson(`/api/v2/work/sessions/${encodeURIComponent(sid)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ title: cleaned }),
+      });
+      if (sid === sessionId) setSessionTitle(cleaned);
+      await loadSessions();
+    } catch {
+      // ignore
+    }
+  };
+
+  const deleteSessionById = async (sid: string) => {
+    try {
+      await apiJson(`/api/v2/work/sessions/${encodeURIComponent(sid)}`, { method: "DELETE" });
+      if (sid === sessionId) {
+        setSessionId(null);
+        setSessionTitle("");
+        setTurns([]);
+      }
+      await loadSessions();
+    } catch {
+      // ignore
+    }
+  };
+
   const startNewSession = useCallback(() => {
     abortRef.current?.abort();
     setStreaming(false);
     setSessionId(null);
+    setSessionTitle("");
     setTurns([]);
     setCanvasOpen(false);
     setCanvasArtifact(null);
@@ -1382,6 +1450,9 @@ export const AgentWorkspace: React.FC<{
         }
         if (eventName === "session" && typeof payload.session_id === "string") {
           setSessionId(payload.session_id);
+          if (typeof payload.title === "string" && payload.title.trim()) {
+            setSessionTitle(payload.title.trim());
+          }
         } else if (eventName === "step") {
           const step: StepItem = {
             id: String(payload.id || Date.now()),
@@ -1421,6 +1492,9 @@ export const AgentWorkspace: React.FC<{
           const prop = payload.proposal as ProposalRecord;
           patchAssistant((t) => ({ ...t, proposals: [...(t.proposals || []), prop] }));
         } else if (eventName === "done") {
+          if (typeof payload.title === "string" && payload.title.trim()) {
+            setSessionTitle(payload.title.trim());
+          }
           patchAssistant((t) => ({
             ...t,
             streaming: false,
@@ -2375,19 +2449,22 @@ export const AgentWorkspace: React.FC<{
               type="button"
               className="aw-pill-btn"
               data-aw-pop-trigger="sessions"
+              title={sessionTitle || "Switch or start a work thread"}
               onClick={() => setOpenPopover((p) => (p === "sessions" ? null : "sessions"))}
             >
-              <span>{sessionId ? `Session ${sessionId.slice(0, 6)}` : "New session"}</span>
+              <span className="aw-session-pill-label">
+                {sessionId ? sessionTitle || `Thread ${sessionId.slice(0, 6)}` : "New thread"}
+              </span>
               <span style={{ opacity: 0.55 }}>▾</span>
             </button>
             {openPopover === "sessions" && (
-              <div className="aw-popover aw-popover-down">
-                <div className="aw-popover-title">Workspace sessions</div>
+              <div className="aw-popover aw-popover-down" style={{ width: 320 }}>
+                <div className="aw-popover-title">Active work threads</div>
                 <button type="button" className="aw-pop-option" onClick={startNewSession}>
-                  <strong>+ Start fresh session</strong>
-                  <small>Return to the playground home without clearing saved artifacts</small>
+                  <strong>+ Start fresh thread</strong>
+                  <small>Return to Workspace home — all prior threads stay saved privately</small>
                 </button>
-                {sessions.length > 0 && <div className="aw-popover-title">Recent</div>}
+                {sessions.length > 0 && <div className="aw-popover-title">Resume recent</div>}
                 <div className="aw-source-list">
                   {sessions.map((s) => (
                     <button
@@ -2396,13 +2473,19 @@ export const AgentWorkspace: React.FC<{
                       className={`aw-pop-option ${s.id === sessionId ? "selected" : ""}`}
                       onClick={() => void loadSessionById(s.id)}
                     >
-                      <strong>{s.model_id || s.runtime_kind}</strong>
-                      <small>{s.id.slice(0, 8)} · {s.updated_at ? new Date(s.updated_at).toLocaleString() : ""}</small>
+                      <strong>
+                        {s.pinned ? "★ " : ""}
+                        {s.title || `Thread ${s.id.slice(0, 6)}`}
+                      </strong>
+                      <small>
+                        {s.turn_count ? `${s.turn_count} ${s.turn_count === 1 ? "turn" : "turns"}` : s.model_id || s.runtime_kind}
+                        {s.updated_at ? ` · ${formatRelativeTime(s.updated_at)}` : ""}
+                      </small>
                     </button>
                   ))}
                   {!sessions.length && (
                     <div style={{ padding: "6px 8px", fontSize: 12, color: "var(--aw-text-muted)" }}>
-                      No saved sessions yet.
+                      No saved work threads yet.
                     </div>
                   )}
                 </div>
@@ -2535,10 +2618,179 @@ export const AgentWorkspace: React.FC<{
                   </div>
                 )}
 
-                {/* Personalized Conversation Starters from User's Own Upload */}
+                {/* First-Class Active Work Strip — Separate from Old Archive Imports */}
+                {!libraryQuery.trim() && (
+                  <section className="aw-active-work-section" aria-label="Continue your active work">
+                    <div className="aw-recent-head">
+                      <div className="aw-recent-title-wrap">
+                        <span className="aw-recent-title">Continue Active Work</span>
+                        <span className="aw-recent-count">
+                          {sessions.length} active {sessions.length === 1 ? "thread" : "threads"}
+                          {recentArtifacts.length > 0 ? ` · ${recentArtifacts.length} saved ${recentArtifacts.length === 1 ? "draft" : "drafts"}` : ""}
+                        </span>
+                      </div>
+                      <div className="aw-active-work-controls">
+                        <span className="aw-private-pill" title="Saved privately in your workspace to resume anytime — never used to train models">
+                          Private · Never trained on
+                        </span>
+                        {(sessions.length > 0 || recentArtifacts.length > 0) && (
+                          <div className="aw-recent-tabs">
+                            <button
+                              type="button"
+                              className={`aw-recent-tab ${activeWorkTab === "threads" ? "active" : ""}`}
+                              onClick={() => setActiveWorkTab("threads")}
+                            >
+                              Active Threads ({sessions.length})
+                            </button>
+                            <button
+                              type="button"
+                              className={`aw-recent-tab ${activeWorkTab === "drafts" ? "active" : ""}`}
+                              onClick={() => setActiveWorkTab("drafts")}
+                            >
+                              Drafts &amp; Docs ({recentArtifacts.length})
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {sessions.length === 0 && recentArtifacts.length === 0 ? (
+                      <div className="aw-active-empty-strip">
+                        Every new conversation and draft you create here saves privately in this section so you can pick right back up — completely separate from your past imports below.
+                      </div>
+                    ) : activeWorkTab === "drafts" || (sessions.length === 0 && recentArtifacts.length > 0) ? (
+                      recentArtifacts.length === 0 ? (
+                        <div className="aw-active-empty-strip">
+                          No saved drafts yet. Ask the Workspace to draft a plan, brief, or interactive page and it will appear here.
+                        </div>
+                      ) : (
+                        <div className="aw-active-grid">
+                          {recentArtifacts.slice(0, 6).map((art) => {
+                            const artId = art.artifact_id || art.id || art.title;
+                            return (
+                              <article key={`aw-draft-${artId}`} className="aw-active-card">
+                                <div className="aw-lib-card-top">
+                                  <span className="aw-lib-chip aw-dot-purple">
+                                    {(art.kind || art.type || "draft").replace("_", " ")}
+                                  </span>
+                                  <span className="aw-lib-date">
+                                    {art.updated_at ? formatRelativeTime(art.updated_at) : `v${art.current_version || 1}`}
+                                  </span>
+                                </div>
+                                <div className="aw-lib-card-title">{art.title || "Untitled draft"}</div>
+                                <div className="aw-lib-card-excerpt">
+                                  {(art.content_md || art.content || "Saved work artifact ready in Canvas.").slice(0, 150)}
+                                </div>
+                                <div className="aw-lib-card-actions">
+                                  <span className="aw-active-meta">{art.state || art.status || "Draft"}</span>
+                                  <button
+                                    type="button"
+                                    className="aw-lib-action-btn primary"
+                                    onClick={() => void openArtifactInCanvas(art, "preview")}
+                                  >
+                                    Open in Canvas →
+                                  </button>
+                                </div>
+                              </article>
+                            );
+                          })}
+                        </div>
+                      )
+                    ) : (
+                      <div className="aw-active-grid">
+                        {sessions.slice(0, 6).map((sess) => {
+                          const isRenaming = renamingSessionId === sess.id;
+                          return (
+                            <article key={sess.id} className={`aw-active-card ${sess.pinned ? "pinned" : ""}`}>
+                              <div className="aw-lib-card-top">
+                                <span className={`aw-lib-chip ${sess.pinned ? "aw-dot-green" : "aw-dot-cyan"}`}>
+                                  {sess.pinned ? "★ Pinned Thread" : "Active Thread"}
+                                </span>
+                                <span className="aw-lib-date">
+                                  {formatRelativeTime(sess.updated_at) || "Saved"}
+                                </span>
+                              </div>
+                              {isRenaming ? (
+                                <input
+                                  type="text"
+                                  className="aw-pop-input"
+                                  value={renameDraft}
+                                  autoFocus
+                                  maxLength={100}
+                                  onChange={(e) => setRenameDraft(e.target.value)}
+                                  onBlur={() => void commitRenameSession(sess.id)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.preventDefault();
+                                      void commitRenameSession(sess.id);
+                                    } else if (e.key === "Escape") {
+                                      setRenamingSessionId(null);
+                                    }
+                                  }}
+                                />
+                              ) : (
+                                <div className="aw-lib-card-title">{sess.title || `Thread ${sess.id.slice(0, 6)}`}</div>
+                              )}
+                              <div className="aw-lib-card-excerpt">
+                                {sess.preview || "Resume this private workspace thread where you left off."}
+                              </div>
+                              <div className="aw-lib-card-actions">
+                                <div className="aw-active-card-tools">
+                                  <span className="aw-active-meta">
+                                    {sess.turn_count || 0} {(sess.turn_count || 0) === 1 ? "turn" : "turns"}
+                                    {sess.pending_proposals ? ` · ${sess.pending_proposals} pending` : ""}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="aw-mini-icon-btn"
+                                    title={sess.pinned ? "Unpin thread" : "Pin to top"}
+                                    aria-label={sess.pinned ? "Unpin thread" : "Pin thread"}
+                                    onClick={() => void togglePinSession(sess)}
+                                  >
+                                    {sess.pinned ? "★" : "☆"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="aw-mini-icon-btn"
+                                    title="Rename thread"
+                                    aria-label="Rename thread"
+                                    onClick={() => {
+                                      setRenamingSessionId(sess.id);
+                                      setRenameDraft(sess.title || "");
+                                    }}
+                                  >
+                                    ✎
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="aw-mini-icon-btn danger"
+                                    title="Delete thread"
+                                    aria-label="Delete thread"
+                                    onClick={() => void deleteSessionById(sess.id)}
+                                  >
+                                    ×
+                                  </button>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="aw-lib-action-btn primary"
+                                  onClick={() => void loadSessionById(sess.id)}
+                                >
+                                  Resume →
+                                </button>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                )}
+
+                {/* Personalized Conversation Starters from User's Past Archive */}
                 {personalizedStarters.length > 0 && !libraryQuery.trim() && (
-                  <section className="aw-starters-wrap" aria-label="Conversation starters from your upload">
-                    <div className="aw-starters-label">Pick up where you left off</div>
+                  <section className="aw-starters-wrap" aria-label="Suggested next moves from your past archive">
+                    <div className="aw-starters-label">Suggested next moves from your archive</div>
                     <div className="aw-starters-grid">
                       {personalizedStarters.map((st) => (
                         <button
@@ -2585,13 +2837,13 @@ export const AgentWorkspace: React.FC<{
                   </section>
                 )}
 
-                {/* Searchable Full-Library & Suggested Seeds Gallery inside Workspace */}
-                <section className="aw-recent-section" aria-label="Your library and suggested seeds">
+                {/* Searchable Reference Library (Past Imports & Suggested Seeds) */}
+                <section className="aw-recent-section" aria-label="Reference library and past imports">
                   <div className="aw-recent-head">
                     <div className="aw-recent-title-wrap">
-                      <span className="aw-recent-title">Your Library in Workspace</span>
+                      <span className="aw-recent-title">Reference Library · Past Imports</span>
                       <span className="aw-recent-count">
-                        {totalConversations.toLocaleString()} conversation{totalConversations === 1 ? "" : "s"}
+                        {totalConversations.toLocaleString()} imported {totalConversations === 1 ? "chat" : "chats"}
                         {pendingSeedCount > 0 ? ` · ${pendingSeedCount.toLocaleString()} suggested seeds` : ""}
                       </span>
                     </div>
@@ -2600,7 +2852,7 @@ export const AgentWorkspace: React.FC<{
                         [
                           ["all", "All"],
                           ["seeds", pendingSeedCount > 0 ? `Suggested Seeds (${pendingSeedCount.toLocaleString()})` : "Suggested Seeds"],
-                          ["sources", "Conversations"],
+                          ["sources", "Imported Chats"],
                           ["artifacts", "Documents"],
                         ] as Array<[RecentFilter, string]>
                       ).map(([f, label]) => (

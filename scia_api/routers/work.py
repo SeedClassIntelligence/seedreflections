@@ -158,6 +158,11 @@ class ResolveProposalBody(BaseModel):
     action: str = Field(..., pattern="^(accept|dismiss)$")
 
 
+class UpdateSessionBody(BaseModel):
+    title: str | None = Field(default=None, max_length=100)
+    pinned: bool | None = None
+
+
 def _sse(event_type: str, payload: dict[str, Any]) -> str:
     return f"event: {event_type}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
@@ -261,6 +266,29 @@ def get_work_session(
     if not found:
         raise HTTPException(status_code=404, detail="Work session not found")
     return found
+
+
+@router.patch("/work/sessions/{session_id}")
+def update_work_session(
+    session_id: str,
+    body: UpdateSessionBody,
+    session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Rename or pin/unpin a persistent Work Studio thread in the authenticated workspace."""
+    work_repo = WorkSessionRepository(runtime.repo)
+    try:
+        updated = work_repo.update_session(
+            session.workspace_id,
+            session_id,
+            title=body.title,
+            pinned=body.pinned,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    if not updated:
+        raise HTTPException(status_code=404, detail="Work session not found")
+    return {"session": updated}
 
 
 @router.delete("/work/sessions/{session_id}")
@@ -567,6 +595,8 @@ def work_stream(
     persisted = work_repo.get_session(ws_id, session_id)
     prior_turns = (persisted or {}).get("turns", [])[-6:]
     work_repo.append_turn(ws_id, session_id, "user", body.prompt)
+    refreshed_sess = work_repo.get_session(ws_id, session_id)
+    session_title = ((refreshed_sess or {}).get("session") or {}).get("title") or "Untitled work thread"
 
     api_key = (
         runtime.gateway.resolve_workspace_key(ws_id, body.provider)
@@ -809,7 +839,7 @@ def work_stream(
         total_completion = 0
         total_cost = 0.0
         final_answer_parts: list[str] = []
-        yield _sse("session", {"session_id": session_id})
+        yield _sse("session", {"session_id": session_id, "title": session_title})
         if active_skills:
             skill_names = ", ".join(s["name"] for s in active_skills)
             yield _sse("step", {"id": "skills", "label": f"Active skills: {skill_names}", "status": "done"})
@@ -885,6 +915,7 @@ def work_stream(
                 "done",
                 {
                     "session_id": session_id,
+                    "title": session_title,
                     "sources": list(cited_sources.values()),
                     "drafts": drafts_created,
                     "proposals": proposals_created,
