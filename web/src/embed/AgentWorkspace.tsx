@@ -263,6 +263,26 @@ const MODEL_PRESETS: Record<string, { label: string; defaultModel: string; model
   },
 };
 
+function detectPrivateAiChatProvider(rawUrl: string): "ChatGPT" | "Claude" | "Gemini" | null {
+  try {
+    const u = new URL(rawUrl.trim());
+    const host = u.hostname.toLowerCase();
+    const path = u.pathname || "";
+    if ((host === "chatgpt.com" || host === "chat.openai.com") && /^\/c\/[0-9a-zA-Z-]{6,}/.test(path)) {
+      return "ChatGPT";
+    }
+    if (host === "claude.ai" && /^\/chat\/[0-9a-zA-Z-]{6,}/.test(path)) {
+      return "Claude";
+    }
+    if (host === "gemini.google.com" && /^\/app\/[0-9a-zA-Z_-]{4,}/.test(path)) {
+      return "Gemini";
+    }
+  } catch {
+    // ignore partial / invalid URL while typing
+  }
+  return null;
+}
+
 function timeGreeting(): string {
   const h = new Date().getHours();
   if (h < 12) return "Good morning";
@@ -3591,51 +3611,123 @@ export const AgentWorkspace: React.FC<{
       )}
 
       {/* Inline Web Page Importer Modal */}
-      {webModalOpen && (
-        <div className="aw-modal-backdrop" onClick={() => !webImporting && setWebModalOpen(false)}>
-          <div className="aw-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="aw-modal-head">
-              <h3>Import a web page into your Workspace</h3>
-              <button type="button" className="aw-icon-btn" disabled={webImporting} onClick={() => setWebModalOpen(false)}>
-                ×
-              </button>
-            </div>
-            <div className="aw-pop-field">
-              <label>Web page URL</label>
-              <input
-                type="url"
-                className="aw-pop-input"
-                placeholder="https://example.com/article"
-                value={webUrl}
-                onChange={(e) => setWebUrl(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && webUrl.trim() && !webImporting) {
-                    e.preventDefault();
-                    void submitInlineWebImport();
-                  }
-                }}
-                autoFocus
-              />
-            </div>
-            {webError && (
-              <div style={{ color: "var(--aw-danger, #f87171)", fontSize: 12.5, marginBottom: 10 }}>{webError}</div>
-            )}
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button type="button" className="aw-btn-ghost" disabled={webImporting} onClick={() => setWebModalOpen(false)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="aw-btn-primary"
-                disabled={!webUrl.trim() || webImporting}
-                onClick={() => void submitInlineWebImport()}
-              >
-                {webImporting ? "Importing…" : "Import page"}
-              </button>
+      {webModalOpen && (() => {
+        const privateProvider = detectPrivateAiChatProvider(webUrl);
+        return (
+          <div className="aw-modal-backdrop" onClick={() => !webImporting && setWebModalOpen(false)}>
+            <div className="aw-modal" onClick={(e) => e.stopPropagation()}>
+              <div className="aw-modal-head">
+                <h3>Import a public web page</h3>
+                <button type="button" className="aw-icon-btn" disabled={webImporting} onClick={() => setWebModalOpen(false)}>
+                  ×
+                </button>
+              </div>
+              <div className="aw-pop-field">
+                <label>Public web page or PDF URL</label>
+                <input
+                  type="url"
+                  className="aw-pop-input"
+                  placeholder="https://example.com/article"
+                  value={webUrl}
+                  onChange={(e) => {
+                    setWebUrl(e.target.value);
+                    setWebError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && webUrl.trim() && !webImporting && !privateProvider) {
+                      e.preventDefault();
+                      void submitInlineWebImport();
+                    }
+                  }}
+                  autoFocus
+                />
+              </div>
+              {privateProvider && (
+                <div
+                  style={{
+                    borderRadius: 10,
+                    border: "1px solid rgba(227, 169, 74, 0.45)",
+                    background: "rgba(227, 169, 74, 0.1)",
+                    padding: "11px 13px",
+                    fontSize: 12.5,
+                    lineHeight: 1.5,
+                    color: "var(--aw-text)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
+                  }}
+                >
+                  <div>
+                    <strong>Private {privateProvider} conversation detected.</strong> This link requires your browser login, so a server fetch cannot read it. Capture it directly from your active {privateProvider} tab in 1 click with the <strong>SeedReflections Browser Clipper</strong>, or drop the text into <strong>Paste Notes</strong>.
+                  </div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    <button
+                      type="button"
+                      className="aw-lib-action-btn primary"
+                      onClick={() => {
+                        setWebModalOpen(false);
+                        setWebUrl("");
+                        setPasteOpen(true);
+                      }}
+                    >
+                      Switch to Paste Notes
+                    </button>
+                    <a
+                      href="/api/v2/extension/download"
+                      download="seedreflections-browser-clipper.zip"
+                      className="aw-lib-action-btn"
+                      style={{ textDecoration: "none" }}
+                    >
+                      ↓ Download Browser Clipper (.zip)
+                    </a>
+                    {callbacks?.onOpenTools && (
+                      <button
+                        type="button"
+                        className="aw-lib-action-btn"
+                        onClick={() => {
+                          setWebModalOpen(false);
+                          callbacks.onOpenTools?.();
+                        }}
+                      >
+                        Clipper Setup →
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              {webError && !privateProvider && (
+                <div style={{ color: "var(--aw-danger, #f87171)", fontSize: 12.5, marginBottom: 4 }}>{webError}</div>
+              )}
+              {!privateProvider && (
+                <div style={{ fontSize: 11.5, color: "var(--aw-text-muted)", lineHeight: 1.45 }}>
+                  Works with public articles, docs, and PDFs. To clip a private ChatGPT, Claude, or Gemini tab in 1 click,{" "}
+                  <a
+                    href="/api/v2/extension/download"
+                    download="seedreflections-browser-clipper.zip"
+                    style={{ color: "var(--aw-green)", textDecoration: "underline" }}
+                  >
+                    download the Browser Clipper (.zip)
+                  </a>
+                  .
+                </div>
+              )}
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                <button type="button" className="aw-btn-ghost" disabled={webImporting} onClick={() => setWebModalOpen(false)}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="aw-btn-primary"
+                  disabled={!webUrl.trim() || webImporting || Boolean(privateProvider)}
+                  onClick={() => void submitInlineWebImport()}
+                >
+                  {webImporting ? "Importing…" : "Import page"}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Inline Tools Drawer / Modal */}
       {toolsModalOpen && (

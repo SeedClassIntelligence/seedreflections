@@ -32,6 +32,27 @@ class FetchError(ValueError):
     """A reason, safe to show to the person, why the page could not be added."""
 
 
+_PRIVATE_AI_CHAT_RULES = (
+    ({"chatgpt.com", "chat.openai.com"}, re.compile(r"^/c/[0-9a-zA-Z-]{6,}"), "ChatGPT"),
+    ({"claude.ai"}, re.compile(r"^/chat/[0-9a-zA-Z-]{6,}"), "Claude"),
+    ({"gemini.google.com"}, re.compile(r"^/app/[0-9a-zA-Z_-]{4,}"), "Gemini"),
+)
+
+
+def detect_private_ai_chat_provider(url):
+    """Return 'ChatGPT' | 'Claude' | 'Gemini' when url is a login-gated private AI chat link, else None."""
+    try:
+        parsed = urllib.parse.urlsplit(str(url or "").strip())
+    except Exception:
+        return None
+    host = (parsed.hostname or "").lower().rstrip(".")
+    path = parsed.path or ""
+    for hosts, pattern, label in _PRIVATE_AI_CHAT_RULES:
+        if host in hosts and pattern.match(path):
+            return label
+    return None
+
+
 def _is_public(address):
     ip = ipaddress.ip_address(address)
     if getattr(ip, "ipv4_mapped", None):
@@ -145,6 +166,13 @@ def fetch_page(url, allow_private=False):
     current = str(url or "").strip()
     for _ in range(MAX_REDIRECTS + 1):
         parsed, port = _parse(current)
+        private_provider = detect_private_ai_chat_provider(current)
+        if private_provider:
+            raise FetchError(
+                f"Private {private_provider} conversation links require your browser login and cannot be fetched by a server. "
+                "Use the 1-click SeedReflections Browser Clipper extension on that tab, copy the chat into Paste Notes, "
+                f"or upload your {private_provider} export file."
+            )
         if not allow_private and port not in ALLOWED_PORTS:
             raise FetchError("Only standard web ports (80 and 443) are accepted.")
         remaining = deadline - time.monotonic()

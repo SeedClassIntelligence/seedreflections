@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 from collections import Counter
+import io
 import os
 import re
 import tempfile
 import threading
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -422,3 +424,30 @@ def download_source(
     if data is None:
         raise HTTPException(status_code=404, detail="Source file not found")
     return Response(content=data, media_type="application/octet-stream")
+
+
+_EXTENSION_DIR = Path(__file__).resolve().parents[2] / "extension"
+
+
+@router.get("/extension/download")
+def download_browser_clipper_extension():
+    """Package the MIT-licensed SeedReflections Capture Chrome/Edge extension as a ready-to-load ZIP."""
+    if not _EXTENSION_DIR.is_dir() or not (_EXTENSION_DIR / "manifest.json").is_file():
+        raise HTTPException(status_code=404, detail="Browser Clipper extension package not found")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for path in sorted(_EXTENSION_DIR.rglob("*")):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(_EXTENSION_DIR).as_posix()
+            if any(part.startswith(".") or part == "__pycache__" for part in path.relative_to(_EXTENSION_DIR).parts):
+                continue
+            zf.write(path, arcname=f"seedreflections-browser-clipper/{rel}")
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": 'attachment; filename="seedreflections-browser-clipper.zip"',
+            "Cache-Control": "no-cache",
+        },
+    )
