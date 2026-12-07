@@ -21,6 +21,13 @@ import httpx
 import secret_store
 import spend_ledger
 from model_invoke import ModelCallError
+from scia_api.model_router import (
+    WorkspaceRateLimiter,
+    model_rates_per_m,
+    openrouter_base_url,
+    openrouter_zdr_enabled,
+    resolved_lane_catalog,
+)
 
 SUPPORTED_IMAGE_MIMES = frozenset({"image/png", "image/jpeg", "image/webp", "image/gif"})
 MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB decoded per image
@@ -29,6 +36,7 @@ MAX_IMAGES_PER_MESSAGE = 5
 # Conservative fallback rates ($ per 1M tokens) when provider pricing is unknown.
 DEFAULT_RATES_PER_M = {
     "ollama": (0.0, 0.0),
+    "openrouter": (0.50, 1.50),
     "openai": (2.5, 10.0),
     "anthropic": (3.0, 15.0),
     "gemini": (1.25, 5.0),
@@ -63,11 +71,14 @@ class ModelRoute:
     billed: str = "platform"  # "platform" | "own_key"
     max_tokens: int = 2048
     timeout: float = 90.0
+    fallback_models: tuple[str, ...] = ()
+    zdr: bool = True
 
 
-def estimate_cost_usd(provider: str, prompt_tokens: int, completion_tokens: int) -> float:
+def estimate_cost_usd(provider: str, prompt_tokens: int, completion_tokens: int, model: str = "") -> float:
     p = (provider or "ollama").lower()
-    in_rate, out_rate = DEFAULT_RATES_PER_M.get(p, (2.5, 10.0))
+    exact = model_rates_per_m(p, model)
+    in_rate, out_rate = exact if exact is not None else DEFAULT_RATES_PER_M.get(p, (2.5, 10.0))
     return round((prompt_tokens * in_rate + completion_tokens * out_rate) / 1_000_000.0, 6)
 
 
@@ -115,7 +126,7 @@ def estimate_reservation_usd(route: ModelRoute, messages: list[dict[str, Any]]) 
     text_tokens = sum(len(str(m.get("content") or "")) for m in messages) // 3
     image_count = sum(len(m.get("images") or []) for m in messages if isinstance(m.get("images"), list))
     approx_prompt_tokens = max(64, text_tokens + (image_count * 1600))
-    return max(0.0005, estimate_cost_usd(route.provider, approx_prompt_tokens, route.max_tokens))
+    return max(0.0005, estimate_cost_usd(route.provider, approx_prompt_tokens, route.max_tokens, route.model))
 
 
 def _openai_endpoint(api_url: str) -> str:
@@ -268,6 +279,16 @@ def build_provider_request(
             for t in tools
         ]
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {route.api_key}"}
+    if provider == "openrouter":
+        public_origin = (os.environ.get("SEED_REFLECTIONS_PUBLIC_ORIGIN") or "https://seedreflections.com").strip()
+        headers["HTTP-Referer"] = public_origin
+        headers["X-Title"] = "SeedReflections"
+        if route.zdr and openrouter_zdr_enabled():
+            payload["provider"] = {"zdr": True, "data_collection": "deny"}
+        if route.fallback_models:
+            deduped = [route.model] + [m for m in route.fallback_models if m and m != route.model]
+            payload["models"] = deduped[:3]
+        return _openai_endpoint(route.api_url or openrouter_base_url()), headers, payload
     return _openai_endpoint(route.api_url), headers, payload
 
 
@@ -280,10 +301,12 @@ class ModelGatewayV2:
         monthly_budget_usd: float = 50.0,
         kill_switch_fn: Callable[[], bool] | None = None,
         transport_fn: Callable[[ModelRoute, list[dict[str, Any]], list[dict[str, Any]] | None], Iterator[GatewayEvent]] | None = None,
+        rate_limiter: WorkspaceRateLimiter | None = None,
     ):
         self.monthly_budget_usd = float(monthly_budget_usd)
         self._kill_switch_fn = kill_switch_fn or (lambda: os.environ.get("SEED_REFLECTIONS_AI_KILL_SWITCH", "0") == "1")
         self._transport_fn = transport_fn
+        self.rate_limiter = rate_limiter or WorkspaceRateLimiter()
 
     def resolve_workspace_key(self, workspace_id: str, provider: str) -> str:
         """Resolve ONLY the user's encrypted workspace key (never falls back to platform keys)."""
@@ -295,6 +318,7 @@ class ModelGatewayV2:
         if p == "ollama":
             return ""
         env_map = {
+            "openrouter": ("SEED_REFLECTIONS_OPENROUTER_API_KEY", "OPENROUTER_API_KEY"),
             "gemini": ("SEED_REFLECTIONS_GEMINI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"),
             "google": ("SEED_REFLECTIONS_GEMINI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"),
             "anthropic": ("SEED_REFLECTIONS_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"),
@@ -312,7 +336,10 @@ class ModelGatewayV2:
 
     def catalog_status(self, workspace_id: str, *, mode: str = "local") -> dict[str, Any]:
         """Return honest availability for both 'Use SeedReflections AI' and 'Use my own model account'."""
+        lanes = resolved_lane_catalog()
+        openrouter_models = ["auto"] + list(dict.fromkeys([ln["model"] for ln in lanes] + [ln["fallback"] for ln in lanes]))
         presets = [
+            ("openrouter", "Auto · Multi-Model (OpenRouter ZDR)", openrouter_models),
             ("gemini", "Gemini", ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]),
             ("anthropic", "Claude", ["claude-sonnet-4-20250514", "claude-3-5-haiku-20241022"]),
             ("openai", "OpenAI", ["gpt-4o-mini", "gpt-4o", "o3-mini"]),
@@ -344,20 +371,25 @@ class ModelGatewayV2:
                         "label": label,
                         "available": has_platform,
                         "models": models,
-                        "note": "Ready via SeedReflections AI" if has_platform else "Not configured on server",
+                        "note": (
+                            "Auto-routes across GLM, Gemini & DeepSeek (ZDR)"
+                            if (pid == "openrouter" and has_platform)
+                            else ("Ready via SeedReflections AI" if has_platform else "Not configured on server")
+                        ),
                     }
                 )
                 has_user_key = bool(self.resolve_workspace_key(workspace_id, pid))
                 own_key_providers.append(
                     {
                         "provider": pid,
-                        "label": label,
+                        "label": "OpenRouter (Multi-Model)" if pid == "openrouter" else label,
                         "connected": has_user_key,
                         "models": models,
                     }
                 )
 
-        # Prefer first configured platform cloud provider when present; otherwise local Ollama only when actually ready.
+        # Prefer first configured platform cloud provider (OpenRouter Auto first when present);
+        # otherwise local Ollama only when actually ready.
         for item in platform_providers:
             if item["provider"] != "ollama" and item["available"]:
                 default_provider = item["provider"]
@@ -378,6 +410,8 @@ class ModelGatewayV2:
                 "default_provider": default_provider,
                 "default_model": default_model,
                 "providers": platform_providers,
+                "routing_lanes": lanes,
+                "zdr_enforced": openrouter_zdr_enabled(),
             },
             "own_key": {
                 "label": "Use my own model account",
@@ -421,7 +455,7 @@ class ModelGatewayV2:
         return call_id, reserved
 
     def _settle_spend(self, route: ModelRoute, call_id: str, caller: str, prompt_tokens: int, completion_tokens: int) -> float:
-        cost = estimate_cost_usd(route.provider, prompt_tokens, completion_tokens)
+        cost = estimate_cost_usd(route.provider, prompt_tokens, completion_tokens, route.model)
         try:
             spend_ledger.settle(
                 call_id, prompt_tokens, completion_tokens, cost,
@@ -447,23 +481,50 @@ class ModelGatewayV2:
 
         prompt_tokens = 0
         completion_tokens = 0
+        candidate_routes = [route] + [
+            ModelRoute(
+                provider=route.provider,
+                model=fb_model,
+                api_url=route.api_url,
+                api_key=route.api_key,
+                billed=route.billed,
+                max_tokens=route.max_tokens,
+                timeout=route.timeout,
+                fallback_models=(),
+                zdr=route.zdr,
+            )
+            for fb_model in route.fallback_models
+            if fb_model and fb_model != route.model
+        ]
+        active_route = route
+        emitted_any = False
         try:
-            stream = self._transport_fn(route, messages, tools) if self._transport_fn else self._http_stream(route, messages, tools)
-            for event in stream:
-                if event.kind == "done":
-                    prompt_tokens = event.prompt_tokens
-                    completion_tokens = event.completion_tokens
-                    continue
-                yield event
+            for idx, cand in enumerate(candidate_routes):
+                active_route = cand
+                try:
+                    stream = self._transport_fn(cand, messages, tools) if self._transport_fn else self._http_stream(cand, messages, tools)
+                    for event in stream:
+                        if event.kind == "done":
+                            prompt_tokens = event.prompt_tokens
+                            completion_tokens = event.completion_tokens
+                            continue
+                        emitted_any = True
+                        yield event
+                    break
+                except ModelCallError as exc:
+                    has_next = (idx + 1) < len(candidate_routes)
+                    if has_next and not emitted_any and not exc.charge_unknown:
+                        continue
+                    raise
         except ModelCallError as exc:
             if route.billed == "platform" and not exc.charge_unknown:
                 # Request never reached provider or failed cleanly: settle at $0.
-                self._settle_spend(route, call_id, caller, 0, 0)
+                self._settle_spend(active_route, call_id, caller, 0, 0)
             raise
         except Exception:
             raise ModelCallError("The model provider connection failed unexpectedly.", charge_unknown=True) from None
 
-        final_cost = self._settle_spend(route, call_id, caller, prompt_tokens, completion_tokens)
+        final_cost = self._settle_spend(active_route, call_id, caller, prompt_tokens, completion_tokens)
         yield GatewayEvent(
             kind="done",
             prompt_tokens=prompt_tokens,

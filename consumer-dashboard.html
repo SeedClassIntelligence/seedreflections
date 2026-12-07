@@ -2917,7 +2917,7 @@ body {
         </div>
 
         <div id="self-hosted-settings-block" style="display:none">
-          <div class="setting-row"><label for="acc-llm-provider">Provider</label><select id="acc-llm-provider" onchange="toggleAccProviderFields()"><option value="ollama">Ollama / Local</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="gemini">Google Gemini</option><option value="openai_compatible">OpenAI-compatible / Open source host</option></select></div>
+          <div class="setting-row"><label for="acc-llm-provider">Provider</label><select id="acc-llm-provider" onchange="toggleAccProviderFields()"><option value="ollama">Ollama / Local</option><option value="openrouter">OpenRouter (Multi-Model)</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="gemini">Google Gemini</option><option value="openai_compatible">OpenAI-compatible / Open source host</option></select></div>
           <div class="setting-row"><label for="acc-llm-model">Provider Model ID</label><input id="acc-llm-model" placeholder="qwen2.5:7b"></div>
           <div class="setting-row" id="acc-lbl-url-block"><label for="acc-llm-url">Endpoint URL</label><input id="acc-llm-url" type="url" placeholder="http://localhost:11434"></div>
           <div class="setting-row" id="acc-lbl-key-block"><label for="acc-llm-key">API Key</label><input id="acc-llm-key" type="password" autocomplete="new-password" placeholder="Provider API key"></div>
@@ -8111,7 +8111,7 @@ function toggleAccProviderFields() {
   } else {
     lblUrl.style.display = 'none';
     lblKey.style.display = 'block';
-    keyEl.placeholder = provider === 'gemini' ? 'AIza...' : (provider === 'anthropic' ? 'sk-ant-...' : 'sk-...');
+    keyEl.placeholder = provider === 'gemini' ? 'AIza...' : (provider === 'anthropic' ? 'sk-ant-...' : (provider === 'openrouter' ? 'sk-or-v1-...' : 'sk-...'));
   }
 }
 
@@ -8166,7 +8166,7 @@ function toggleProviderFields() {
   } else {
     lblUrl.style.display = 'none'; urlEl.style.display = 'none';
     lblKey.style.display = 'block'; keyEl.style.display = 'block';
-    keyEl.placeholder = provider === 'gemini' ? 'AIza...' : (provider === 'anthropic' ? 'sk-ant-...' : 'sk-...');
+    keyEl.placeholder = provider === 'gemini' ? 'AIza...' : (provider === 'anthropic' ? 'sk-ant-...' : (provider === 'openrouter' ? 'sk-or-v1-...' : 'sk-...'));
   }
 }
 
@@ -8833,13 +8833,13 @@ async function mountAgentWorkspaceIfAvailable() {
       var link = document.createElement('link');
       link.id = 'seed-agent-workspace-css';
       link.rel = 'stylesheet';
-      link.href = '/assets/agent-workspace.css?v=20261207-01';
+      link.href = '/assets/agent-workspace.css?v=20261207-02';
       document.head.appendChild(link);
     }
     await new Promise(function(resolve, reject) {
       if (window.SeedAgentWorkspace) { resolve(); return; }
       var script = document.createElement('script');
-      script.src = '/assets/agent-workspace.js?v=20261207-01';
+      script.src = '/assets/agent-workspace.js?v=20261207-02';
       script.onload = resolve;
       script.onerror = reject;
       document.body.appendChild(script);

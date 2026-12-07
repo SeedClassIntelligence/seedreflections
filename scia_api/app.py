@@ -25,6 +25,7 @@ from scia_api.deps import AppRuntime, is_local_request_allowed
 from scia_api.event_bus import WorkspaceEventBus
 from scia_api.legacy_bridge import proxy_to_legacy
 from scia_api.model_gateway_v2 import ModelGatewayV2
+from scia_api.model_router import WorkspaceRateLimiter
 from scia_api.routers import archive, artifacts, companion, connectors, mcp, review, seedbridge, system, work
 from scia_api.worker import BackgroundJobWorker
 from scia_connectors import OAuthStateStore, default_connectors
@@ -75,7 +76,8 @@ def create_app(
     event_bus = WorkspaceEventBus()
     worker = BackgroundJobWorker(repo, event_bus)
     model_gw = gateway or ModelGatewayV2(
-        monthly_budget_usd=float(os.environ.get("SEED_REFLECTIONS_AI_MONTHLY_BUDGET_USD", "50.0"))
+        monthly_budget_usd=float(os.environ.get("SEED_REFLECTIONS_AI_MONTHLY_BUDGET_USD", "50.0")),
+        rate_limiter=WorkspaceRateLimiter(base_dir / "usage_throttle.db"),
     )
 
     oauth_state_store = OAuthStateStore(base_dir / "oauth_connectors.db")

@@ -181,6 +181,18 @@ interface ModelOptionsCatalog {
     cloud_configured: boolean;
     default_provider: string;
     default_model: string;
+    zdr_enforced?: boolean;
+    routing_lanes?: Array<{
+      lane: string;
+      label: string;
+      description: string;
+      model: string;
+      fallback: string;
+      supports_vision: boolean;
+      zdr: boolean;
+      input_per_m: number;
+      output_per_m: number;
+    }>;
     providers: Array<{
       provider: string;
       label: string;
@@ -246,6 +258,19 @@ interface SuggestedSeedItem {
 }
 
 const MODEL_PRESETS: Record<string, { label: string; defaultModel: string; models: string[] }> = {
+  openrouter: {
+    label: "Auto · Multi-Model (OpenRouter ZDR)",
+    defaultModel: "auto",
+    models: [
+      "auto",
+      "z-ai/glm-5.3-flash",
+      "google/gemini-3.1-flash-lite",
+      "z-ai/glm-5.4",
+      "deepseek/deepseek-v4-pro",
+      "google/gemini-3.8-flash",
+      "anthropic/claude-sonnet-5.5",
+    ],
+  },
   ollama: {
     label: "Ollama",
     defaultModel: "qwen2.5:7b",
@@ -1892,8 +1917,10 @@ export const AgentWorkspace: React.FC<{
     : false;
   const shortModelLabel = !modelOptions
     ? model || "AI Model"
-    : selectedProviderReady && model
-      ? model
+    : selectedProviderReady
+      ? provider === "openrouter" && (!model || model === "auto")
+        ? "Auto · Multi-Model"
+        : model || "AI Model"
       : "Connect AI model";
 
   // Reusable clean composer (rendered centered in Hero state, pinned at bottom during active thread)
@@ -2443,6 +2470,32 @@ export const AgentWorkspace: React.FC<{
                     ))}
                   </datalist>
                 </div>
+
+                {provider === "openrouter" && modelOptions?.platform_ai?.routing_lanes && modelOptions.platform_ai.routing_lanes.length > 0 && (
+                  <div
+                    style={{
+                      border: "1px solid var(--aw-border-subtle)",
+                      borderRadius: 8,
+                      padding: "8px 10px",
+                      fontSize: 11,
+                      lineHeight: 1.45,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 4,
+                      background: "var(--aw-bg-subtle, rgba(255,255,255,0.03))",
+                    }}
+                  >
+                    <div style={{ fontWeight: 600, color: "var(--aw-text-primary)" }}>
+                      Auto Task Routing {modelOptions.platform_ai.zdr_enforced ? "· Zero Data Retention" : ""}
+                    </div>
+                    {modelOptions.platform_ai.routing_lanes.map((ln) => (
+                      <div key={ln.lane} style={{ display: "flex", justifyContent: "space-between", gap: 8, color: "var(--aw-text-secondary)" }}>
+                        <span>{ln.label}</span>
+                        <code style={{ fontSize: 10.5, opacity: 0.9 }}>{ln.model}</code>
+                      </div>
+                    ))}
+                  </div>
+                )}
 
                 {billed === "own_key" && (
                   <button

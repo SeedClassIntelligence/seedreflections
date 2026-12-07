@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import tempfile
 import unittest
 from pathlib import Path
@@ -33,7 +34,7 @@ class HostedModelHonestyTests(unittest.TestCase):
             with TestClient(app) as client:
                 signup = client.post(
                     "/api/v2/auth/signup",
-                    json={"name": "Honest Test", "email": "honest@example.test", "password": "StrongPassword-2026!"},
+                    json={"name": "Honest Test", "email": f"honest-{secrets.token_hex(4)}@example.test", "password": "StrongPassword-2026!"},
                 )
                 self.assertEqual(signup.status_code, 201, signup.text)
                 token = signup.json()["access_token"]

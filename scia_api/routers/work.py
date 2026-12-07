@@ -23,6 +23,13 @@ from scia_api.model_gateway_v2 import (
     ModelRoute,
     normalize_message_images,
 )
+from scia_api.model_router import (
+    DEFAULT_OPENROUTER_LANES,
+    AutoRouteDecision,
+    classify_task_lane,
+    openrouter_base_url,
+    openrouter_zdr_enabled,
+)
 from scia_runtime import mcp_client, skills as skills_engine
 from scia_store.work_repo import ProposalConflictError, WorkSessionRepository
 
@@ -683,13 +690,18 @@ def work_stream(
         if body.billed == "own_key"
         else runtime.gateway.resolve_platform_key(body.provider)
     )
-    resolved_api_url = body.api_url or (os.environ.get("OLLAMA_HOST", "") if body.provider.lower() == "ollama" else "")
+    resolved_api_url = body.api_url or (
+        os.environ.get("OLLAMA_HOST", "")
+        if body.provider.lower() == "ollama"
+        else (openrouter_base_url() if body.provider.lower() == "openrouter" else "")
+    )
     route = ModelRoute(
         provider=body.provider,
         model=body.model,
         api_url=resolved_api_url,
         api_key=api_key,
         billed=body.billed,
+        zdr=openrouter_zdr_enabled(),
     )
 
     mcp_tool_specs, mcp_dispatch, mcp_server_names = mcp_client.build_workspace_mcp_tools(ws_id)
@@ -1024,12 +1036,116 @@ def work_stream(
         user_msg["images"] = turn_images
     messages.append(user_msg)
 
+    # Resolve multi-model Auto routing, per-user throttling, soft step-down, and vision safety.
+    route_decision: AutoRouteDecision | None = None
+    throttle_error: ModelCallError | None = None
+    provider_l = (body.provider or "").strip().lower()
+    requested_model = (body.model or "").strip()
+    is_auto_mode = requested_model.lower() in {"", "auto"}
+
+    if provider_l == "openrouter":
+        desired_lane, desired_reason = classify_task_lane(
+            body.prompt,
+            skill_ids=[str(s.get("id") or "") for s in active_skills],
+            skill_categories=[str(s.get("category") or "") for s in active_skills],
+            has_images=bool(turn_images),
+            attachment_chars=sum(len(b) for b in attachment_blocks),
+            attached_count=len(body.attached_conversation_ids) + len(body.attached_files),
+        )
+        if body.billed == "platform":
+            limiter = getattr(runtime.gateway, "rate_limiter", None)
+            try:
+                if limiter is not None:
+                    route_decision = limiter.check_and_decide_lane(
+                        workspace_id=ws_id,
+                        user_id=session.user_id or "owner",
+                        plan_tier=session.plan_tier,
+                        desired_lane=desired_lane if is_auto_mode else (
+                            "fast" if "flash" in requested_model.lower() else desired_lane
+                        ),
+                        desired_reason=desired_reason if is_auto_mode else f"Selected {requested_model}",
+                        has_images=bool(turn_images),
+                    )
+                    chosen_model = (
+                        route_decision.model
+                        if (is_auto_mode or route_decision.stepped_down)
+                        else requested_model
+                    )
+                    route = ModelRoute(
+                        provider="openrouter",
+                        model=chosen_model,
+                        api_url=resolved_api_url or openrouter_base_url(),
+                        api_key=api_key,
+                        billed="platform",
+                        fallback_models=route_decision.fallback_models,
+                        zdr=route_decision.zdr_enabled,
+                    )
+            except ModelCallError as exc:
+                throttle_error = exc
+        elif is_auto_mode:
+            # BYOK OpenRouter users get the same 4-lane Auto intelligence with zero platform throttling.
+            spec = DEFAULT_OPENROUTER_LANES.get(desired_lane, DEFAULT_OPENROUTER_LANES["balanced"])
+            primary_m = (
+                spec["vision_model"]
+                if (turn_images and not spec["supports_vision"])
+                else ((os.environ.get(spec["env_model"]) or "").strip() or spec["default_model"])
+            )
+            fallback_m = (os.environ.get(spec["env_fallback"]) or "").strip() or spec["default_fallback"]
+            route_decision = AutoRouteDecision(
+                lane=desired_lane,
+                lane_label=spec["label"],
+                model=primary_m,
+                fallback_models=(fallback_m,) if fallback_m and fallback_m != primary_m else (),
+                reason=desired_reason,
+                stepped_down=False,
+                zdr_enabled=openrouter_zdr_enabled(),
+                plan_tier=session.plan_tier,
+            )
+            route = ModelRoute(
+                provider="openrouter",
+                model=primary_m,
+                api_url=resolved_api_url or openrouter_base_url(),
+                api_key=api_key,
+                billed="own_key",
+                fallback_models=route_decision.fallback_models,
+                zdr=route_decision.zdr_enabled,
+            )
+    elif body.billed == "platform" and provider_l != "ollama":
+        # Apply the same per-user RPM & daily caps to direct managed cloud providers too.
+        limiter = getattr(runtime.gateway, "rate_limiter", None)
+        if limiter is not None:
+            try:
+                limiter.check_and_decide_lane(
+                    workspace_id=ws_id,
+                    user_id=session.user_id or "owner",
+                    plan_tier=session.plan_tier,
+                    desired_lane="balanced",
+                    desired_reason=f"Direct {provider_l}",
+                    has_images=bool(turn_images),
+                )
+            except ModelCallError as exc:
+                throttle_error = exc
+
     def generate() -> Iterator[str]:
         total_prompt = 0
         total_completion = 0
         total_cost = 0.0
         final_answer_parts: list[str] = []
         yield _sse("session", {"session_id": session_id, "title": session_title})
+        if throttle_error is not None:
+            yield _sse("error", {"session_id": session_id, "detail": str(throttle_error), "charge_unknown": False})
+            return
+        if route_decision is not None:
+            zdr_tag = " · ZDR" if route_decision.zdr_enabled else ""
+            prefix = "Stepped down to" if route_decision.stepped_down else "Routed to"
+            yield _sse(
+                "step",
+                {
+                    "id": "auto-route",
+                    "label": f"{prefix} {route_decision.lane_label} ({route.model}{zdr_tag})",
+                    "status": "done",
+                },
+            )
         if active_skills:
             skill_names = ", ".join(s["name"] for s in active_skills)
             yield _sse("step", {"id": "skills", "label": f"Active skills: {skill_names}", "status": "done"})
@@ -1110,6 +1226,19 @@ def work_stream(
                     "drafts": drafts_created,
                     "proposals": proposals_created,
                     "usage": usage_out,
+                    "routing": (
+                        {
+                            "provider": route.provider,
+                            "model": route.model,
+                            "lane": route_decision.lane,
+                            "lane_label": route_decision.lane_label,
+                            "reason": route_decision.reason,
+                            "stepped_down": route_decision.stepped_down,
+                            "zdr": route_decision.zdr_enabled,
+                        }
+                        if route_decision is not None
+                        else {"provider": route.provider, "model": route.model}
+                    ),
                 },
             )
         except ModelCallError as exc:
