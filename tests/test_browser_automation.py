@@ -132,8 +132,9 @@ class TestBrowserAutomation(unittest.TestCase):
             page.wait_for_selector("#section-workspace", state="visible")
             self.assertTrue(page.locator("#chat-input").is_visible())
 
-            # Open Settings and verify core configuration controls are reachable.
-            page.click("button[title='Settings']")
+            # Open Settings via the top-right account menu and verify core configuration controls are reachable.
+            page.click("#nav-account-btn")
+            page.click(".nav-account-item[data-primary='settings']")
             page.wait_for_selector("#section-account", state="visible")
             # Data portability is part of the native Settings page, not a retrofit modal.
             self.assertTrue(page.locator("#section-account button:has-text('Export package v2')").is_visible())

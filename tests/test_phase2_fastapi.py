@@ -204,7 +204,7 @@ class FastAPIControlPlaneTests(unittest.TestCase):
             self.assertEqual(parsed_sse[0][0], "connected")
             self.assertGreaterEqual(len(parsed_sse), 2)
 
-            # Pluggable companion job endpoint requires paired device, supports OpenCode + project_sandbox, rejects invalid scope
+            # Pluggable companion job endpoint requires paired device, supports OpenCode under governed scope, and fail-closes unauthorized project_sandbox
             pair_req = client.post("/api/v2/companion/pair/request").json()
             paired = client.post("/api/v2/companion/pair/claim", json={"code": pair_req["code"], "name": "Test PC"}).json()
             oc = client.post("/api/v2/companion/jobs", json={
@@ -212,10 +212,18 @@ class FastAPIControlPlaneTests(unittest.TestCase):
                 "conversation_id": conv_id,
                 "prompt": "Build migration script",
                 "runner": "opencode",
-                "capability_scope": "project_sandbox",
+                "capability_scope": "archive_read_draft",
             })
             self.assertEqual(oc.status_code, 201)
             self.assertEqual(oc.json()["job"]["runner"], "opencode")
+            sandbox_denied = client.post("/api/v2/companion/jobs", json={
+                "device_id": paired["device_id"],
+                "conversation_id": conv_id,
+                "prompt": "Try unapproved sandbox on default archive_analyst profile",
+                "runner": "opencode",
+                "capability_scope": "project_sandbox",
+            })
+            self.assertEqual(sandbox_denied.status_code, 400)
             bad = client.post("/api/v2/companion/jobs", json={
                 "device_id": paired["device_id"],
                 "conversation_id": conv_id,

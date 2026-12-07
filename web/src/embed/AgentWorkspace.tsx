@@ -199,6 +199,7 @@ interface ModelOptionsCatalog {
       models: string[];
     }>;
   };
+  any_ready?: boolean;
   connection_note: string;
 }
 
@@ -403,8 +404,8 @@ export const AgentWorkspace: React.FC<{
   // Compact composer controls (hidden inside sleek popovers)
   const [openPopover, setOpenPopover] = useState<PopoverKind>(null);
   const [modelOptions, setModelOptions] = useState<ModelOptionsCatalog | null>(null);
-  const [provider, setProvider] = useState("ollama");
-  const [model, setModel] = useState("qwen2.5:7b");
+  const [provider, setProvider] = useState("");
+  const [model, setModel] = useState("");
   const [billed, setBilled] = useState<"platform" | "own_key">("platform");
   const [scope, setScope] = useState<"read_only" | "draft_and_propose" | "project_sandbox">("draft_and_propose");
   const [runnerId, setRunnerId] = useState<"builtin" | "opencode" | "goose">("builtin");
@@ -594,9 +595,21 @@ export const AgentWorkspace: React.FC<{
     apiJson<ModelOptionsCatalog>("/api/v2/work/model-options")
       .then((opts) => {
         setModelOptions(opts);
-        if (opts.platform_ai?.default_provider) {
+        if (opts.platform_ai?.available && opts.platform_ai?.default_provider) {
+          setBilled("platform");
           setProvider(opts.platform_ai.default_provider);
-          setModel(opts.platform_ai.default_model || MODEL_PRESETS[opts.platform_ai.default_provider]?.defaultModel || "qwen2.5:7b");
+          setModel(opts.platform_ai.default_model || MODEL_PRESETS[opts.platform_ai.default_provider]?.defaultModel || "");
+        } else if (opts.own_key?.any_connected) {
+          const firstConnected = opts.own_key.providers.find((p) => p.connected);
+          if (firstConnected) {
+            setBilled("own_key");
+            setProvider(firstConnected.provider);
+            setModel(firstConnected.models[0] || MODEL_PRESETS[firstConnected.provider]?.defaultModel || "");
+          }
+        } else {
+          setBilled("own_key");
+          setProvider("");
+          setModel("");
         }
       })
       .catch(() => {});
@@ -1469,8 +1482,8 @@ export const AgentWorkspace: React.FC<{
         body: JSON.stringify({
           prompt: text,
           session_id: sessionId,
-          provider,
-          model,
+          provider: provider || (billed === "own_key" ? "gemini" : "ollama"),
+          model: model || MODEL_PRESETS[provider || (billed === "own_key" ? "gemini" : "ollama")]?.defaultModel || "",
           billed,
           tool_mode: scope === "read_only" ? "read_only" : "draft_and_propose",
           runner_id: runnerId,
@@ -1872,7 +1885,16 @@ export const AgentWorkspace: React.FC<{
   const runtimeLabel = runnerId === "builtin" ? "Built-in" : runnerId === "opencode" ? "OpenCode" : "Goose";
   const scopeLabel =
     scope === "read_only" ? "Read-only" : scope === "draft_and_propose" ? "Draft & Propose" : "Project Sandbox";
-  const shortModelLabel = model || "qwen2.5:7b";
+  const selectedProviderReady = modelOptions
+    ? billed === "platform"
+      ? Boolean(modelOptions.platform_ai?.providers.find((p) => p.provider === provider)?.available)
+      : Boolean(modelOptions.own_key?.providers.find((p) => p.provider === provider)?.connected)
+    : false;
+  const shortModelLabel = !modelOptions
+    ? model || "AI Model"
+    : selectedProviderReady && model
+      ? model
+      : "Connect AI model";
 
   // Reusable clean composer (rendered centered in Hero state, pinned at bottom during active thread)
   const renderComposer = (isHero: boolean) => (
@@ -2251,7 +2273,11 @@ export const AgentWorkspace: React.FC<{
             type="button"
             className={`aw-ctrl-pill ${openPopover === "model" ? "open" : ""}`}
             data-aw-pop-trigger="model"
-            title={`AI Model (${billed === "platform" ? "SeedReflections AI" : "My Account"} · ${model})`}
+            title={
+              selectedProviderReady && model
+                ? `AI Model (${billed === "platform" ? "SeedReflections AI" : "My Account"} · ${model})`
+                : "No AI model connected yet — click to choose a provider or add a key in Settings"
+            }
             onClick={() => setOpenPopover((p) => (p === "model" ? null : "model"))}
           >
             <span>{shortModelLabel}</span>
@@ -2341,17 +2367,21 @@ export const AgentWorkspace: React.FC<{
                 className={`aw-pop-option ${billed === "platform" ? "selected" : ""}`}
                 onClick={() => {
                   setBilled("platform");
-                  if (modelOptions?.platform_ai?.default_provider) {
+                  if (modelOptions?.platform_ai?.available && modelOptions.platform_ai.default_provider) {
                     setProvider(modelOptions.platform_ai.default_provider);
                     setModel(modelOptions.platform_ai.default_model);
                   } else {
-                    setProvider("ollama");
-                    setModel("qwen2.5:7b");
+                    setProvider("");
+                    setModel("");
                   }
                 }}
               >
                 <strong>Use SeedReflections AI</strong>
-                <small>Supplied by SeedReflections with plan allowances. No API key required.</small>
+                <small>
+                  {modelOptions && !modelOptions.platform_ai?.available
+                    ? "Not yet active on this server — connect your own model key below to start."
+                    : "Supplied by SeedReflections with plan allowances. No API key required."}
+                </small>
               </button>
               <button
                 type="button"
@@ -2377,7 +2407,7 @@ export const AgentWorkspace: React.FC<{
                   <label>Provider</label>
                   <select
                     className="aw-pop-select"
-                    value={provider}
+                    value={provider || (billed === "own_key" ? "gemini" : "ollama")}
                     onChange={(e) => {
                       const next = e.target.value;
                       setProvider(next);

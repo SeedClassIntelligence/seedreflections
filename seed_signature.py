@@ -49,6 +49,15 @@ def authority_origin():
     return origin_of(url)
 
 
+def _urlopen(request, timeout=12):
+    """Bypass outbound HTTP proxies for explicit loopback authorities."""
+    parts = urllib.parse.urlsplit(request.full_url)
+    if parts.hostname in ("localhost", "127.0.0.1", "::1"):
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        return opener.open(request, timeout=timeout)
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
 def create_session(external_user_id, content_type="text", title=""):
     """Ask the authority for a signing session for one SeedReflections user. Returns what the browser widget needs."""
     if not configured():
@@ -61,7 +70,7 @@ def create_session(external_user_id, content_type="text", title=""):
     request = urllib.request.Request(_setting_url() + "/api/v1/embed/sessions", data=body, method="POST", headers={
         "Content-Type": "application/json", "X-Platform-API-Key": _key(), "User-Agent": "SeedReflections-Partner/1.0"})
     try:
-        with urllib.request.urlopen(request, timeout=12) as response:
+        with _urlopen(request, timeout=12) as response:
             data = json.loads(response.read(65536))
     except urllib.error.HTTPError as exc:
         if exc.code in (401, 403):
@@ -121,7 +130,7 @@ def sign_digest_bridge(external_user_id, content_sha256, title="", evidence_mani
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=12) as response:
+        with _urlopen(request, timeout=12) as response:
             data = json.loads(response.read(65536))
     except urllib.error.HTTPError as exc:
         if exc.code in (401, 403):

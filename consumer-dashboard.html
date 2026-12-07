@@ -17,8 +17,6 @@
   } catch (e) {}
 })();
 </script>
-<link id="seed-agent-workspace-css" rel="stylesheet" href="/assets/agent-workspace.css?v=20261206-02">
-<script defer src="/assets/agent-workspace.js?v=20261206-02"></script>
 <style>
 html.aw-booting .section:not(#section-workspace),
 html.aw-booting #section-workspace .section-head,
@@ -3503,7 +3501,7 @@ async function loadConnectedSources() {
       discovery.innerHTML='<span style="color:var(--text)"><strong>Connected computers &amp; local imports:</strong></span> Click <strong>Find conversations on this computer</strong> to pair the silent SeedBridge companion (no API keys or open terminal windows) and choose which apps to sync — or use the browser-only folder picker.';
       if (hostedBox) hostedBox.style.display='block';
       if (manualBox) manualBox.style.display='none';
-      loadSeedBridgeDevices();
+      if (window.__seedBridgeApiAvailable) loadSeedBridgeDevices();
     } else {
       if (hostedBox) hostedBox.style.display='none';
       if (manualBox) manualBox.style.display='block';
@@ -8835,13 +8833,13 @@ async function mountAgentWorkspaceIfAvailable() {
       var link = document.createElement('link');
       link.id = 'seed-agent-workspace-css';
       link.rel = 'stylesheet';
-      link.href = '/assets/agent-workspace.css?v=20261206-02';
+      link.href = '/assets/agent-workspace.css?v=20261207-01';
       document.head.appendChild(link);
     }
     await new Promise(function(resolve, reject) {
       if (window.SeedAgentWorkspace) { resolve(); return; }
       var script = document.createElement('script');
-      script.src = '/assets/agent-workspace.js?v=20261206-02';
+      script.src = '/assets/agent-workspace.js?v=20261207-01';
       script.onload = resolve;
       script.onerror = reject;
       document.body.appendChild(script);
@@ -8863,9 +8861,12 @@ async function enableCompanionIfConfigured() {
   try {
     var response = await fetch('/api/v2/capabilities'); var caps = await response.json();
     companionEnabled = !!(response.ok && caps.local_companion);
+    window.__seedBridgeApiAvailable = !!(response.ok && caps.agent_workspace);
     document.getElementById('companion-open').hidden = !companionEnabled;
     if (response.ok && caps.agent_workspace) {
       await mountAgentWorkspaceIfAvailable();
+      var hostedBox = document.getElementById('seedbridge-hosted-auto');
+      if (hostedBox && hostedBox.style.display !== 'none') loadSeedBridgeDevices(true);
     } else {
       try { localStorage.setItem('seed_agent_workspace_ready', '0'); } catch (e) {}
       document.documentElement.classList.remove('aw-booting');

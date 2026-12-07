@@ -320,8 +320,9 @@ class ModelGatewayV2:
         ]
         platform_providers: list[dict[str, Any]] = []
         own_key_providers: list[dict[str, Any]] = []
-        default_provider = "ollama"
-        default_model = "qwen2.5:7b"
+        default_provider = ""
+        default_model = ""
+        ollama_ready = False
 
         for pid, label, models in presets:
             if pid == "ollama":
@@ -356,18 +357,23 @@ class ModelGatewayV2:
                     }
                 )
 
-        # Prefer first configured platform cloud provider when present; otherwise local Ollama.
+        # Prefer first configured platform cloud provider when present; otherwise local Ollama only when actually ready.
         for item in platform_providers:
             if item["provider"] != "ollama" and item["available"]:
                 default_provider = item["provider"]
                 default_model = item["models"][0]
                 break
+        if not default_provider and ollama_ready:
+            default_provider = "ollama"
+            default_model = "qwen2.5:7b"
 
         any_platform_cloud = any(p["provider"] != "ollama" and p["available"] for p in platform_providers)
+        platform_available = any_platform_cloud or ollama_ready
+        any_own_connected = any(p["connected"] for p in own_key_providers)
         return {
             "platform_ai": {
                 "label": "Use SeedReflections AI",
-                "available": any_platform_cloud or (mode == "local"),
+                "available": platform_available,
                 "cloud_configured": any_platform_cloud,
                 "default_provider": default_provider,
                 "default_model": default_model,
@@ -376,8 +382,9 @@ class ModelGatewayV2:
             "own_key": {
                 "label": "Use my own model account",
                 "providers": own_key_providers,
-                "any_connected": any(p["connected"] for p in own_key_providers),
+                "any_connected": any_own_connected,
             },
+            "any_ready": platform_available or any_own_connected,
             "connection_note": (
                 "A model key runs new tasks inside SeedReflections; it does not import past chats "
                 "from that provider. Use SeedBridge or Upload Doc to bring in history."
