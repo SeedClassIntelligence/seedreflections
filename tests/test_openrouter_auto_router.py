@@ -74,7 +74,7 @@ class OpenRouterAutoRouterTests(unittest.TestCase):
         self.assertEqual(classify_task_lane("Synthesize our pricing strategy and audit tradeoffs across all threads")[0], "reasoning")
 
         limiter = WorkspaceRateLimiter(self.root / "throttle.db")
-        # Reasoning + attached screenshot must select vision-capable model (never text-only deepseek-v4-pro)
+        # Reasoning + attached screenshot routes to multimodal flagship google/gemini-4-neon
         decision = limiter.check_and_decide_lane(
             workspace_id="ws1",
             user_id="u1",
@@ -83,7 +83,7 @@ class OpenRouterAutoRouterTests(unittest.TestCase):
             desired_reason="Strategy audit",
             has_images=True,
         )
-        self.assertEqual(decision.model, "google/gemini-3.8-flash")
+        self.assertEqual(decision.model, "google/gemini-4-neon")
         self.assertTrue(decision.zdr_enabled)
 
     def test_soft_step_down_rpm_and_daily_caps(self):
@@ -101,7 +101,7 @@ class OpenRouterAutoRouterTests(unittest.TestCase):
                 desired_lane="coding", desired_reason="Code task",
             )
             self.assertEqual(first.lane, "coding")
-            self.assertEqual(first.model, "z-ai/glm-5.4")
+            self.assertEqual(first.model, "openai/gpt-5.3-codex")
             self.assertFalse(first.stepped_down)
 
             # Second premium turn exceeds soft_premium_daily=1 -> smoothly steps down to fast lane
@@ -188,8 +188,20 @@ class OpenRouterAutoRouterTests(unittest.TestCase):
                 self.assertEqual(opts["platform_ai"]["default_model"], "auto")
                 self.assertTrue(opts["platform_ai"]["zdr_enforced"])
                 self.assertEqual(len(opts["platform_ai"]["routing_lanes"]), 4)
+                curated_ids = {m["id"] for m in opts["platform_ai"]["curated_models"]}
+                self.assertTrue(
+                    {
+                        "auto",
+                        "google/gemini-4-neon",
+                        "anthropic/claude-sonnet-5.5",
+                        "openai/gpt-5.3-codex",
+                        "z-ai/glm-5.4",
+                        "deepseek/deepseek-v4-pro",
+                    }
+                    <= curated_ids
+                )
 
-                # Coding request in Auto mode routes to z-ai/glm-5.4
+                # Coding request in Auto mode routes to openai/gpt-5.3-codex
                 stream_resp = client.post(
                     "/api/v2/work/stream",
                     headers=headers,
@@ -205,11 +217,11 @@ class OpenRouterAutoRouterTests(unittest.TestCase):
                 events = _parse_sse(stream_resp.text)
                 done_evt = next(payload for name, payload in events if name == "done")
                 self.assertEqual(done_evt["routing"]["lane"], "coding")
-                self.assertEqual(done_evt["routing"]["model"], "z-ai/glm-5.4")
+                self.assertEqual(done_evt["routing"]["model"], "openai/gpt-5.3-codex")
                 self.assertTrue(done_evt["routing"]["zdr"])
-                self.assertEqual(seen_routes[-1].model, "z-ai/glm-5.4")
+                self.assertEqual(seen_routes[-1].model, "openai/gpt-5.3-codex")
 
-                # Reasoning + attached screenshot routes safely to vision-capable google/gemini-3.8-flash
+                # Reasoning + attached screenshot routes directly to google/gemini-4-neon
                 vision_resp = client.post(
                     "/api/v2/work/stream",
                     headers=headers,
@@ -227,7 +239,23 @@ class OpenRouterAutoRouterTests(unittest.TestCase):
                 self.assertEqual(vision_resp.status_code, 200, vision_resp.text)
                 v_events = _parse_sse(vision_resp.text)
                 v_done = next(payload for name, payload in v_events if name == "done")
-                self.assertEqual(v_done["routing"]["model"], "google/gemini-3.8-flash")
+                self.assertEqual(v_done["routing"]["model"], "google/gemini-4-neon")
+
+                # Direct user choice (e.g. Claude Sonnet 5.5) works through the same OpenRouter key
+                claude_resp = client.post(
+                    "/api/v2/work/stream",
+                    headers=headers,
+                    json={
+                        "prompt": "Draft a concise investor update",
+                        "provider": "openrouter",
+                        "model": "anthropic/claude-sonnet-5.5",
+                        "billed": "platform",
+                        "tool_mode": "read_only",
+                    },
+                )
+                self.assertEqual(claude_resp.status_code, 200, claude_resp.text)
+                c_done = next(payload for name, payload in _parse_sse(claude_resp.text) if name == "done")
+                self.assertEqual(c_done["routing"]["model"], "anthropic/claude-sonnet-5.5")
 
 
 if __name__ == "__main__":

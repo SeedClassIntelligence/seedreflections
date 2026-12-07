@@ -22,6 +22,7 @@ import secret_store
 import spend_ledger
 from model_invoke import ModelCallError
 from scia_api.model_router import (
+    OPENROUTER_CURATED_MODELS,
     WorkspaceRateLimiter,
     model_rates_per_m,
     openrouter_base_url,
@@ -337,7 +338,10 @@ class ModelGatewayV2:
     def catalog_status(self, workspace_id: str, *, mode: str = "local") -> dict[str, Any]:
         """Return honest availability for both 'Use SeedReflections AI' and 'Use my own model account'."""
         lanes = resolved_lane_catalog()
-        openrouter_models = ["auto"] + list(dict.fromkeys([ln["model"] for ln in lanes] + [ln["fallback"] for ln in lanes]))
+        curated_ids = [item["id"] for item in OPENROUTER_CURATED_MODELS]
+        openrouter_models = list(
+            dict.fromkeys(curated_ids + [ln["model"] for ln in lanes] + [ln["fallback"] for ln in lanes])
+        )
         presets = [
             ("openrouter", "Auto · Multi-Model (OpenRouter ZDR)", openrouter_models),
             ("gemini", "Gemini", ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]),
@@ -372,7 +376,7 @@ class ModelGatewayV2:
                         "available": has_platform,
                         "models": models,
                         "note": (
-                            "Auto-routes across GLM, Gemini & DeepSeek (ZDR)"
+                            "Auto-routes across Gemini 4 Neon, Claude, Codex, GLM & DeepSeek (ZDR)"
                             if (pid == "openrouter" and has_platform)
                             else ("Ready via SeedReflections AI" if has_platform else "Not configured on server")
                         ),
@@ -411,6 +415,7 @@ class ModelGatewayV2:
                 "default_model": default_model,
                 "providers": platform_providers,
                 "routing_lanes": lanes,
+                "curated_models": OPENROUTER_CURATED_MODELS,
                 "zdr_enforced": openrouter_zdr_enabled(),
             },
             "own_key": {

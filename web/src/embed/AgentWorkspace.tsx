@@ -193,6 +193,11 @@ interface ModelOptionsCatalog {
       input_per_m: number;
       output_per_m: number;
     }>;
+    curated_models?: Array<{
+      id: string;
+      label: string;
+      tier: string;
+    }>;
     providers: Array<{
       provider: string;
       label: string;
@@ -263,12 +268,16 @@ const MODEL_PRESETS: Record<string, { label: string; defaultModel: string; model
     defaultModel: "auto",
     models: [
       "auto",
-      "z-ai/glm-5.3-flash",
-      "google/gemini-3.1-flash-lite",
+      "google/gemini-4-neon",
+      "google/gemini-4-hydrogen",
+      "anthropic/claude-sonnet-5.5",
+      "openai/gpt-5.3-codex",
+      "openai/gpt-5.1-codex-mini",
+      "openai/gpt-5.6-luna",
       "z-ai/glm-5.4",
       "deepseek/deepseek-v4-pro",
-      "google/gemini-3.8-flash",
-      "anthropic/claude-sonnet-5.5",
+      "z-ai/glm-5.3-flash",
+      "deepseek/deepseek-v4.1-flash",
     ],
   },
   ollama: {
@@ -1915,12 +1924,13 @@ export const AgentWorkspace: React.FC<{
       ? Boolean(modelOptions.platform_ai?.providers.find((p) => p.provider === provider)?.available)
       : Boolean(modelOptions.own_key?.providers.find((p) => p.provider === provider)?.connected)
     : false;
+  const curatedModelLabel = modelOptions?.platform_ai?.curated_models?.find((m) => m.id === model)?.label?.split(" · ")[0];
   const shortModelLabel = !modelOptions
     ? model || "AI Model"
     : selectedProviderReady
       ? provider === "openrouter" && (!model || model === "auto")
         ? "Auto · Multi-Model"
-        : model || "AI Model"
+        : curatedModelLabel || model || "AI Model"
       : "Connect AI model";
 
   // Reusable clean composer (rendered centered in Hero state, pinned at bottom during active thread)
@@ -2457,18 +2467,34 @@ export const AgentWorkspace: React.FC<{
 
                 <div className="aw-pop-field">
                   <label>Model</label>
-                  <input
-                    type="text"
-                    className="aw-pop-input"
-                    value={model}
-                    list="aw-model-datalist"
-                    onChange={(e) => setModel(e.target.value)}
-                  />
-                  <datalist id="aw-model-datalist">
-                    {(MODEL_PRESETS[provider]?.models || []).map((m) => (
-                      <option key={m} value={m} />
-                    ))}
-                  </datalist>
+                  {provider === "openrouter" && modelOptions?.platform_ai?.curated_models?.length ? (
+                    <select
+                      className="aw-pop-select"
+                      value={model || "auto"}
+                      onChange={(e) => setModel(e.target.value)}
+                    >
+                      {modelOptions.platform_ai.curated_models.map((cm) => (
+                        <option key={cm.id} value={cm.id}>
+                          {cm.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <>
+                      <input
+                        type="text"
+                        className="aw-pop-input"
+                        value={model}
+                        list="aw-model-datalist"
+                        onChange={(e) => setModel(e.target.value)}
+                      />
+                      <datalist id="aw-model-datalist">
+                        {(MODEL_PRESETS[provider]?.models || []).map((m) => (
+                          <option key={m} value={m} />
+                        ))}
+                      </datalist>
+                    </>
+                  )}
                 </div>
 
                 {provider === "openrouter" && modelOptions?.platform_ai?.routing_lanes && modelOptions.platform_ai.routing_lanes.length > 0 && (

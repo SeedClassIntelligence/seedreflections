@@ -25,7 +25,7 @@ from typing import Any
 
 from model_invoke import ModelCallError
 
-# Verified live OpenRouter slugs with ZDR=True, tools=True, and 1M context (Dec 2026).
+# Verified live OpenRouter slugs with ZDR=True, tools=True (Dec 2026).
 # Every lane is overridable via environment variables so models can be swapped in seconds.
 DEFAULT_OPENROUTER_LANES: dict[str, dict[str, Any]] = {
     "fast": {
@@ -44,38 +44,72 @@ DEFAULT_OPENROUTER_LANES: dict[str, dict[str, Any]] = {
         "description": "Everyday Workspace turns, archive tool loops, screenshots, and long PDFs",
         "env_model": "SEED_OPENROUTER_MODEL_BALANCED",
         "env_fallback": "SEED_OPENROUTER_FALLBACK_BALANCED",
-        "default_model": "google/gemini-3.1-flash-lite",
-        "default_fallback": "google/gemini-3.8-flash",
-        "vision_model": "google/gemini-3.1-flash-lite",
+        "default_model": "openai/gpt-5.6-luna",
+        "default_fallback": "google/gemini-3.1-flash-lite",
+        "vision_model": "openai/gpt-5.6-luna",
         "supports_vision": True,
-        "rates_per_m": (0.25, 1.50),
+        "rates_per_m": (0.20, 1.20),
     },
     "coding": {
         "label": "Coding & Live Canvas",
         "description": "Code architecture, UI & Web Design, interactive HTML/React apps, and debugging",
         "env_model": "SEED_OPENROUTER_MODEL_CODING",
         "env_fallback": "SEED_OPENROUTER_FALLBACK_CODING",
-        "default_model": "z-ai/glm-5.4",
-        "default_fallback": "z-ai/glm-4.7",
-        "vision_model": "z-ai/glm-5.4",
+        "default_model": "openai/gpt-5.3-codex",
+        "default_fallback": "z-ai/glm-5.4",
+        "vision_model": "openai/gpt-5.3-codex",
         "supports_vision": True,
-        "rates_per_m": (1.40, 4.40),
+        "rates_per_m": (1.75, 14.00),
     },
     "reasoning": {
-        "label": "Deep Synthesis & Strategy",
-        "description": "Multi-conversation synthesis, executive briefs, audits, and complex planning",
+        "label": "Deep Synthesis & Strategy (Neon)",
+        "description": "Multi-conversation synthesis, executive briefs, audits, and frontier reasoning",
         "env_model": "SEED_OPENROUTER_MODEL_REASONING",
         "env_fallback": "SEED_OPENROUTER_FALLBACK_REASONING",
-        "default_model": "deepseek/deepseek-v4-pro",
-        "default_fallback": "google/gemini-3.8-flash",
-        "vision_model": "google/gemini-3.8-flash",
-        "supports_vision": False,
-        "rates_per_m": (0.89, 1.51),
+        "default_model": "google/gemini-4-neon",
+        "default_fallback": "anthropic/claude-sonnet-5.5",
+        "vision_model": "google/gemini-4-neon",
+        "supports_vision": True,
+        "rates_per_m": (3.00, 15.00),
     },
 }
 
+# Curated direct-pick OpenRouter catalog (all ZDR=True, tools=True) so users can also pick explicitly.
+OPENROUTER_CURATED_MODELS: list[dict[str, Any]] = [
+    {"id": "auto", "label": "Auto · Best model per task (ZDR)", "tier": "auto"},
+    {"id": "google/gemini-4-neon", "label": "Gemini 4 Neon · Flagship (1M ctx)", "tier": "reasoning"},
+    {"id": "google/gemini-4-hydrogen", "label": "Gemini 4 Hydrogen · Fast Frontier (1M ctx)", "tier": "balanced"},
+    {"id": "anthropic/claude-sonnet-5.5", "label": "Claude Sonnet 5.5 · Coding & Writing (1M ctx)", "tier": "reasoning"},
+    {"id": "openai/gpt-5.3-codex", "label": "OpenAI GPT-5.3 Codex · Coding & Build", "tier": "coding"},
+    {"id": "openai/gpt-5.1-codex-mini", "label": "OpenAI GPT-5.1 Codex Mini · Fast Coding", "tier": "fast"},
+    {"id": "openai/gpt-5.6-luna", "label": "OpenAI GPT-5.6 Luna · Everyday (1M ctx)", "tier": "balanced"},
+    {"id": "z-ai/glm-5.4", "label": "GLM-5.4 · Open-Weight Coding (MIT · 1M ctx)", "tier": "coding"},
+    {"id": "deepseek/deepseek-v4-pro", "label": "DeepSeek V4 Pro · Open-Weight Reasoning (MIT · 1M ctx)", "tier": "reasoning"},
+    {"id": "z-ai/glm-5.3-flash", "label": "GLM-5.3 Flash · Ultra-Fast (MIT · 1M ctx)", "tier": "fast"},
+    {"id": "deepseek/deepseek-v4.1-flash", "label": "DeepSeek V4.1 Flash · Fast (MIT · 1M ctx)", "tier": "fast"},
+]
+
 # Model-level pricing table ($ per 1M input / output tokens) for accurate spend_ledger accounting.
 OPENROUTER_MODEL_RATES_PER_M: dict[str, tuple[float, float]] = {
+    "google/gemini-4-neon": (3.00, 15.00),
+    "google/gemini-4-hydrogen": (1.50, 7.50),
+    "google/gemini-4-carbon": (4.00, 20.00),
+    "google/gemini-3.1-flash-lite": (0.25, 1.50),
+    "google/gemini-3.8-flash": (0.83, 4.12),
+    "google/gemini-2.5-flash-lite": (0.10, 0.40),
+    "google/gemini-2.5-flash": (0.30, 2.50),
+    "google/gemini-2.5-pro": (1.25, 10.00),
+    "google/gemini-2.5-pro-preview": (1.25, 10.00),
+    "anthropic/claude-sonnet-5.5": (2.00, 10.00),
+    "anthropic/claude-sonnet-4.6": (3.00, 15.00),
+    "anthropic/claude-opus-5.5": (4.00, 20.00),
+    "openai/gpt-5.3-codex": (1.75, 14.00),
+    "openai/gpt-5.2-codex": (1.75, 14.00),
+    "openai/gpt-5.1-codex": (1.25, 10.00),
+    "openai/gpt-5.1-codex-mini": (0.25, 2.00),
+    "openai/gpt-5.6-luna": (0.20, 1.20),
+    "openai/gpt-5.6-terra": (2.00, 12.00),
+    "openai/gpt-5.4": (2.50, 15.00),
     "z-ai/glm-5.3-flash": (0.04, 0.08),
     "z-ai/glm-4.7-flash": (0.06, 0.40),
     "z-ai/glm-4.7": (0.40, 1.75),
@@ -87,15 +121,7 @@ OPENROUTER_MODEL_RATES_PER_M: dict[str, tuple[float, float]] = {
     "deepseek/deepseek-v3.2": (0.28, 0.42),
     "deepseek/deepseek-chat-v3.1": (0.25, 0.95),
     "deepseek/deepseek-r1-0528": (0.50, 2.15),
-    "google/gemini-3.1-flash-lite": (0.25, 1.50),
-    "google/gemini-3.8-flash": (0.83, 4.12),
-    "google/gemini-2.5-flash-lite": (0.10, 0.40),
-    "google/gemini-2.5-flash": (0.30, 2.50),
-    "google/gemini-2.5-pro": (1.25, 10.00),
-    "google/gemini-2.5-pro-preview": (1.25, 10.00),
     "qwen/qwen3-coder-next": (0.12, 0.80),
-    "anthropic/claude-sonnet-5.5": (2.00, 10.00),
-    "anthropic/claude-sonnet-4.6": (3.00, 15.00),
 }
 
 _CODING_PATTERNS = re.compile(
