@@ -34,7 +34,7 @@ DEFAULT_OPENROUTER_LANES: dict[str, dict[str, Any]] = {
         "env_model": "SEED_OPENROUTER_MODEL_FAST",
         "env_fallback": "SEED_OPENROUTER_FALLBACK_FAST",
         "default_model": "z-ai/glm-5.3-flash",
-        "default_fallback": "deepseek/deepseek-v4.1-flash",
+        "default_fallback": "qwen/qwen4-35b-a3b",
         "vision_model": "z-ai/glm-5.3-flash",
         "supports_vision": True,
         "rates_per_m": (0.04, 0.08),
@@ -85,6 +85,7 @@ OPENROUTER_CURATED_MODELS: list[dict[str, Any]] = [
     {"id": "openai/gpt-5.6-luna", "label": "OpenAI GPT-5.6 Luna · Everyday (1M ctx)", "tier": "balanced"},
     {"id": "z-ai/glm-5.4", "label": "GLM-5.4 · Open-Weight Coding (MIT · 1M ctx)", "tier": "coding"},
     {"id": "deepseek/deepseek-v4-pro", "label": "DeepSeek V4 Pro · Open-Weight Reasoning (MIT · 1M ctx)", "tier": "reasoning"},
+    {"id": "qwen/qwen4-35b-a3b", "label": "Qwen 4 35B-A3B · Fast Open-Weight (Apache 2.0 · 1M ctx)", "tier": "fast"},
     {"id": "z-ai/glm-5.3-flash", "label": "GLM-5.3 Flash · Ultra-Fast (MIT · 1M ctx)", "tier": "fast"},
     {"id": "deepseek/deepseek-v4.1-flash", "label": "DeepSeek V4.1 Flash · Fast (MIT · 1M ctx)", "tier": "fast"},
 ]
@@ -121,6 +122,7 @@ OPENROUTER_MODEL_RATES_PER_M: dict[str, tuple[float, float]] = {
     "deepseek/deepseek-v3.2": (0.28, 0.42),
     "deepseek/deepseek-chat-v3.1": (0.25, 0.95),
     "deepseek/deepseek-r1-0528": (0.50, 2.15),
+    "qwen/qwen4-35b-a3b": (0.06, 0.36),
     "qwen/qwen3-coder-next": (0.12, 0.80),
 }
 

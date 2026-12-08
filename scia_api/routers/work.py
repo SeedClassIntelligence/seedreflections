@@ -15,6 +15,7 @@ import archive_store
 import document_ingest
 from model_invoke import ModelCallError
 from scia_api import archive_bridge
+from scia_api.abuse_gate import evaluate_hosted_prompt
 from scia_api.audio_transcribe import MAX_AUDIO_BYTES, detect_audio_mime, transcribe_audio_bytes
 from scia_api.deps import AppRuntime, SessionContext, get_runtime, require_authenticated, require_editor
 from scia_api.model_gateway_v2 import (
@@ -1043,7 +1044,16 @@ def work_stream(
     requested_model = (body.model or "").strip()
     is_auto_mode = requested_model.lower() in {"", "auto"}
 
-    if provider_l == "openrouter":
+    # Hard-red-line hosted abuse gate (narrow severe-harm categories only; never enforced in local mode).
+    abuse_check = evaluate_hosted_prompt(body.prompt, mode=runtime.mode)
+    if not abuse_check.allowed:
+        runtime.event_bus.publish(
+            ws_id,
+            "abuse.blocked",
+            {"category": abuse_check.category, "session_id": session_id},
+        )
+        throttle_error = ModelCallError(abuse_check.message, charge_unknown=False)
+    elif provider_l == "openrouter":
         desired_lane, desired_reason = classify_task_lane(
             body.prompt,
             skill_ids=[str(s.get("id") or "") for s in active_skills],

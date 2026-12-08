@@ -15,6 +15,7 @@ import json
 import os
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterator
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -293,6 +294,31 @@ def build_provider_request(
     return _openai_endpoint(route.api_url), headers, payload
 
 
+def discover_ollama_models(*, api_url: str = "", timeout: float = 1.5) -> list[str]:
+    """Query a local/configured Ollama server (/api/tags) and return installed model names."""
+    base = (api_url or os.environ.get("OLLAMA_HOST") or "http://127.0.0.1:11434").strip().rstrip("/")
+    if not base.startswith(("http://", "https://")):
+        base = "http://" + base
+    host = (urlsplit(base).hostname or "").lower()
+    is_loopback = host in {"127.0.0.1", "localhost", "::1"}
+    try:
+        with httpx.Client(timeout=timeout, trust_env=not is_loopback) as client:
+            resp = client.get(f"{base}/api/tags")
+            if resp.status_code != 200:
+                return []
+            payload = resp.json()
+    except Exception:
+        return []
+    found: list[str] = []
+    for item in payload.get("models") or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or item.get("model") or "").strip()
+        if name and name not in found:
+            found.append(name)
+    return found
+
+
 class ModelGatewayV2:
     """Governed streaming & native-tool-calling gateway."""
 
@@ -347,24 +373,34 @@ class ModelGatewayV2:
             ("gemini", "Gemini", ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]),
             ("anthropic", "Claude", ["claude-sonnet-4-20250514", "claude-3-5-haiku-20241022"]),
             ("openai", "OpenAI", ["gpt-4o-mini", "gpt-4o", "o3-mini"]),
-            ("ollama", "Ollama (Local)", ["qwen2.5:7b", "llama3.1:8b", "deepseek-r1:8b", "mistral:7b"]),
+            ("ollama", "Ollama (Local)", ["qwen4:35b-a3b", "qwen2.5:7b", "llama3.1:8b", "deepseek-r1:8b", "mistral:7b"]),
         ]
         platform_providers: list[dict[str, Any]] = []
         own_key_providers: list[dict[str, Any]] = []
         default_provider = ""
         default_model = ""
         ollama_ready = False
+        installed_ollama: list[str] = []
 
         for pid, label, models in presets:
             if pid == "ollama":
-                ollama_ready = mode == "local" or bool((os.environ.get("OLLAMA_HOST") or "").strip())
+                ollama_host = (os.environ.get("OLLAMA_HOST") or "").strip()
+                ollama_ready = mode == "local" or bool(ollama_host)
+                if ollama_ready:
+                    installed_ollama = discover_ollama_models(api_url=ollama_host)
+                merged_ollama = list(dict.fromkeys(installed_ollama + models))
                 platform_providers.append(
                     {
                         "provider": pid,
                         "label": label,
                         "available": ollama_ready,
-                        "models": models,
-                        "note": "Local model runtime on this machine" if ollama_ready else "Not configured",
+                        "models": merged_ollama,
+                        "installed_models": installed_ollama,
+                        "note": (
+                            f"{len(installed_ollama)} local model(s) detected in Ollama"
+                            if installed_ollama
+                            else ("Local model runtime on this machine" if ollama_ready else "Not configured")
+                        ),
                     }
                 )
             else:
@@ -401,7 +437,7 @@ class ModelGatewayV2:
                 break
         if not default_provider and ollama_ready:
             default_provider = "ollama"
-            default_model = "qwen2.5:7b"
+            default_model = installed_ollama[0] if installed_ollama else "qwen2.5:7b"
 
         any_platform_cloud = any(p["provider"] != "ollama" and p["available"] for p in platform_providers)
         platform_available = any_platform_cloud or ollama_ready

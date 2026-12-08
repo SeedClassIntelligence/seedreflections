@@ -203,6 +203,7 @@ interface ModelOptionsCatalog {
       label: string;
       available: boolean;
       models: string[];
+      installed_models?: string[];
       note?: string;
     }>;
   };
@@ -276,14 +277,15 @@ const MODEL_PRESETS: Record<string, { label: string; defaultModel: string; model
       "openai/gpt-5.6-luna",
       "z-ai/glm-5.4",
       "deepseek/deepseek-v4-pro",
+      "qwen/qwen4-35b-a3b",
       "z-ai/glm-5.3-flash",
       "deepseek/deepseek-v4.1-flash",
     ],
   },
   ollama: {
     label: "Ollama",
-    defaultModel: "qwen2.5:7b",
-    models: ["qwen2.5:7b", "llama3.1:8b", "deepseek-r1:8b", "mistral:7b"],
+    defaultModel: "qwen4:35b-a3b",
+    models: ["qwen4:35b-a3b", "qwen2.5:7b", "llama3.1:8b", "deepseek-r1:8b", "mistral:7b"],
   },
   gemini: {
     label: "Gemini",
@@ -618,17 +620,11 @@ export const AgentWorkspace: React.FC<{
     }
   }, []);
 
-  useEffect(() => {
-    void loadSourcesAndArtifacts();
-    void loadSkills();
-    void loadSessions();
-    void loadCompanionState();
-    apiJson<{ runners?: RunnerSpec[] }>("/api/v2/runners")
-      .then((d) => setRunners(d.runners || []))
-      .catch(() => {});
-    apiJson<ModelOptionsCatalog>("/api/v2/work/model-options")
-      .then((opts) => {
-        setModelOptions(opts);
+  const refreshModelOptions = useCallback(async (applyDefaults: boolean = false) => {
+    try {
+      const opts = await apiJson<ModelOptionsCatalog>("/api/v2/work/model-options");
+      setModelOptions(opts);
+      if (applyDefaults) {
         if (opts.platform_ai?.available && opts.platform_ai?.default_provider) {
           setBilled("platform");
           setProvider(opts.platform_ai.default_provider);
@@ -645,8 +641,21 @@ export const AgentWorkspace: React.FC<{
           setProvider("");
           setModel("");
         }
-      })
+      }
+    } catch {
+      // ignore transient fetch errors
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSourcesAndArtifacts();
+    void loadSkills();
+    void loadSessions();
+    void loadCompanionState();
+    apiJson<{ runners?: RunnerSpec[] }>("/api/v2/runners")
+      .then((d) => setRunners(d.runners || []))
       .catch(() => {});
+    void refreshModelOptions(true);
     const genericNames = new Set(["seed user", "local owner", "owner", "admin", "user"]);
     const pickDisplayName = (raw?: string | null): string => {
       const cleaned = (raw || "").trim();
@@ -2466,7 +2475,19 @@ export const AgentWorkspace: React.FC<{
                 </div>
 
                 <div className="aw-pop-field">
-                  <label>Model</label>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <label>Model</label>
+                    {provider === "ollama" && (
+                      <button
+                        type="button"
+                        className="aw-lib-action-btn"
+                        style={{ fontSize: 11, padding: "2px 6px" }}
+                        onClick={() => void refreshModelOptions(false)}
+                      >
+                        ↻ Refresh local
+                      </button>
+                    )}
+                  </div>
                   {provider === "openrouter" && modelOptions?.platform_ai?.curated_models?.length ? (
                     <select
                       className="aw-pop-select"
@@ -2479,7 +2500,32 @@ export const AgentWorkspace: React.FC<{
                         </option>
                       ))}
                     </select>
-                  ) : (
+                  ) : provider === "ollama" ? (() => {
+                    const ollamaMeta = modelOptions?.platform_ai?.providers.find((p) => p.provider === "ollama");
+                    const installed = ollamaMeta?.installed_models || [];
+                    const allLocal = ollamaMeta?.models || MODEL_PRESETS.ollama.models;
+                    const installedSet = new Set(installed);
+                    return (
+                      <>
+                        <select
+                          className="aw-pop-select"
+                          value={allLocal.includes(model) ? model : allLocal[0] || ""}
+                          onChange={(e) => setModel(e.target.value)}
+                        >
+                          {allLocal.map((m) => (
+                            <option key={m} value={m}>
+                              {m} {installedSet.has(m) ? "· Installed" : "· Pull via Ollama"}
+                            </option>
+                          ))}
+                        </select>
+                        <div style={{ fontSize: 11, color: "var(--aw-text-muted)", marginTop: 4 }}>
+                          {installed.length > 0
+                            ? `${installed.length} local model(s) auto-detected from Ollama.`
+                            : "No local Ollama models detected yet — run `ollama pull qwen4:35b-a3b` or any GGUF model, then click Refresh."}
+                        </div>
+                      </>
+                    );
+                  })() : (
                     <>
                       <input
                         type="text"
