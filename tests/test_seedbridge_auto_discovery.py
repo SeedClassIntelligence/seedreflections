@@ -172,7 +172,7 @@ class SeedBridgeAutoDiscoveryTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stderr)
             st = json.loads(run.stdout)
             self.assertEqual(st["name"], "SeedBridge")
-            self.assertEqual(st["version"], "3.1")
+            self.assertEqual(st["version"], "3.2")
 
     def test_tokenless_pairing_opt_in_consent_pause_and_disconnect_control_plane(self):
         with tempfile.TemporaryDirectory() as tmp:

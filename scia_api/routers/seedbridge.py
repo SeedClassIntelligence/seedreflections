@@ -305,7 +305,7 @@ def download_seedbridge_installer(
         "echo \"SeedBridge is installed and running silently in the background. Return to SeedReflections to pick which platforms to sync.\"\n"
     )
     readme = (
-        "SeedBridge Companion Installer (v3.1)\n"
+        "SeedBridge Companion Installer (v3.2)\n"
         "=====================================\n\n"
         "1. Unzip this folder.\n"
         "2. Windows: double-click Install-SeedBridge.cmd\n"
@@ -313,9 +313,10 @@ def download_seedbridge_installer(
         "3. Return to your SeedReflections browser tab — your computer will appear automatically.\n"
         "4. Check ONLY the AI apps or exports you want to sync (nothing is synced until you choose)\n"
         "   and manage progress, pause, resume, and disconnect right inside SeedReflections.\n\n"
-        "Supports Antigravity, Codex, Claude Code/Cowork, Cursor, Gemini CLI, Google AI Studio,\n"
-        "multi-part 2 GB+ Google Takeout ZIPs (Gemini Apps, AI Studio, Calendar, Keep — skipping\n"
-        "heavy photos/videos automatically), ChatGPT, Claude, and Grok exports.\n\n"
+        "Supports Antigravity Chats + Antigravity Docs & Blueprints, Codex, Claude Code/Cowork,\n"
+        "Cursor, Gemini CLI, Google AI Studio, multi-part 2 GB+ Google Takeout ZIPs (Gmail .mbox\n"
+        "streaming without attachments, Gemini Apps, AI Studio, Calendar, Keep — skipping heavy\n"
+        "photos/videos automatically), ChatGPT, Claude, Grok, and local Work / GitHub doc folders.\n\n"
         "No API token copy/paste. No open command window. Read-only — never alters your files.\n"
     )
 

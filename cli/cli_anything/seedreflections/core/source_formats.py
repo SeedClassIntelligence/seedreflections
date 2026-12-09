@@ -5,6 +5,9 @@ installed SeedBridge companion and the in-app local connector use it.
 """
 from __future__ import annotations
 
+from email import policy as email_policy
+from email.parser import BytesParser
+from email.utils import parsedate_to_datetime
 import html
 from html.parser import HTMLParser
 import json
@@ -23,12 +26,24 @@ except ImportError:
     ijson = None
 
 CONVERSATION_SUFFIXES = {".json", ".jsonl"}
-PROVIDER_SUFFIXES = {"aider": {".md"}, "exports": {".json", ".zip", ".html", ".ics"}}
-_SKIP_DIR_NAMES = {"node_modules", ".git", "__pycache__", "browser_evidence", "scratch", "steps", ".user_uploaded"}
+WORK_DOC_SUFFIXES = {".md", ".markdown", ".txt", ".rst", ".csv"}
+PROVIDER_SUFFIXES = {
+    "aider": {".md"},
+    "antigravity_docs": {".md"},
+    "exports": {".json", ".zip", ".html", ".ics", ".mbox"},
+    "folder": CONVERSATION_SUFFIXES | WORK_DOC_SUFFIXES,
+}
+_SKIP_DIR_NAMES = {
+    "node_modules", ".git", "__pycache__", "browser_evidence", "scratch", "steps", ".user_uploaded",
+    "dist", "dist-embed", "build", "venv", ".venv", "target", ".next", ".cache", "vendor",
+}
 _EXPORT_SUBDIR_HINTS = (
     "takeout", "google ai studio", "ai studio", "my activity", "gemini",
-    "drive", "calendar", "keep", "chatgpt", "openai", "claude", "anthropic", "grok",
+    "drive", "calendar", "keep", "mail", "gmail", "chatgpt", "openai", "claude", "anthropic", "grok",
 )
+_MAX_WORK_DOC_BYTES = 2 * 1024 * 1024
+_MAX_MBOX_MSG_BYTES = 2 * 1024 * 1024
+_MAX_MBOX_STREAM_BYTES = 50 * 1024 * 1024 * 1024
 _MEDIA_AND_BINARY_EXTS = frozenset({
     ".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".heif", ".bmp", ".tif", ".tiff", ".svg", ".raw", ".cr2", ".nef", ".dng",
     ".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v", ".3gp", ".wmv", ".flv",
@@ -122,7 +137,8 @@ def provider_catalog() -> dict[str, dict[str, Any]]:
         except OSError:
             pass
     return {
-        "antigravity": {"name": "Antigravity", "paths": antigravity_paths},
+        "antigravity": {"name": "Antigravity (Chats)", "paths": antigravity_paths},
+        "antigravity_docs": {"name": "Antigravity Docs & Blueprints", "paths": antigravity_paths},
         "codex": {"name": "Codex", "paths": [codex_home / "sessions"]},
         "claude_code": {"name": "Claude Code", "paths": [claude_home / "projects"]},
         "claude_cowork": {"name": "Claude Cowork", "paths": cowork},
@@ -190,6 +206,8 @@ def _zip_member_kind(member_name: str) -> str | None:
         return "takeout_calendar_ics"
     if ("takeout/keep/" in low or "/keep/" in low) and suffix == ".json":
         return "takeout_keep_json"
+    if ("takeout/mail/" in low or "/mail/" in low or "gmail" in low) and suffix == ".mbox":
+        return "takeout_mail_mbox"
     return None
 
 
@@ -220,6 +238,17 @@ def _looks_like_takeout_gemini_html(path: Path) -> bool:
 def eligible_file(path: Path, provider: str) -> bool:
     if provider == "antigravity":
         return path.name == "transcript.jsonl"
+    if provider == "antigravity_docs":
+        if path.suffix.lower() != ".md":
+            return False
+        parts_low = {p.lower() for p in path.parts}
+        if ".system_generated" in parts_low or "scratch" in parts_low or "browser_evidence" in parts_low:
+            return False
+        try:
+            st = path.stat()
+            return 40 <= st.st_size <= _MAX_WORK_DOC_BYTES
+        except OSError:
+            return False
     if provider == "aider":
         return path.name == ".aider.chat.history.md" or path.suffix.lower() in CONVERSATION_SUFFIXES
     if provider == "google_ai_studio":
@@ -240,10 +269,27 @@ def eligible_file(path: Path, provider: str) -> bool:
         if suffix == ".ics":
             low = str(path).replace("\\", "/").lower()
             return "takeout" in low or "calendar" in low
+        if suffix == ".mbox":
+            low = str(path).replace("\\", "/").lower()
+            return "takeout" in low or "mail" in low or "gmail" in low
         if suffix == "":
             low = str(path).replace("\\", "/").lower()
             if "google ai studio" in low:
                 return _looks_like_ai_export_json(path)
+        return False
+    if provider == "folder":
+        suffix = path.suffix.lower()
+        if suffix in CONVERSATION_SUFFIXES:
+            return True
+        if suffix in WORK_DOC_SUFFIXES:
+            name_low = path.name.lower()
+            if name_low in {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "license.txt", "license.md"}:
+                return False
+            try:
+                st = path.stat()
+                return 20 <= st.st_size <= _MAX_WORK_DOC_BYTES
+            except OSError:
+                return False
         return False
     return path.suffix.lower() in CONVERSATION_SUFFIXES
 
@@ -969,22 +1015,239 @@ def _iter_json_bytes(raw_bytes: bytes, provider: str, relative: str):
             yield normalized
 
 
+def _humanize_doc_title(path: Path, text: str) -> str:
+    """Derive a clean readable title from the first Markdown heading or filename stem."""
+    for line in text.splitlines()[:25]:
+        s = line.strip()
+        if s.startswith("# "):
+            heading = re.sub(r"[*_`]+", "", s[2:]).strip()
+            if heading and heading.lower() not in {"task", "tasks", "notes", "readme", "untitled", "overview"} and len(heading) >= 4:
+                return heading[:120]
+    stem = path.stem.strip()
+    if re.match(r"^media_\d+_[a-f0-9]+$", stem, flags=re.I):
+        # Media-named .md file: pull first non-empty meaningful line
+        for line in text.splitlines()[:20]:
+            s = re.sub(r"^[#>*\-\s]+", "", line).strip()
+            if len(s) >= 8:
+                return s[:110]
+    words = re.split(r"[_\-\s]+", stem)
+    pretty = []
+    for w in words:
+        if not w:
+            continue
+        if w.isupper() and len(w) >= 2:
+            pretty.append(w)
+        elif w.lower() in {"scia", "mikh", "lihtc", "api", "ai", "ui", "ux", "sql", "mcp", "zdr", "crm", "seo", "pdf", "v1", "v2", "v3"}:
+            pretty.append(w.upper() if not w.lower().startswith("v") else w.lower())
+        else:
+            pretty.append(w.capitalize())
+    return (" ".join(pretty) or stem or "Document")[:120]
+
+
+def _parse_markdown_or_work_doc(path: Path, root: Path, platform_label: str) -> dict[str, Any] | None:
+    """Normalize a local Antigravity documentation artifact or project work doc into an archive record."""
+    try:
+        text = path.read_text(encoding="utf-8-sig", errors="replace").strip()
+    except OSError:
+        return None
+    if len(text) < 20:
+        return None
+    relative = path.relative_to(root).as_posix()
+    title = _humanize_doc_title(path, text)
+    if platform_label == "antigravity_docs":
+        conv_folder = relative.split("/", 1)[0] if "/" in relative else path.parent.name
+        rec_id = f"antigravity-doc:{conv_folder}:{path.stem}"
+    else:
+        digest = hashlib.sha256(relative.encode("utf-8")).hexdigest()[:16]
+        rec_id = f"workdoc:{digest}"
+    mtime_iso = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
+    body = text[:200_000]
+    return {
+        "id": rec_id,
+        "title": title,
+        "source_platform": platform_label,
+        "source_path": relative,
+        "created_at": mtime_iso,
+        "updated_at": mtime_iso,
+        "messages": [
+            {
+                "id": f"{rec_id}:body",
+                "role": "user",
+                "content": f"Source file: {relative}\n\n{body}",
+                "created_at": mtime_iso,
+            }
+        ],
+    }
+
+
+def _extract_email_body(msg: Any) -> str:
+    """Extract clean plain-text body from an email.message.EmailMessage, skipping binary attachments."""
+    plain_parts: list[str] = []
+    html_parts: list[str] = []
+    if msg.is_multipart():
+        for part in msg.walk():
+            if part.is_multipart():
+                continue
+            disp = str(part.get_content_disposition() or "").lower()
+            if disp == "attachment":
+                continue
+            ctype = str(part.get_content_type() or "").lower()
+            if ctype not in {"text/plain", "text/html"}:
+                continue
+            try:
+                payload = part.get_payload(decode=True)
+                if not payload:
+                    continue
+                charset = part.get_content_charset() or "utf-8"
+                decoded = payload.decode(charset, errors="replace").strip()
+                if not decoded:
+                    continue
+                if ctype == "text/plain":
+                    plain_parts.append(decoded[:24000])
+                else:
+                    html_parts.append(_html_to_text(decoded[:40000]))
+            except Exception:
+                continue
+    else:
+        ctype = str(msg.get_content_type() or "text/plain").lower()
+        if ctype in {"text/plain", "text/html"}:
+            try:
+                payload = msg.get_payload(decode=True)
+                if payload:
+                    charset = msg.get_content_charset() or "utf-8"
+                    decoded = payload.decode(charset, errors="replace").strip()
+                    if ctype == "text/plain":
+                        plain_parts.append(decoded[:24000])
+                    else:
+                        html_parts.append(_html_to_text(decoded[:40000]))
+            except Exception:
+                pass
+    text = "\n\n".join(p for p in plain_parts if p).strip()
+    if not text:
+        text = "\n\n".join(p for p in html_parts if p).strip()
+    return text[:24000]
+
+
+def _parse_single_mbox_message(raw_bytes: bytes, relative: str, index: int) -> dict[str, Any] | None:
+    if not raw_bytes.strip():
+        return None
+    try:
+        msg = BytesParser(policy=email_policy.default).parsebytes(raw_bytes)
+    except Exception:
+        return None
+    raw_labels = str(msg.get("X-Gmail-Labels") or "")
+    label_set = {lb.strip().strip('"').lower() for lb in raw_labels.split(",") if lb.strip()}
+    if label_set & {"spam", "trash"}:
+        return None
+    subject = " ".join(str(msg.get("Subject") or "").split()).strip()
+    sender = " ".join(str(msg.get("From") or "").split()).strip()
+    recipient = " ".join(str(msg.get("To") or "").split()).strip()
+    raw_date = str(msg.get("Date") or "").strip()
+    iso_date = None
+    if raw_date:
+        try:
+            dt = parsedate_to_datetime(raw_date)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            iso_date = dt.astimezone(timezone.utc).replace(microsecond=0).isoformat()
+        except Exception:
+            iso_date = None
+    body = _extract_email_body(msg)
+    if not subject and not body:
+        return None
+    msg_id = str(msg.get("Message-ID") or "").strip().strip("<>")
+    key_seed = msg_id or f"{iso_date or raw_date}|{sender}|{subject}|{index}"
+    digest = hashlib.sha256(key_seed.encode("utf-8", errors="replace")).hexdigest()[:16]
+    header_lines = [
+        f"Subject: {subject or '(No Subject)'}",
+        f"From: {sender}" if sender else "",
+        f"To: {recipient}" if recipient else "",
+        f"Date: {iso_date or raw_date}" if (iso_date or raw_date) else "",
+        f"Labels: {raw_labels}" if raw_labels else "",
+    ]
+    full_content = "\n".join(ln for ln in header_lines if ln) + ("\n\n" + body if body else "")
+    title = subject[:120] if subject else f"Email from {sender[:60] or 'Unknown'}"
+    return {
+        "id": f"gmail:{digest}",
+        "title": title,
+        "source_platform": "gmail",
+        "source_path": relative,
+        "created_at": iso_date,
+        "updated_at": iso_date,
+        "messages": [
+            {
+                "id": f"gmail-{digest}",
+                "role": "user",
+                "content": full_content,
+                "created_at": iso_date,
+            }
+        ],
+    }
+
+
+def _iter_mbox_stream(binary_stream: Any, relative: str):
+    """Stream a multi-GB Google Takeout Gmail .mbox file in O(1) RAM, skipping Spam/Trash and heavy attachments."""
+    buf = bytearray()
+    capturing = True
+    index = 0
+    for raw_line in binary_stream:
+        if raw_line.startswith(b"From ") and (buf or not capturing):
+            index += 1
+            parsed = _parse_single_mbox_message(bytes(buf), relative, index)
+            if parsed:
+                yield parsed
+            buf = bytearray()
+            capturing = True
+            continue
+        if capturing:
+            if len(buf) + len(raw_line) <= _MAX_MBOX_MSG_BYTES:
+                buf.extend(raw_line)
+            else:
+                capturing = False
+    if buf:
+        index += 1
+        parsed = _parse_single_mbox_message(bytes(buf), relative, index)
+        if parsed:
+            yield parsed
+
+
 def iter_conversations_from_file(path: Path, root: Path, provider: str):
-    """Yield one conversation at a time from large JSON arrays, multi-GB Takeout/AI ZIPs, HTML/ICS exports, and known logs."""
+    """Yield one conversation at a time from large JSON arrays, multi-GB Takeout/AI ZIPs, .mbox mail, docs, HTML/ICS exports, and known logs."""
     relative = path.relative_to(root).as_posix()
     suffix = path.suffix.lower()
+    if provider == "antigravity_docs" and suffix == ".md":
+        doc = _parse_markdown_or_work_doc(path, root, "antigravity_docs")
+        if doc:
+            yield doc
+        return
+    if provider == "folder" and suffix in WORK_DOC_SUFFIXES:
+        doc = _parse_markdown_or_work_doc(path, root, "work_folder")
+        if doc:
+            yield doc
+        return
     if provider == "aider" and path.name == ".aider.chat.history.md":
         yield from parse_aider_history(path, root)
         return
     if suffix == ".zip" and provider == "exports":
         with zipfile.ZipFile(path) as zf:
             for info in zf.infolist():
-                if info.is_dir() or info.file_size > 250 * 1024 * 1024:
+                if info.is_dir():
                     continue
                 kind = _zip_member_kind(info.filename)
                 if not kind:
                     continue
                 member_rel = f"{relative}!{info.filename}"
+                if kind == "takeout_mail_mbox":
+                    if info.file_size > _MAX_MBOX_STREAM_BYTES:
+                        continue
+                    try:
+                        with zf.open(info, "r") as mbox_stream:
+                            yield from _iter_mbox_stream(mbox_stream, member_rel)
+                    except Exception:
+                        continue
+                    continue
+                if info.file_size > 250 * 1024 * 1024:
+                    continue
                 try:
                     raw_member = zf.read(info)
                     if kind == "takeout_gemini_html":
@@ -995,6 +1258,10 @@ def iter_conversations_from_file(path: Path, root: Path, provider: str):
                         yield from _iter_json_bytes(raw_member, provider, member_rel)
                 except Exception:
                     continue
+        return
+    if suffix == ".mbox" and provider == "exports":
+        with path.open("rb") as mbox_stream:
+            yield from _iter_mbox_stream(mbox_stream, relative)
         return
     if suffix == ".html" and provider == "exports":
         yield from _iter_takeout_gemini_html(path.read_bytes(), relative)

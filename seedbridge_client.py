@@ -32,7 +32,7 @@ except ImportError:
         provider_catalog,
     )
 
-VERSION = "3.1"
+VERSION = "3.2"
 DEFAULT_SERVER = "https://seedreflections.com"
 MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024
 MAX_ZIP_BYTES = 50 * 1024 * 1024 * 1024
@@ -47,16 +47,17 @@ def _providers():
 
 def _file_limit(path):
     suffix = path.suffix.lower()
-    if suffix == ".zip":
+    if suffix in {".zip", ".mbox"}:
         return MAX_ZIP_BYTES
     return MAX_FILE_BYTES if suffix == ".json" else MAX_SESSION_FILE_BYTES
 
 
 def _file_sha256(path):
-    """Hash files for incremental sync; for >100MB ZIPs (e.g. 2GB+ Google Takeout parts),
-    fingerprint size + mtime + ZIP central directory so we never re-read 24GB of media every 60s."""
+    """Hash files for incremental sync; for >100MB ZIPs or .mbox mail archives,
+    compute a fast deterministic fingerprint without re-reading gigabytes every 60s."""
     st = path.stat()
-    if path.suffix.lower() == ".zip" and st.st_size > FAST_ZIP_HASH_THRESHOLD:
+    suffix = path.suffix.lower()
+    if suffix == ".zip" and st.st_size > FAST_ZIP_HASH_THRESHOLD:
         digest = hashlib.sha256()
         digest.update(f"zipv1:{st.st_size}:{st.st_mtime_ns}\n".encode("utf-8"))
         try:
@@ -66,6 +67,14 @@ def _file_sha256(path):
             return digest.hexdigest()
         except Exception:
             pass
+    if suffix == ".mbox" and st.st_size > FAST_ZIP_HASH_THRESHOLD:
+        digest = hashlib.sha256()
+        digest.update(f"mboxv1:{st.st_size}:{st.st_mtime_ns}\n".encode("utf-8"))
+        with path.open("rb") as stream:
+            digest.update(stream.read(1024 * 1024))
+            stream.seek(max(0, st.st_size - 1024 * 1024))
+            digest.update(stream.read(1024 * 1024))
+        return digest.hexdigest()
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
