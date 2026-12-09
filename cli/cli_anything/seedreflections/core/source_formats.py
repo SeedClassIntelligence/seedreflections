@@ -59,7 +59,7 @@ WORK_DOC_SUFFIXES = {".md", ".markdown", ".txt", ".rst", ".csv"}
 PROVIDER_SUFFIXES = {
     "aider": {".md"},
     "antigravity_docs": {".md"},
-    "exports": {".json", ".zip", ".html", ".ics", ".mbox"},
+    "exports": {".json", ".zip", ".html", ".ics", ".mbox", ".pdf", ".md"},
     "folder": CONVERSATION_SUFFIXES | WORK_DOC_SUFFIXES,
 }
 _SKIP_DIR_NAMES = {
@@ -223,7 +223,9 @@ def _zip_member_kind(member_name: str) -> str | None:
         return None
     if base in {"conversations.json", "chat.json", "chats.json", "prod-grok-backend.json"}:
         return "export_json"
-    if suffix == ".json" and any(k in low for k in ("conversation", "chatgpt", "claude", "grok", "perplexity", "deepseek")):
+    if suffix == ".json" and re.match(r"^conversations[-_]\d+\.json$", base):
+        return "export_json"
+    if suffix == ".json" and any(k in base for k in ("conversation", "chatgpt", "claude_export", "grok", "perplexity", "deepseek")) and not any(skip in low for skip in ("/.claude/", "/node_modules/", "/test", "/fixture", "settings.json", "package.json")):
         return "export_json"
     if "gemini" in low and suffix == ".json":
         return "takeout_gemini_json"
@@ -242,6 +244,9 @@ def _zip_member_kind(member_name: str) -> str | None:
 
 def _looks_like_ai_export_zip(path: Path) -> bool:
     """Inspect full ZIP central directory (never reads media payloads — <10ms even on 2GB Takeout ZIPs)."""
+    name_low = path.name.lower()
+    if name_low.startswith(("seedreflections-readable-library", "seedreflections-seedbridge", "seedreflections-capture", "seedreflections-browser-clipper")):
+        return False
     try:
         with zipfile.ZipFile(path) as zf:
             for name in zf.namelist():
@@ -262,6 +267,299 @@ def _looks_like_takeout_gemini_html(path: Path) -> bool:
     except OSError:
         return False
     return "content-cell" in head and ("Gemini" in head or "Prompted" in head)
+
+
+_AI_PDF_MAX_BYTES = 50 * 1024 * 1024
+_AI_MD_MAX_BYTES = 25 * 1024 * 1024
+_AI_PDF_DETECT_CACHE: dict[tuple[str, int, int], str | None] = {}
+_AI_PDF_RAW_HINTS = (
+    b"skia/pdf", b"chrome", b"chromium", b"mozilla", b"safari", b"firefox",
+    b"quartz pdfcontext", b"webkit", b"chatgpt", b"claude", b"gemini",
+    b"deepseek", b"perplexity", b"grok", b"seedreflections", b"take your curiosity",
+)
+_AI_PDF_PRINT_NOISE = (
+    re.compile(r"(?im)^\s*Take your curiosity further\s*$"),
+    re.compile(r"(?im)^\s*Scan to get the ChatGPT app\s*$"),
+    re.compile(r"(?im)^\s*\d+\s*/\s*\d+\s*$"),
+)
+
+
+def _detect_ai_chat_pdf_platform(path: Path) -> str | None:
+    """Return canonical AI platform if path is a browser-printed AI conversation PDF; otherwise None.
+    Fast-filters by PDF trailer/header bytes and inspects only the first 2 pages so unrelated PDFs are skipped in <1ms.
+    """
+    try:
+        st = path.stat()
+        if st.st_size < 512 or st.st_size > _AI_PDF_MAX_BYTES:
+            return None
+        cache_key = (str(path), st.st_mtime_ns, st.st_size)
+        if cache_key in _AI_PDF_DETECT_CACHE:
+            return _AI_PDF_DETECT_CACHE[cache_key]
+        # Fast <1ms byte pre-filter: browser-printed PDFs carry browser/AI markers in head or trailer metadata
+        if st.st_size > 128 * 1024:
+            with path.open("rb") as fh:
+                head_b = fh.read(4096)
+                fh.seek(max(0, st.st_size - 16384))
+                tail_b = fh.read(16384)
+            probe = (head_b + b"\n" + tail_b).lower()
+            if not any(h in probe for h in _AI_PDF_RAW_HINTS):
+                _AI_PDF_DETECT_CACHE[cache_key] = None
+                return None
+    except OSError:
+        return None
+    try:
+        import logging
+        logging.getLogger("pypdf").setLevel(logging.ERROR)
+        from pypdf import PdfReader
+    except Exception:
+        return None
+    try:
+        reader = PdfReader(str(path), strict=False)
+        if not reader.pages:
+            _AI_PDF_DETECT_CACHE[cache_key] = None
+            return None
+        samples = []
+        for idx in range(min(2, len(reader.pages))):
+            try:
+                samples.append((reader.pages[idx].extract_text() or "")[:2000])
+            except Exception:
+                continue
+        head = "\n".join(samples)
+    except Exception:
+        _AI_PDF_DETECT_CACHE[cache_key] = None
+        return None
+    low = head.lower()
+    detected: str | None = None
+    if ("take your curiosity further" in low and "scan to get the chatgpt app" in low) or "chatgpt.com/c/" in low or "chat.openai.com/c/" in low:
+        detected = "chatgpt"
+    elif "claude.ai/chat/" in low:
+        detected = "claude"
+    elif "gemini.google.com/app/" in low:
+        detected = "gemini"
+    elif "chat.deepseek.com/" in low:
+        detected = "deepseek"
+    elif "perplexity.ai/search/" in low:
+        detected = "perplexity"
+    elif "grok.com/c/" in low or "grok.com/chat/" in low:
+        detected = "grok"
+    else:
+        # SeedReflections Clean Print PDF ("Source: ChatGPT · 40 messages ...")
+        sr_match = re.search(r"source:\s*(chatgpt|claude|gemini|deepseek|perplexity|grok)\b", low)
+        if sr_match and ("captured:" in low or "messages" in low):
+            detected = sr_match.group(1)
+    _AI_PDF_DETECT_CACHE[cache_key] = detected
+    return detected
+
+
+def _detect_ai_chat_markdown_platform(path: Path) -> str | None:
+    """Return canonical AI platform if a Downloads .md file is a saved AI conversation transcript; otherwise None."""
+    try:
+        st = path.stat()
+        if st.st_size < 40 or st.st_size > _AI_MD_MAX_BYTES:
+            return None
+        with path.open("rb") as fh:
+            head = fh.read(8192).decode("utf-8-sig", errors="ignore")
+    except OSError:
+        return None
+    # 1) SeedReflections Capture .md header: "- **Source:** ChatGPT (https://chatgpt.com/c/...)"
+    src_m = re.search(r"(?im)^-\s+\*\*Source:\*\*\s*(ChatGPT|Claude|Gemini|DeepSeek|Perplexity|Grok)\b", head)
+    if src_m:
+        return src_m.group(1).lower()
+    # 2) Explicit multi-speaker Markdown chat transcript ("## You" + "## ChatGPT/Claude/Gemini/...")
+    has_you = bool(re.search(r"(?im)^#{1,3}\s+You\s*$", head))
+    ai_m = re.search(r"(?im)^#{1,3}\s+(ChatGPT|Claude|Gemini|DeepSeek|Perplexity|Grok|Assistant)\s*$", head)
+    if has_you and ai_m:
+        label = ai_m.group(1).lower()
+        return "generic" if label == "assistant" else label
+    return None
+
+
+def _parse_ai_chat_markdown(path: Path, root: Path) -> dict[str, Any] | None:
+    """Parse a captured AI conversation .md file (e.g. from SeedReflections Capture) into clean user/assistant turns."""
+    platform = _detect_ai_chat_markdown_platform(path)
+    if not platform:
+        return None
+    try:
+        text = path.read_text(encoding="utf-8-sig", errors="replace").replace("\r\n", "\n")
+    except OSError:
+        return None
+    relative = path.relative_to(root).as_posix()
+    title = ""
+    url = ""
+    source_id = ""
+    for line in text.splitlines()[:20]:
+        s = line.strip()
+        if not title and s.startswith("# "):
+            title = s[2:].strip()
+        if not url:
+            um = re.search(r"\((https?://[^)\s]+)\)", s)
+            if um:
+                url = um.group(1)
+                idm = re.search(r"/(?:c|chat|app|search|s)/([0-9a-zA-Z._-]{6,})", url)
+                if idm:
+                    source_id = idm.group(1)
+    if not title:
+        title = _humanize_doc_title(path, text)
+
+    role_map = {
+        "you": "user", "user": "user", "human": "user",
+        "chatgpt": "assistant", "claude": "assistant", "gemini": "assistant",
+        "deepseek": "assistant", "perplexity": "assistant", "grok": "assistant",
+        "assistant": "assistant", "model": "assistant",
+    }
+    messages: list[dict[str, Any]] = []
+    cur_role: str | None = None
+    buf: list[str] = []
+    in_fence = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            if cur_role is not None:
+                buf.append(line)
+            continue
+        if not in_fence:
+            hm = re.match(r"^#{1,3}\s+([A-Za-z][A-Za-z0-9 _-]{0,24})\s*$", stripped)
+            if hm and hm.group(1).strip().lower() in role_map:
+                if cur_role is not None:
+                    body = "\n".join(buf).strip()
+                    body = re.sub(r"\n---\s*$", "", body).strip()
+                    if body:
+                        messages.append({"id": f"md-{len(messages) + 1}", "role": cur_role, "content": body})
+                cur_role = role_map[hm.group(1).strip().lower()]
+                buf = []
+                continue
+            if stripped == "---" and cur_role is None:
+                continue
+        if cur_role is not None:
+            buf.append(line)
+    if cur_role is not None:
+        body = "\n".join(buf).strip()
+        body = re.sub(r"\n---\s*$", "", body).strip()
+        if body:
+            messages.append({"id": f"md-{len(messages) + 1}", "role": cur_role, "content": body})
+    if not messages:
+        return None
+    digest = hashlib.sha256(f"{platform}|{relative}|{len(messages)}|{messages[0]['content'][:80]}".encode("utf-8", errors="replace")).hexdigest()[:16]
+    rec_id = f"md-{platform}-{source_id}" if source_id else f"md-{platform}-{digest}"
+    mtime_iso = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
+    out: dict[str, Any] = {
+        "id": rec_id,
+        "title": title[:160],
+        "source_platform": platform,
+        "source_path": relative,
+        "created_at": mtime_iso,
+        "updated_at": mtime_iso,
+        "messages": messages,
+    }
+    if url:
+        out["url"] = url
+    return out
+
+
+def _parse_ai_chat_pdf(path: Path, root: Path) -> dict[str, Any] | None:
+    """Parse a browser-printed AI conversation PDF (e.g. ChatGPT MIKH.pdf) into structured, searchable archive messages."""
+    platform = _detect_ai_chat_pdf_platform(path)
+    if not platform:
+        return None
+    try:
+        from pypdf import PdfReader
+    except Exception:
+        return None
+    try:
+        reader = PdfReader(str(path))
+    except Exception:
+        return None
+    raw_pages: list[tuple[int, str]] = []
+    for idx, page in enumerate(reader.pages, 1):
+        try:
+            raw_pages.append((idx, page.extract_text() or ""))
+        except Exception:
+            raw_pages.append((idx, ""))
+    banner_hits = sum(1 for _, t in raw_pages if "Take your curiosity further" in t or "Scan to get the ChatGPT app" in t)
+    strip_chrome = banner_hits >= 2
+    cleaned_pages: list[str] = []
+    for idx, raw_t in raw_pages:
+        t = str(raw_t or "").replace("\r\n", "\n")
+        if strip_chrome:
+            for pat in _AI_PDF_PRINT_NOISE:
+                t = pat.sub("", t)
+        t = re.sub(r"\n{3,}", "\n\n", t).strip()
+        if t:
+            cleaned_pages.append(f"[Page {idx}]\n{t}")
+    if not cleaned_pages:
+        return None
+
+    full_text = "\n\n".join(cleaned_pages)
+    meta = reader.metadata or {}
+    meta_title = str(meta.get("/Title") or "").strip()
+    if meta_title.lower() in {"", "(anonymous)", "untitled", "chatgpt", "claude", "gemini"}:
+        title = path.stem.strip() or "AI Conversation PDF"
+    else:
+        title = meta_title
+
+    # Extract conversation URL/ID if present in the printed text
+    url = ""
+    source_id = ""
+    um = re.search(r"https?://(?:chatgpt\.com|chat\.openai\.com|claude\.ai|gemini\.google\.com|chat\.deepseek\.com|perplexity\.ai|grok\.com)/[^\s)]+", full_text[:4000], flags=re.I)
+    if um:
+        url = um.group(0).rstrip(".,;")
+        idm = re.search(r"/(?:c|chat|app|search|s)/([0-9a-zA-Z._-]{6,})", url)
+        if idm:
+            source_id = idm.group(1)
+
+    # Chunk cleanly into ~6,000-char readable segments with speaker-turn splitting where explicit markers exist
+    role_map = {"you": "user", "user": "user", "chatgpt": "assistant", "claude": "assistant", "gemini": "assistant", "deepseek": "assistant", "grok": "assistant", "assistant": "assistant"}
+    messages: list[dict[str, Any]] = []
+    cur_role = "assistant"
+    buf: list[str] = []
+    cur_len = 0
+    max_chunk = 6000
+    for line in full_text.splitlines():
+        s = line.strip()
+        low_s = s.lower()
+        # Handle both ChatGPT standalone speaker lines ("You" / "ChatGPT") and SeedReflections Clean Print ("YOU · #1" / "CHATGPT · #2")
+        sp_match = re.match(r"^(you|chatgpt|claude|gemini|deepseek|perplexity|grok|assistant)(?:\s*·\s*#\d+)?$", low_s)
+        if sp_match and sp_match.group(1) in role_map:
+            if buf:
+                body = "\n".join(buf).strip()
+                if body:
+                    messages.append({"id": f"pdf-{len(messages) + 1}", "role": cur_role, "content": body})
+                buf = []
+                cur_len = 0
+            cur_role = role_map[sp_match.group(1)]
+            continue
+        buf.append(line)
+        cur_len += len(line) + 1
+        if cur_len >= max_chunk and (not s or s.startswith("[Page ")):
+            body = "\n".join(buf).strip()
+            if body:
+                messages.append({"id": f"pdf-{len(messages) + 1}", "role": cur_role, "content": body})
+            buf = []
+            cur_len = 0
+    if buf:
+        body = "\n".join(buf).strip()
+        if body:
+            messages.append({"id": f"pdf-{len(messages) + 1}", "role": cur_role, "content": body})
+    if not messages:
+        return None
+
+    relative = path.relative_to(root).as_posix()
+    digest = hashlib.sha256(f"{platform}|pdf|{relative}|{len(reader.pages)}|{full_text[:200]}".encode("utf-8", errors="replace")).hexdigest()[:16]
+    rec_id = f"pdf-{platform}-{source_id}" if source_id else f"pdf-{platform}-{digest}"
+    mtime_iso = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
+    out: dict[str, Any] = {
+        "id": rec_id,
+        "title": title[:160],
+        "source_platform": platform,
+        "source_path": relative,
+        "created_at": mtime_iso,
+        "updated_at": mtime_iso,
+        "messages": messages,
+    }
+    if url:
+        out["url"] = url
+    return out
 
 
 def eligible_file(path: Path, provider: str) -> bool:
@@ -303,6 +601,10 @@ def eligible_file(path: Path, provider: str) -> bool:
         if suffix == ".mbox":
             low = str(path).replace("\\", "/").lower()
             return "takeout" in low or "mail" in low or "gmail" in low
+        if suffix == ".pdf":
+            return _detect_ai_chat_pdf_platform(path) is not None
+        if suffix == ".md":
+            return _detect_ai_chat_markdown_platform(path) is not None
         if suffix == "":
             low = str(path).replace("\\", "/").lower()
             if "google ai studio" in low:
@@ -1298,6 +1600,16 @@ def iter_conversations_from_file(path: Path, root: Path, provider: str):
         return
     if suffix == ".ics" and provider == "exports":
         yield from _iter_ics_calendar(path.read_bytes(), relative, title_hint=path.name)
+        return
+    if suffix == ".pdf" and provider == "exports":
+        conv = _parse_ai_chat_pdf(path, root)
+        if conv:
+            yield conv
+        return
+    if suffix == ".md" and provider == "exports":
+        conv = _parse_ai_chat_markdown(path, root)
+        if conv:
+            yield conv
         return
     if suffix == ".jsonl" or path.name.lower().endswith(".jsonl.zst"):
         conv = parse_jsonl_conversation(path, root, provider)

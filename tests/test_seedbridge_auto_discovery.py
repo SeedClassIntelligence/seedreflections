@@ -281,6 +281,59 @@ class SeedBridgeAutoDiscoveryTests(unittest.TestCase):
             after_disc = client.post("/api/v2/seedbridge/device/report", headers=dev_headers, json={"state": "idle"})
             self.assertEqual(after_disc.status_code, 401)
 
+    def test_exports_scanner_detects_printed_ai_pdfs_and_captured_markdown_only(self):
+        from tests.test_clipper_v2_and_long_docs import _make_text_pdf_bytes
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dl = Path(tmp) / "Downloads"
+            dl.mkdir(parents=True)
+
+            # 1) Printed ChatGPT PDF (like MIKH.pdf) -> MUST be detected & parsed as chatgpt
+            cgpt_pdf = dl / "MIKH.pdf"
+            cgpt_pdf.write_bytes(_make_text_pdf_bytes([
+                "Take your curiosity further\nScan to get the ChatGPT app",
+                "2 / 3\nMIKH\nYou\nWhat does OBI represent?\nTake your curiosity further\nScan to get the ChatGPT app",
+                "3 / 3\nChatGPT\nOBI is the Ontology for Biomedical Investigations.\nTake your curiosity further\nScan to get the ChatGPT app",
+            ]))
+
+            # 2) Captured AI Markdown from SeedReflections Capture -> MUST be detected & parsed as chatgpt
+            cgpt_md = dl / "mikh-capture.md"
+            cgpt_md.write_text(
+                "# MIKH\n\n"
+                "- **Source:** ChatGPT (https://chatgpt.com/c/6aaf4c35-9348-83e8-ad82-5c1c5b7265fe)\n"
+                "- **Messages:** 2 (14 words)\n\n"
+                "---\n\n## You\n\nExplain ACES RM lenses.\n\n"
+                "---\n\n## ChatGPT\n\nEach lens performs an investigative operation.\n",
+                encoding="utf-8",
+            )
+
+            # 3) Unrelated non-AI PDF & non-AI Markdown -> MUST be ignored (0 false positives)
+            other_pdf = dl / "Bylaws-Companion.pdf"
+            other_pdf.write_bytes(_make_text_pdf_bytes([
+                "Corporate Bylaws Companion\nArticle I: Name and Purpose\nSection 1.1 Registered Office.",
+            ]))
+            other_md = dl / "README.md"
+            other_md.write_text("# My Project\n\nRun `npm install` to get started.\n", encoding="utf-8")
+
+            found_files = source_formats.candidate_conversation_files(dl, "exports")
+            found_names = sorted(p.name for p in found_files)
+            self.assertEqual(found_names, ["MIKH.pdf", "mikh-capture.md"])
+
+            pdf_convs = source_formats.conversations_from_file(cgpt_pdf, dl, "exports")
+            self.assertEqual(len(pdf_convs), 1)
+            self.assertEqual(pdf_convs[0]["source_platform"], "chatgpt")
+            self.assertEqual(pdf_convs[0]["title"], "MIKH")
+            pdf_body = "\n".join(m["content"] for m in pdf_convs[0]["messages"])
+            self.assertIn("Ontology for Biomedical Investigations", pdf_body)
+            self.assertNotIn("Take your curiosity further", pdf_body)
+
+            md_convs = source_formats.conversations_from_file(cgpt_md, dl, "exports")
+            self.assertEqual(len(md_convs), 1)
+            self.assertEqual(md_convs[0]["source_platform"], "chatgpt")
+            self.assertEqual(md_convs[0]["id"], "md-chatgpt-6aaf4c35-9348-83e8-ad82-5c1c5b7265fe")
+            self.assertEqual(len(md_convs[0]["messages"]), 2)
+            self.assertEqual([m["role"] for m in md_convs[0]["messages"]], ["user", "assistant"])
+
 
 if __name__ == "__main__":
     unittest.main()

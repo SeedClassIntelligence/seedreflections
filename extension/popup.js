@@ -394,18 +394,18 @@
   if ($('print-page')) $('print-page').addEventListener('click', printCurrentTabPage);
   if ($('print-page-local')) $('print-page-local').addEventListener('click', printCurrentTabPage);
 
-  if ($('print-md')) {
-    $('print-md').addEventListener('click', async function () {
-      if (!captured) return;
-      setError('');
-      try {
-        await store().set({ printCapture: captured });
-        chrome.tabs.create({ url: chrome.runtime.getURL('print.html') });
-      } catch (e) {
-        setError('Could not open clean print view.');
-      }
-    });
+  async function openPreviewTab(mode) {
+    if (!captured) return;
+    setError('');
+    try {
+      await store().set({ printCapture: captured });
+      chrome.tabs.create({ url: chrome.runtime.getURL('print.html?mode=' + encodeURIComponent(mode)) });
+    } catch (e) {
+      setError('Could not open preview tab.');
+    }
   }
+  if ($('open-md')) $('open-md').addEventListener('click', function () { openPreviewTab('markdown'); });
+  if ($('print-md')) $('print-md').addEventListener('click', function () { openPreviewTab('print'); });
 
   $('copy-md').addEventListener('click', async function () {
     if (!captured) return;

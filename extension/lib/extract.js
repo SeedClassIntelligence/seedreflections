@@ -1226,7 +1226,7 @@
       } catch (e) {}
     }
     var report = {
-      version: '0.5.3',
+      version: '0.5.4',
       host: loc.hostname,
       pathShape: pathShape,
       supported: !!site,
