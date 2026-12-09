@@ -2536,6 +2536,14 @@ body {
       <select id="archive-map-platform" onchange="archiveMapPage=1;renderArchiveMap()" aria-label="Filter conversations by platform" style="background:var(--bg-elevated);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:7px 10px;font-size:12.5px">
         <option value="">All sources</option>
       </select>
+      <select id="archive-map-sort" onchange="archiveMapPage=1;loadArchiveThreads(archiveConversationQuery,false)" aria-label="Sort conversations" style="background:var(--bg-elevated);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:7px 10px;font-size:12.5px">
+        <option value="newest">Sort: Newest</option>
+        <option value="title_asc">Sort: A → Z</option>
+        <option value="title_desc">Sort: Z → A</option>
+        <option value="oldest">Sort: Oldest</option>
+        <option value="platform">Sort: Platform</option>
+      </select>
+      <button class="btn btn-ghost" id="clean-titles-btn" onclick="cleanArchiveTitles()" title="Replace boilerplate or clipped filenames with clean readable titles">Clean titles</button>
       <button class="btn btn-ghost" id="map-entire-archive-btn" onclick="mapEntireArchive()">Map entire archive</button>
       <button class="btn btn-ghost" onclick="downloadReadableLibrary('zip')" title="Download an offline, searchable HTML &amp; Markdown copy of your conversations">Download readable (.zip)</button>
       <button class="btn btn-primary" onclick="switchDashTab('intake')">＋ Add history</button>
@@ -6085,7 +6093,9 @@ async function signSeed(seedId) {
 async function loadArchiveThreads(query, append) {
   try {
     query = query || ''; var offset = append ? uploadedConversations.length : 0;
-    var suffix = '?limit=500&offset=' + offset + (query ? ('&q=' + encodeURIComponent(query)) : '');
+    var sortSel = document.getElementById('archive-map-sort');
+    var sortVal = (sortSel && sortSel.value) ? sortSel.value : 'newest';
+    var suffix = '?limit=500&offset=' + offset + '&sort=' + encodeURIComponent(sortVal) + (query ? ('&q=' + encodeURIComponent(query)) : '');
     var response = await productFetch('/archive/conversations' + suffix);
     var data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Archive unavailable');
@@ -6100,6 +6110,26 @@ async function loadArchiveThreads(query, append) {
     renderPlatforms();
   } catch (error) {
     console.warn('Persistent archive could not be loaded:', error);
+  }
+}
+
+async function cleanArchiveTitles() {
+  var btn = document.getElementById('clean-titles-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Cleaning…'; }
+  try {
+    var response = await productFetch('/archive/conversations/clean-titles', { method: 'POST' });
+    var data = await response.json();
+    if (!response.ok) throw new Error(data.detail || data.error || 'Title cleanup failed');
+    var cleaned = Number(data.cleaned || 0);
+    showToast(cleaned > 0 ? ('Cleaned ' + cleaned.toLocaleString() + ' noisy conversation title' + (cleaned === 1 ? '' : 's') + '.') : 'All conversation titles already look clean.');
+    await loadArchiveThreads(archiveConversationQuery, false);
+    if (window.__seedWorkspaceBridge && window.__seedWorkspaceBridge.reloadSources) {
+      window.__seedWorkspaceBridge.reloadSources();
+    }
+  } catch (error) {
+    showToast('Could not clean titles: ' + (error.message || 'error'));
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Clean titles'; }
   }
 }
 
@@ -6132,9 +6162,26 @@ function renderArchiveMap() {
     platSel.value = plats.indexOf(prevVal) >= 0 ? prevVal : '';
   }
   var activePlatform = platSel ? platSel.value : '';
-  var filtered = activePlatform
+  var sortSel = document.getElementById('archive-map-sort');
+  var sortMode = sortSel ? sortSel.value : 'newest';
+  var filtered = (activePlatform
     ? uploadedConversations.filter(function(c) { return String(c.platform || c.source_provider || 'archive').toLowerCase() === activePlatform; })
-    : uploadedConversations;
+    : uploadedConversations.slice());
+  filtered.sort(function(a, b) {
+    var ta = String(a.title || '').toLowerCase();
+    var tb = String(b.title || '').toLowerCase();
+    var da = String(a.updated_at || a.created_at || '');
+    var db = String(b.updated_at || b.created_at || '');
+    if (sortMode === 'title_asc') return ta.localeCompare(tb);
+    if (sortMode === 'title_desc') return tb.localeCompare(ta);
+    if (sortMode === 'oldest') return da.localeCompare(db);
+    if (sortMode === 'platform') {
+      var pa = String(a.platform || a.source_provider || '').toLowerCase();
+      var pb = String(b.platform || b.source_provider || '').toLowerCase();
+      return pa.localeCompare(pb) || ta.localeCompare(tb);
+    }
+    return db.localeCompare(da);
+  });
 
   var totalPages = Math.max(1, Math.ceil(filtered.length / ARCHIVE_PAGE_SIZE));
   if (archiveMapPage > totalPages) archiveMapPage = totalPages;
@@ -8900,13 +8947,13 @@ async function mountAgentWorkspaceIfAvailable() {
       var link = document.createElement('link');
       link.id = 'seed-agent-workspace-css';
       link.rel = 'stylesheet';
-      link.href = '/assets/agent-workspace.css?v=20261209-03';
+      link.href = '/assets/agent-workspace.css?v=20261209-04';
       document.head.appendChild(link);
     }
     await new Promise(function(resolve, reject) {
       if (window.SeedAgentWorkspace) { resolve(); return; }
       var script = document.createElement('script');
-      script.src = '/assets/agent-workspace.js?v=20261209-03';
+      script.src = '/assets/agent-workspace.js?v=20261209-04';
       script.onload = resolve;
       script.onerror = reject;
       document.body.appendChild(script);

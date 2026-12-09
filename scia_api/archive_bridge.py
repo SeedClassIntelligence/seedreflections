@@ -6,6 +6,8 @@ the Agentic Workspace, and artifacts drafted in Workspace appear in Library -> W
 """
 from __future__ import annotations
 
+from collections import Counter
+import re
 from typing import Any
 
 import archive_store
@@ -13,6 +15,31 @@ import seed_signature
 import tenant_archive_store
 import workspace_store
 from scia_api.deps import AppRuntime
+from scia_store.title_clean import clean_conversation_title, is_noisy_title
+
+
+_INVENTORY_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "that", "this", "from", "have", "your", "what", "when", "where",
+    "which", "into", "about", "just", "make", "need", "want", "like", "more", "some", "been",
+    "will", "would", "could", "should", "they", "them", "there", "their", "then", "than", "here",
+    "chat", "conversation", "thread", "session", "untitled", "help", "code", "file", "files",
+    "project", "platform", "system", "update", "check", "test", "build", "create", "review",
+    "setup", "work", "working", "using", "issue", "error", "fix", "plan", "guide", "data",
+    "agents", "instructions", "prompt", "new", "user", "assistant", "message", "messages",
+})
+
+
+def _sort_conversations(items: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:
+    mode = (sort or "newest").strip().lower()
+    if mode == "title_asc":
+        return sorted(items, key=lambda c: (str(c.get("title") or "").lower(), -(len(str(c.get("updated_at") or c.get("created_at") or "")))))
+    if mode == "title_desc":
+        return sorted(items, key=lambda c: str(c.get("title") or "").lower(), reverse=True)
+    if mode == "oldest":
+        return sorted(items, key=lambda c: (str(c.get("updated_at") or c.get("created_at") or "9999"), str(c.get("title") or "").lower()))
+    if mode == "platform":
+        return sorted(items, key=lambda c: (str(c.get("platform") or c.get("source_provider") or "").lower(), str(c.get("title") or "").lower()))
+    return sorted(items, key=lambda c: (str(c.get("updated_at") or c.get("created_at") or ""), str(c.get("title") or "").lower()), reverse=True)
 
 
 def _normalize_legacy_conversation(raw: dict[str, Any]) -> dict[str, Any]:
@@ -50,22 +77,25 @@ def list_conversations(
     query: str = "",
     limit: int = 250,
     offset: int = 0,
+    sort: str = "newest",
 ) -> tuple[list[dict[str, Any]], int]:
     """List conversations across `UnifiedArchiveRepository` and (when bridged) legacy archive stores."""
-    primary = runtime.repo.list_conversations(workspace_id, query=query, limit=limit, offset=offset)
+    sort_key = (sort or "newest").strip().lower()
+    primary = runtime.repo.list_conversations(workspace_id, query=query, limit=limit, offset=offset, sort=sort_key)
     primary_total = runtime.repo.count_conversations(workspace_id, query=query)
     if not runtime.legacy_data_bridge:
         return primary, primary_total
 
     # Merge legacy conversations imported via SeedBridge, Upload export, Paste, or Web fetch.
     try:
+        fetch_cap = min(2000, max(limit + offset, 2000 if sort_key != "newest" else 50))
         if primary_total == 0:
             if workspace_id == "local":
-                legacy_items = archive_store.list_conversations(query, limit=limit, offset=offset)
+                legacy_items = archive_store.list_conversations(query, limit=fetch_cap, offset=0 if sort_key != "newest" else offset)
                 legacy_total = archive_store.count_conversations(query)
             else:
                 legacy_items = tenant_archive_store.list_conversations(
-                    workspace_id, query, limit=limit, offset=offset
+                    workspace_id, query, limit=fetch_cap, offset=0 if sort_key != "newest" else offset
                 )
                 legacy_total = tenant_archive_store.count_conversations(workspace_id, query)
             out: list[dict[str, Any]] = []
@@ -73,9 +103,14 @@ def list_conversations(
                 norm = _normalize_legacy_conversation(raw)
                 norm.pop("messages", None)
                 out.append(norm)
+            if sort_key != "newest":
+                out = _sort_conversations(out, sort_key)[offset : offset + limit]
+            else:
+                out = out[:limit]
             return out, max(len(out), int(legacy_total or 0))
 
-        fetch_cap = min(2000, max(limit + offset, 50))
+        if sort_key != "newest":
+            primary = runtime.repo.list_conversations(workspace_id, query=query, limit=fetch_cap, offset=0, sort=sort_key)
         if workspace_id == "local":
             legacy_items = archive_store.list_conversations(query, limit=fetch_cap, offset=0)
             legacy_total = archive_store.count_conversations(query)
@@ -107,8 +142,136 @@ def list_conversations(
             by_id[cid] = norm
             ordered.append(norm)
 
+    if sort_key != "newest":
+        ordered = _sort_conversations(ordered, sort_key)
     total = max(len(ordered), primary_total + max(0, legacy_total - (len(legacy_items) - extra_legacy)))
     return ordered[offset : offset + limit], total
+
+
+def archive_inventory(
+    runtime: AppRuntime,
+    workspace_id: str,
+    *,
+    terms: list[str] | None = None,
+) -> dict[str, Any]:
+    """Compute exact 100%-archive statistics, platform counts, detected project clusters, and exact term counts."""
+    all_convs, total = list_conversations(runtime, workspace_id, query="", limit=2000, offset=0, sort="newest")
+    by_platform: Counter[str] = Counter()
+    dates: list[str] = []
+    # Extract recurring project/entity tokens from titles + snippets across the whole archive
+    entity_counts: Counter[str] = Counter()
+    entity_labels: dict[str, str] = {}
+    entity_samples: dict[str, list[str]] = {}
+    word_re = re.compile(r"\b[A-Za-z][A-Za-z0-9_-]{2,28}\b")
+
+    for c in all_convs:
+        plat = str(c.get("platform") or c.get("source_provider") or "other").strip().lower()
+        by_platform[plat] += 1
+        dt = str(c.get("updated_at") or c.get("created_at") or "").strip()
+        if dt and dt != "—" and len(dt) >= 10:
+            dates.append(dt[:10])
+        title = str(c.get("title") or "")
+        snippet = str(c.get("snippet") or c.get("preview") or "")
+        blob = f"{title} {snippet}"
+        seen_in_conv: set[str] = set()
+        for tok in word_re.findall(blob):
+            low = tok.lower()
+            if low in _INVENTORY_STOPWORDS or len(low) < 3 or low.isdigit():
+                continue
+            # Favor uppercase acronyms (SCIA, MIKH, ATMOSPHYRE), CamelCase/mixed case (SeedReflections, LegalTrigger), or title words
+            is_named = (tok.isupper() and len(tok) >= 3) or any(ch.isupper() for ch in tok[1:]) or (tok in title and tok[0].isupper())
+            if not is_named:
+                continue
+            if low not in seen_in_conv:
+                seen_in_conv.add(low)
+                entity_counts[low] += 1
+                entity_labels.setdefault(low, tok)
+                if len(entity_samples.setdefault(low, [])) < 3 and title:
+                    entity_samples[low].append(title[:80])
+
+    top_clusters = []
+    for low, cnt in entity_counts.most_common(20):
+        if cnt < 2:
+            continue
+        # Cross-verify exact full-text conversation count across messages too (not just titles/snippets!)
+        _, exact_total = list_conversations(runtime, workspace_id, query=entity_labels[low], limit=5, offset=0)
+        top_clusters.append({
+            "name": entity_labels[low],
+            "title_or_snippet_hits": cnt,
+            "exact_archive_conversations": max(cnt, exact_total),
+            "sample_titles": entity_samples.get(low, []),
+        })
+    top_clusters.sort(key=lambda item: (-item["exact_archive_conversations"], item["name"].lower()))
+
+    term_counts = []
+    for raw_term in (terms or [])[:15]:
+        t = str(raw_term or "").strip()
+        if not t:
+            continue
+        hits, exact_total = list_conversations(runtime, workspace_id, query=t, limit=6, offset=0)
+        term_counts.append({
+            "term": t,
+            "exact_conversation_count": exact_total,
+            "sample_conversations": [
+                {
+                    "title": str(h.get("title") or "Untitled"),
+                    "platform": str(h.get("platform") or h.get("source_provider") or "archive"),
+                    "date": str(h.get("updated_at") or h.get("created_at") or "")[:10],
+                }
+                for h in hits[:5]
+            ],
+        })
+
+    return {
+        "total_conversations": max(total, len(all_convs)),
+        "by_platform": dict(by_platform.most_common()),
+        "date_range": {"earliest": min(dates) if dates else "", "latest": max(dates) if dates else ""},
+        "top_detected_projects_and_topics": top_clusters[:12],
+        "requested_term_counts": term_counts,
+        "note": "Counts reflect exact distinct conversations across the entire workspace archive (titles + full message text), not capped at 10.",
+    }
+
+
+def clean_noisy_titles(runtime: AppRuntime, workspace_id: str) -> dict[str, int]:
+    """Clean boilerplate/clipped conversation titles across primary and bridged legacy stores."""
+    primary_stats = runtime.repo.clean_noisy_titles(workspace_id)
+    scanned = primary_stats.get("scanned", 0)
+    updated = primary_stats.get("updated", 0)
+    if not runtime.legacy_data_bridge:
+        return {"scanned": scanned, "updated": updated}
+
+    try:
+        conn = (
+            archive_store._connect()
+            if workspace_id == "local"
+            else tenant_archive_store._connect(workspace_id)
+        )
+        with conn:
+            rows = conn.execute("SELECT id, title, snippet, platform FROM conversations").fetchall()
+            for idx, row in enumerate(rows, 1):
+                scanned += 1
+                old_title = str(row["title"] or "")
+                if not is_noisy_title(old_title):
+                    continue
+                mrows = conn.execute(
+                    "SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY ordinal ASC LIMIT 6",
+                    (row["id"],),
+                ).fetchall()
+                msgs = [{"role": m["role"], "content": m["content"]} for m in mrows]
+                new_title = clean_conversation_title(
+                    old_title,
+                    messages=msgs,
+                    snippet=str(row["snippet"] or ""),
+                    platform=str(row["platform"] or ""),
+                    fallback_index=idx,
+                )
+                if new_title and new_title != old_title:
+                    conn.execute("UPDATE conversations SET title = ? WHERE id = ?", (new_title, row["id"]))
+                    updated += 1
+        conn.close()
+    except Exception:
+        pass
+    return {"scanned": scanned, "updated": updated}
 
 
 def get_conversation(

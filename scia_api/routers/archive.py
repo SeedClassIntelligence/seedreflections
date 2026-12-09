@@ -37,19 +37,31 @@ def list_conversations(
     q: str = Query(default="", max_length=300),
     limit: int = Query(default=250, ge=1, le=2000),
     offset: int = Query(default=0, ge=0),
+    sort: str = Query(default="newest", pattern="^(newest|oldest|title_asc|title_desc|platform)$"),
     session: SessionContext = Depends(require_authenticated),
     runtime: AppRuntime = Depends(get_runtime),
 ):
     items, total = archive_bridge.list_conversations(
-        runtime, session.workspace_id, query=q, limit=limit, offset=offset
+        runtime, session.workspace_id, query=q, limit=limit, offset=offset, sort=sort
     )
     return {
         "conversations": items,
         "total": total,
         "limit": limit,
         "offset": offset,
+        "sort": sort,
         "has_more": (offset + len(items)) < total,
     }
+
+
+@router.post("/conversations/clean-titles")
+def clean_conversation_titles(
+    session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Retroactively normalize boilerplate or clipped conversation titles in the caller's workspace."""
+    stats = archive_bridge.clean_noisy_titles(runtime, session.workspace_id)
+    return {"cleaned": True, **stats}
 
 
 def _stream_and_cleanup_file(path: Path, chunk_size: int = 256 * 1024):

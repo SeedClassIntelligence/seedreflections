@@ -62,6 +62,7 @@ class GatewayEvent:
     completion_tokens: int = 0
     cost_usd: float = 0.0
     call_id: str = ""
+    model: str = ""
 
 
 @dataclass(frozen=True)
@@ -538,16 +539,20 @@ class ModelGatewayV2:
             if fb_model and fb_model != route.model
         ]
         active_route = route
+        actual_model = route.model
         emitted_any = False
         try:
             for idx, cand in enumerate(candidate_routes):
                 active_route = cand
+                actual_model = cand.model
                 try:
                     stream = self._transport_fn(cand, messages, tools) if self._transport_fn else self._http_stream(cand, messages, tools)
                     for event in stream:
                         if event.kind == "done":
                             prompt_tokens = event.prompt_tokens
                             completion_tokens = event.completion_tokens
+                            if event.model:
+                                actual_model = event.model
                             continue
                         emitted_any = True
                         yield event
@@ -572,6 +577,7 @@ class ModelGatewayV2:
             completion_tokens=completion_tokens,
             cost_usd=final_cost,
             call_id=call_id,
+            model=actual_model or active_route.model,
         )
 
     def _http_stream(
@@ -584,6 +590,7 @@ class ModelGatewayV2:
         provider = (route.provider or "ollama").lower()
         prompt_tokens = 0
         completion_tokens = 0
+        responded_model = route.model
         pending_tool_calls: dict[int, dict[str, str]] = {}
 
         try:
@@ -597,6 +604,8 @@ class ModelGatewayV2:
                             continue
                         if provider == "ollama":
                             chunk = json.loads(line)
+                            if chunk.get("model"):
+                                responded_model = str(chunk["model"])
                             msg = chunk.get("message") or {}
                             if msg.get("content"):
                                 yield GatewayEvent(kind="delta", text=str(msg["content"]))
@@ -621,7 +630,10 @@ class ModelGatewayV2:
                         if provider == "anthropic":
                             ctype = chunk.get("type")
                             if ctype == "message_start":
-                                usage = (chunk.get("message") or {}).get("usage") or {}
+                                msg_obj = chunk.get("message") or {}
+                                if msg_obj.get("model"):
+                                    responded_model = str(msg_obj["model"])
+                                usage = msg_obj.get("usage") or {}
                                 prompt_tokens = int(usage.get("input_tokens") or 0)
                             elif ctype == "content_block_start":
                                 block = chunk.get("content_block") or {}
@@ -640,6 +652,8 @@ class ModelGatewayV2:
                                 usage = chunk.get("usage") or {}
                                 completion_tokens = int(usage.get("output_tokens") or completion_tokens)
                         elif provider in {"gemini", "google"}:
+                            if chunk.get("modelVersion"):
+                                responded_model = str(chunk["modelVersion"])
                             for cand in chunk.get("candidates") or []:
                                 for part in (cand.get("content") or {}).get("parts") or []:
                                     if part.get("text"):
@@ -652,7 +666,9 @@ class ModelGatewayV2:
                                 prompt_tokens = int(usage.get("promptTokenCount") or prompt_tokens)
                                 completion_tokens = int(usage.get("candidatesTokenCount") or completion_tokens)
                         else:
-                            # OpenAI / OpenAI-compatible
+                            # OpenAI / OpenAI-compatible (including OpenRouter — returns actual served model)
+                            if chunk.get("model"):
+                                responded_model = str(chunk["model"])
                             for choice in chunk.get("choices") or []:
                                 delta = choice.get("delta") or {}
                                 if delta.get("content"):
@@ -690,4 +706,9 @@ class ModelGatewayV2:
                 kind="tool_call",
                 tool_call=ToolCall(id=slot["id"], name=slot["name"], arguments=parsed if isinstance(parsed, dict) else {}),
             )
-        yield GatewayEvent(kind="done", prompt_tokens=prompt_tokens, completion_tokens=completion_tokens)
+        yield GatewayEvent(
+            kind="done",
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            model=responded_model,
+        )

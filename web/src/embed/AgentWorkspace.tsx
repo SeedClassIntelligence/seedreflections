@@ -176,6 +176,7 @@ interface StepItem {
 interface ToolTraceItem {
   id?: string;
   tool: string;
+  label?: string;
   args: Record<string, unknown>;
   ok?: boolean;
   summary?: string;
@@ -246,9 +247,39 @@ interface ThreadTurn {
   proposals?: ProposalRecord[];
   files?: GeneratedFileRecord[];
   memories?: MemoryNoteRecord[];
-  usage?: { prompt_tokens: number; completion_tokens: number; cost_usd: number };
+  usage?: {
+    prompt_tokens: number;
+    completion_tokens: number;
+    cost_usd: number;
+    provider?: string;
+    model?: string;
+    lane_label?: string;
+    zdr?: boolean;
+  };
   error?: string;
   streaming?: boolean;
+}
+
+const KNOWN_MODEL_LABELS: Record<string, string> = {
+  "google/gemini-4-neon": "Gemini 4 Neon",
+  "google/gemini-4-hydrogen": "Gemini 4 Hydrogen",
+  "anthropic/claude-sonnet-5.5": "Claude Sonnet 5.5",
+  "openai/gpt-5.3-codex": "GPT-5.3 Codex",
+  "openai/gpt-5.1-codex-mini": "GPT-5.1 Codex Mini",
+  "openai/gpt-5.6-luna": "GPT-5.6 Luna",
+  "z-ai/glm-5.4": "GLM-5.4",
+  "z-ai/glm-5.3-flash": "GLM-5.3 Flash",
+  "deepseek/deepseek-v4-pro": "DeepSeek V4 Pro",
+  "deepseek/deepseek-v4.1-flash": "DeepSeek V4.1 Flash",
+  "qwen/qwen4-35b-a3b": "Qwen 4 35B A3B",
+};
+
+function formatAttributionModel(modelId?: string): string {
+  const raw = (modelId || "").trim();
+  if (!raw) return "";
+  if (KNOWN_MODEL_LABELS[raw]) return KNOWN_MODEL_LABELS[raw];
+  const base = raw.includes("/") ? raw.split("/").slice(1).join("/") : raw;
+  return base;
 }
 
 interface SessionSummary {
@@ -593,6 +624,8 @@ export const AgentWorkspace: React.FC<{
   const [recentArtifacts, setRecentArtifacts] = useState<ArtifactRecord[]>([]);
   const [recentFilter, setRecentFilter] = useState<RecentFilter>("all");
   const [libraryQuery, setLibraryQuery] = useState("");
+  const [librarySort, setLibrarySort] = useState<"newest" | "title_asc" | "title_desc" | "oldest" | "platform">("newest");
+  const [cleaningTitles, setCleaningTitles] = useState(false);
   const [libraryPage, setLibraryPage] = useState(0);
   const [librarySearching, setLibrarySearching] = useState(false);
   const [importBanner, setImportBanner] = useState<{
@@ -728,13 +761,14 @@ export const AgentWorkspace: React.FC<{
 
   const LIBRARY_PAGE_SIZE = 12;
 
-  const loadSourcesAndArtifacts = useCallback(async (searchQuery: string = "", page: number = 0) => {
+  const loadSourcesAndArtifacts = useCallback(async (searchQuery: string = "", page: number = 0, sortOrder: string = "newest") => {
     const trimmed = searchQuery.trim();
     const safePage = Math.max(0, page);
     const offset = safePage * LIBRARY_PAGE_SIZE;
     if (trimmed || safePage > 0) setLibrarySearching(true);
     try {
-      const convUrl = `/api/v2/conversations?limit=${LIBRARY_PAGE_SIZE}&offset=${offset}${trimmed ? `&q=${encodeURIComponent(trimmed)}` : ""}`;
+      const sortParam = sortOrder && sortOrder !== "newest" ? `&sort=${encodeURIComponent(sortOrder)}` : "";
+      const convUrl = `/api/v2/conversations?limit=${LIBRARY_PAGE_SIZE}&offset=${offset}${sortParam}${trimmed ? `&q=${encodeURIComponent(trimmed)}` : ""}`;
       const candUrl = `/api/v2/candidates?status=pending&limit=${LIBRARY_PAGE_SIZE}&offset=${offset}&sort=newest${trimmed ? `&q=${encodeURIComponent(trimmed)}` : ""}`;
       const [convRes, artRes, candRes] = await Promise.allSettled([
         apiJson<{
@@ -798,10 +832,36 @@ export const AgentWorkspace: React.FC<{
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void loadSourcesAndArtifacts(libraryQuery, libraryPage);
+      void loadSourcesAndArtifacts(libraryQuery, libraryPage, librarySort);
     }, libraryQuery.trim() ? 240 : 0);
     return () => window.clearTimeout(timer);
-  }, [libraryQuery, libraryPage, loadSourcesAndArtifacts]);
+  }, [libraryQuery, libraryPage, librarySort, loadSourcesAndArtifacts]);
+
+  const cleanNoisyLibraryTitles = async () => {
+    if (cleaningTitles) return;
+    setCleaningTitles(true);
+    try {
+      const res = await apiJson<{ cleaned?: number; scanned?: number }>("/api/v2/conversations/clean-titles", {
+        method: "POST",
+      });
+      const n = Number(res.cleaned || 0);
+      setImportBanner({
+        state: "done",
+        title: n > 0 ? `Cleaned ${n.toLocaleString()} noisy conversation title${n === 1 ? "" : "s"}` : "All conversation titles already look clean",
+        detail: "Library titles updated across your imported archive.",
+      });
+      await loadSourcesAndArtifacts(libraryQuery, libraryPage, librarySort);
+      callbacks?.onSourcesImported?.();
+    } catch (err) {
+      setImportBanner({
+        state: "error",
+        title: "Could not clean titles",
+        detail: (err as Error).message || "Try again in a moment.",
+      });
+    } finally {
+      setCleaningTitles(false);
+    }
+  };
 
   const loadSessions = useCallback(async () => {
     try {
@@ -1105,7 +1165,7 @@ export const AgentWorkspace: React.FC<{
           content: string;
           tool_trace?: ToolTraceItem[];
           cited_sources?: CitedSource[];
-          usage?: { prompt_tokens: number; completion_tokens: number; cost_usd: number };
+          usage?: ThreadTurn["usage"];
         }>;
         proposals?: ProposalRecord[];
       }>(`/api/v2/work/sessions/${encodeURIComponent(sid)}`);
@@ -1857,10 +1917,13 @@ export const AgentWorkspace: React.FC<{
           });
         } else if (eventName === "delta" && typeof payload.text === "string") {
           patchAssistant((t) => ({ ...t, content: t.content + payload.text }));
+        } else if (eventName === "reset_draft") {
+          patchAssistant((t) => ({ ...t, content: "" }));
         } else if (eventName === "tool_call") {
           const item: ToolTraceItem = {
             id: String(payload.id || ""),
             tool: String(payload.tool || "tool"),
+            label: typeof payload.label === "string" && payload.label ? payload.label : undefined,
             args: (payload.args as Record<string, unknown>) || {},
           };
           patchAssistant((t) => ({ ...t, tools: [...(t.tools || []), item] }));
@@ -1869,7 +1932,12 @@ export const AgentWorkspace: React.FC<{
             ...t,
             tools: (t.tools || []).map((item) =>
               item.id === payload.id || (!item.id && item.tool === payload.tool)
-                ? { ...item, ok: Boolean(payload.ok), summary: String(payload.summary || "") }
+                ? {
+                    ...item,
+                    ok: Boolean(payload.ok),
+                    label: typeof payload.label === "string" && payload.label ? payload.label : item.label,
+                    summary: String(payload.summary || ""),
+                  }
                 : item
             ),
           }));
@@ -1899,6 +1967,27 @@ export const AgentWorkspace: React.FC<{
           if (typeof payload.title === "string" && payload.title.trim()) {
             setSessionTitle(payload.title.trim());
           }
+          const rawUsage = (payload.usage as ThreadTurn["usage"]) || undefined;
+          const routingMeta = (payload.routing as { provider?: string; model?: string; lane_label?: string; zdr?: boolean } | undefined) || undefined;
+          const mergedUsage: ThreadTurn["usage"] = rawUsage
+            ? {
+                ...rawUsage,
+                provider: rawUsage.provider || routingMeta?.provider,
+                model: rawUsage.model || routingMeta?.model,
+                lane_label: rawUsage.lane_label || routingMeta?.lane_label,
+                zdr: rawUsage.zdr ?? routingMeta?.zdr,
+              }
+            : routingMeta?.model
+              ? {
+                  prompt_tokens: 0,
+                  completion_tokens: 0,
+                  cost_usd: 0,
+                  provider: routingMeta.provider,
+                  model: routingMeta.model,
+                  lane_label: routingMeta.lane_label,
+                  zdr: routingMeta.zdr,
+                }
+              : undefined;
           patchAssistant((t) => ({
             ...t,
             streaming: false,
@@ -1912,7 +2001,7 @@ export const AgentWorkspace: React.FC<{
             memories: Array.isArray(payload.memories) && (payload.memories as MemoryNoteRecord[]).length > 0
               ? (payload.memories as MemoryNoteRecord[])
               : t.memories,
-            usage: payload.usage as ThreadTurn["usage"],
+            usage: mergedUsage,
           }));
           void loadSessions();
         } else if (eventName === "error") {
@@ -3567,6 +3656,33 @@ export const AgentWorkspace: React.FC<{
                         </button>
                       )}
                     </div>
+                    <select
+                      className="aw-pill-btn"
+                      aria-label="Sort Library conversations"
+                      value={librarySort}
+                      onChange={(e) => {
+                        setLibraryPage(0);
+                        setLibrarySort(e.target.value as "newest" | "title_asc" | "title_desc" | "oldest" | "platform");
+                      }}
+                      style={{ paddingRight: 10 }}
+                    >
+                      <option value="newest">Newest</option>
+                      <option value="title_asc">A → Z</option>
+                      <option value="title_desc">Z → A</option>
+                      <option value="oldest">Oldest</option>
+                      <option value="platform">Platform</option>
+                    </select>
+                    {totalConversations > 0 && (
+                      <button
+                        type="button"
+                        className="aw-pill-btn"
+                        disabled={cleaningTitles}
+                        onClick={() => void cleanNoisyLibraryTitles()}
+                        title="Replace noisy or clipped filenames with clean readable titles"
+                      >
+                        {cleaningTitles ? "Cleaning…" : "Clean titles"}
+                      </button>
+                    )}
                     {pendingSeedCount > 0 && callbacks?.onOpenReview && (
                       <button
                         type="button"
@@ -3737,8 +3853,26 @@ export const AgentWorkspace: React.FC<{
                     </div>
                   ) : (
                     <div key={turn.id} className="aw-turn aw-turn-assistant">
-                      <div className="aw-assistant-header">
-                        <span className="aw-assistant-badge">SeedReflections Agent</span>
+                      <div className="aw-assistant-header" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <span className="aw-assistant-badge">SeedReflections</span>
+                        {turn.usage?.model && (
+                          <span
+                            title={`Answered by ${turn.usage.model}${turn.usage.provider ? ` via ${turn.usage.provider}` : ""}`}
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 500,
+                              padding: "2px 8px",
+                              borderRadius: 999,
+                              border: "1px solid var(--aw-border)",
+                              background: "var(--aw-bg-subtle, rgba(22,121,75,0.08))",
+                              color: "var(--aw-text-secondary)",
+                            }}
+                          >
+                            {formatAttributionModel(turn.usage.model)}
+                            {turn.usage.lane_label ? ` · ${turn.usage.lane_label}` : ""}
+                            {turn.usage.zdr ? " · ZDR" : ""}
+                          </span>
+                        )}
                         {turn.streaming && <span>Streaming…</span>}
                       </div>
 
@@ -3827,7 +3961,7 @@ export const AgentWorkspace: React.FC<{
                                   }
                                 >
                                   <span>{tool.ok === true ? "✓" : tool.ok === false ? "!" : "…"}</span>
-                                  <span>{tool.tool}</span>
+                                  <span>{tool.label || tool.tool}</span>
                                 </button>
                               );
                             })}
@@ -4019,8 +4153,9 @@ export const AgentWorkspace: React.FC<{
                         </div>
                       )}
 
-                      {turn.usage && (turn.usage.prompt_tokens > 0 || turn.usage.completion_tokens > 0) && (
+                      {turn.usage && (turn.usage.prompt_tokens > 0 || turn.usage.completion_tokens > 0 || Boolean(turn.usage.model)) && (
                         <div className="aw-turn-foot">
+                          {turn.usage.model ? `${turn.usage.model} · ` : ""}
                           {turn.usage.prompt_tokens} in · {turn.usage.completion_tokens} out
                           {turn.usage.cost_usd > 0 ? ` · $${turn.usage.cost_usd.toFixed(4)}` : " · local / $0"}
                         </div>

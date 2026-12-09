@@ -196,6 +196,8 @@ class DeepWorkJobStore:
                 for ev_type, data in event_iterator_factory(lambda: self.is_cancelled(job_id)):
                     if ev_type == "delta":
                         text_parts.append(str(data.get("text") or ""))
+                    elif ev_type == "reset_draft":
+                        text_parts.clear()
                     elif ev_type == "step":
                         sid = str(data.get("id") or "")
                         existing = next((s for s in steps if s.get("id") == sid), None)
@@ -206,13 +208,20 @@ class DeepWorkJobStore:
                             steps.append({"id": sid, "label": data.get("label", ""), "status": data.get("status", "in_progress")})
                         self._update(job_id, steps_json=json.dumps(steps, ensure_ascii=False))
                     elif ev_type == "tool_call":
-                        tools.append({"id": data.get("id"), "tool": data.get("tool"), "ok": None})
+                        tools.append({
+                            "id": data.get("id"),
+                            "tool": data.get("tool"),
+                            "label": data.get("label") or data.get("tool"),
+                            "ok": None,
+                        })
                         self._update(job_id, tools_json=json.dumps(tools[-30:], ensure_ascii=False))
                     elif ev_type == "tool_result":
                         tid = data.get("id")
                         for t in reversed(tools):
                             if t.get("id") == tid:
                                 t["ok"] = bool(data.get("ok"))
+                                if data.get("label"):
+                                    t["label"] = data.get("label")
                                 t["summary"] = str(data.get("summary") or "")[:240]
                                 break
                         self._update(job_id, tools_json=json.dumps(tools[-30:], ensure_ascii=False))

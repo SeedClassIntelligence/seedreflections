@@ -19,6 +19,7 @@ from typing import Any
 import archive_store as _legacy_parsers
 from scia_store.blobs import BlobStore, LocalBlobStore
 from scia_store.migrations import SQLiteDatabase
+from scia_store.title_clean import clean_conversation_title, is_noisy_title
 
 VALID_REVIEW_ACTIONS = {"accept": "accepted", "defer": "deferred", "reject": "dismissed", "dismiss": "dismissed", "reopen": "pending"}
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
@@ -127,10 +128,22 @@ class UnifiedArchiveRepository:
             )
 
             for idx, conv in enumerate(conversations):
-                title = str(conv.get("title") or f"Untitled conversation {idx + 1}").strip()
                 msgs = conv.get("messages") or []
                 valid_msgs = [m for m in msgs if isinstance(m, dict) and str(m.get("content") or "").strip()]
                 conv_platform = str(conv.get("platform") or platform or "generic")
+                first_user = next(
+                    (str(m.get("content") or "") for m in valid_msgs if str(m.get("role") or "").lower() in {"user", "human"}),
+                    str(valid_msgs[0].get("content") or "") if valid_msgs else "",
+                )
+                snippet = " ".join(first_user.split())[:240]
+                raw_title = str(conv.get("title") or "").strip()
+                title = clean_conversation_title(
+                    raw_title,
+                    messages=valid_msgs,
+                    snippet=snippet,
+                    platform=conv_platform,
+                    fallback_index=idx + 1,
+                )
                 cov_status = "complete" if valid_msgs else "unreadable"
                 if valid_msgs:
                     processed += 1
@@ -139,11 +152,6 @@ class UnifiedArchiveRepository:
 
                 conv_id = uuid.uuid4().hex
                 created_ids.append(conv_id)
-                first_user = next(
-                    (str(m.get("content") or "") for m in valid_msgs if str(m.get("role") or "").lower() in {"user", "human"}),
-                    str(valid_msgs[0].get("content") or "") if valid_msgs else "",
-                )
-                snippet = " ".join(first_user.split())[:240]
                 created_at = str(conv.get("created_at") or now)
                 updated_at = str(conv.get("updated_at") or created_at)
 
@@ -228,16 +236,31 @@ class UnifiedArchiveRepository:
 
     # ---- Archive Search & Retrieval (FTS5 in Both Local and Hosted) ----------
 
-    def list_conversations(self, workspace_id: str, query: str = "", limit: int = 500, offset: int = 0) -> list[dict[str, Any]]:
+    def list_conversations(
+        self,
+        workspace_id: str,
+        query: str = "",
+        limit: int = 500,
+        offset: int = 0,
+        sort: str = "newest",
+    ) -> list[dict[str, Any]]:
         ws = _require_workspace(workspace_id)
         limit = max(1, min(int(limit), 2000))
         offset = max(0, int(offset))
         where, params = _search_clause(ws, query)
+        order_map = {
+            "newest": "COALESCE(c.updated_at, c.created_at) DESC, LOWER(c.title) ASC",
+            "oldest": "COALESCE(c.updated_at, c.created_at) ASC, LOWER(c.title) ASC",
+            "title_asc": "LOWER(c.title) ASC, COALESCE(c.updated_at, c.created_at) DESC",
+            "title_desc": "LOWER(c.title) DESC, COALESCE(c.updated_at, c.created_at) DESC",
+            "platform": "LOWER(c.platform) ASC, LOWER(c.title) ASC",
+        }
+        order_sql = order_map.get((sort or "newest").lower(), order_map["newest"])
         with self.db.connect() as conn:
             rows = conn.execute(
                 f"""SELECT c.* FROM conversations c
                     WHERE {where}
-                    ORDER BY COALESCE(c.updated_at, c.created_at) DESC, c.title ASC
+                    ORDER BY {order_sql}
                     LIMIT ? OFFSET ?""",
                 (*params, limit, offset),
             ).fetchall()
@@ -256,6 +279,41 @@ class UnifiedArchiveRepository:
             }
             for row in rows
         ]
+
+    def clean_noisy_titles(self, workspace_id: str) -> dict[str, int]:
+        """Retroactively normalize boilerplate/clipped conversation titles in this workspace."""
+        ws = _require_workspace(workspace_id)
+        scanned = 0
+        updated = 0
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, title, snippet, platform FROM conversations WHERE workspace_id = ?",
+                (ws,),
+            ).fetchall()
+            for idx, row in enumerate(rows, 1):
+                scanned += 1
+                old_title = str(row["title"] or "")
+                if not is_noisy_title(old_title):
+                    continue
+                msg_rows = conn.execute(
+                    "SELECT role, content FROM messages WHERE workspace_id = ? AND conversation_id = ? ORDER BY ordinal ASC LIMIT 6",
+                    (ws, row["id"]),
+                ).fetchall()
+                msgs = [{"role": m["role"], "content": m["content"]} for m in msg_rows]
+                new_title = clean_conversation_title(
+                    old_title,
+                    messages=msgs,
+                    snippet=str(row["snippet"] or ""),
+                    platform=str(row["platform"] or ""),
+                    fallback_index=idx,
+                )
+                if new_title and new_title != old_title:
+                    conn.execute(
+                        "UPDATE conversations SET title = ? WHERE workspace_id = ? AND id = ?",
+                        (new_title, ws, row["id"]),
+                    )
+                    updated += 1
+        return {"scanned": scanned, "updated": updated}
 
     def count_conversations(self, workspace_id: str, query: str = "") -> int:
         ws = _require_workspace(workspace_id)

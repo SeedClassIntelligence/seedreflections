@@ -228,6 +228,13 @@ def classify_task_lane(
 
     if _CODING_PATTERNS.search(text):
         return "coding", "Code, UI, or interactive build request"
+    if re.search(
+        r"\b(archive|archieve|all my|across my|most discussed|most frequent|most mentioned|"
+        r"which project|what project|inventory|breakdown|tally|rank|how many conversations|across all)\b",
+        text,
+        re.IGNORECASE,
+    ):
+        return "reasoning", "Archive-wide analysis and project synthesis"
     if _REASONING_PATTERNS.search(text) or attached_count >= 2 or attachment_chars >= 14000:
         reason = (
             "Multi-source or long-document synthesis"
