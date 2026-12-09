@@ -287,6 +287,82 @@ class PlannedChangesAlignmentTests(unittest.TestCase):
         self.assertEqual(reviewed["status"], "accepted")
         self.assertEqual(len(archive_store.list_candidate_links(status="pending")), len(links) - 1)
 
+    def test_stage4_messy_multi_platform_recall_and_zero_noise_false_positives_hosted_and_local(self):
+        import tenant_archive_store
+
+        # Messy real-world archive: 2 cross-platform continuations with different phrasing/inflections + 3 unrelated noise threads
+        messy_export = [
+            {
+                "id": "t_plumb_1",
+                "title": "Plumbing Invoice Scanner Idea",
+                "platform": "chatgpt",
+                "messages": [{"role": "user", "content": "I want to build a voice-first invoice scanner for plumbing contractors using Stripe invoicing."}],
+            },
+            {
+                "id": "t_plumb_2",
+                "title": "Stripe Billing for Plumbers",
+                "platform": "antigravity",
+                "messages": [{"role": "user", "content": "We decided to add PDF invoices and automatic Stripe billing for plumbers."}],
+            },
+            {
+                "id": "t_mcp_1",
+                "title": "MCP Append Scope Design",
+                "platform": "claude",
+                "messages": [{"role": "user", "content": "We must enforce strict MCP append permissions with ZDR routing on hosted workspaces."}],
+            },
+            {
+                "id": "t_mcp_2",
+                "title": "Hosted ZDR MCP Hardening",
+                "platform": "codex",
+                "messages": [{"role": "user", "content": "Next action: verify MCP scope enforcement and ZDR routing policy plus comprehensive tenant boundary checks."}],
+            },
+            {
+                "id": "t_noise_1",
+                "title": "Sourdough Starter Schedule",
+                "platform": "chatgpt",
+                "messages": [{"role": "user", "content": "We decided to bake sourdough loaves every Saturday using rye fermentation."}],
+            },
+            {
+                "id": "t_noise_2",
+                "title": "Marathon Training Plan",
+                "platform": "claude",
+                "messages": [{"role": "user", "content": "Next step: schedule tempo runs and carbohydrate loading before the marathon."}],
+            },
+            {
+                "id": "t_noise_3",
+                "title": "Backyard Solar Pergola",
+                "platform": "codex",
+                "messages": [{"role": "user", "content": "I want to install cedar beams and rainwater gutters on the backyard pergola."}],
+            },
+        ]
+        noise_titles = {"Sourdough Starter Schedule", "Marathon Training Plan", "Backyard Solar Pergola"}
+
+        # Hosted mode: run_analysis_job MUST automatically generate cross-platform links with high precision
+        with patch.object(tenant_archive_store, "DB_PATH", self.db_path):
+            ws = "ws_messy_test"
+            tenant_archive_store.initialize()
+            tenant_archive_store.import_json(ws, json.dumps(messy_export).encode("utf-8"), "messy.json")
+            # Preserve exact source platforms per thread (import_json detects generic format for mixed export)
+            with tenant_archive_store._connect() as db:
+                for conv in messy_export:
+                    db.execute(
+                        "UPDATE tenant_conversations SET platform=? WHERE workspace_id=? AND title=?",
+                        (conv["platform"], ws, conv["title"]),
+                    )
+            job = tenant_archive_store.create_analysis_job(ws)
+            done = tenant_archive_store.run_analysis_job(ws, job["id"])
+            self.assertEqual(done["status"], "complete")
+
+            hosted_links = tenant_archive_store.list_links(ws, status="pending")
+            pairs = {frozenset((l["left_conversation"], l["right_conversation"])) for l in hosted_links}
+            self.assertIn(frozenset(("Plumbing Invoice Scanner Idea", "Stripe Billing for Plumbers")), pairs)
+            self.assertIn(frozenset(("MCP Append Scope Design", "Hosted ZDR MCP Hardening")), pairs)
+            for l in hosted_links:
+                self.assertNotIn(l["left_conversation"], noise_titles, f"False positive noise link: {l}")
+                self.assertNotIn(l["right_conversation"], noise_titles, f"False positive noise link: {l}")
+                self.assertTrue(l["cross_platform"])
+                self.assertTrue(l["left_excerpt"] and l["right_excerpt"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4387,9 +4387,13 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
             if not user: self._send_json({"error":"Authentication required"},401); return
             conversation_id=urllib.parse.unquote(analyze_v2_match.group(1))
             try:
-                result=(analyze_conversation(conversation_id) if user["workspace_id"] == "local"
-                        else tenant_analyze(user["workspace_id"],conversation_id))
-                if user["workspace_id"]=="local": result={**result,"candidates_created":result.get("created",0)}
+                if user["workspace_id"] == "local":
+                    result = analyze_conversation(conversation_id)
+                    result = {**result, "candidates_created": result.get("created", 0)}
+                    result["relationship_suggestions_created"] = generate_candidate_links()["created"]
+                else:
+                    result = tenant_analyze(user["workspace_id"], conversation_id)
+                    result["relationship_suggestions_created"] = tenant_generate_links(user["workspace_id"])["links_created"]
                 self._send_json(result)
             except (KeyError,ValueError) as exc: self._send_json({"error":str(exc)},404)
             return

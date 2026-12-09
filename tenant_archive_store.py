@@ -632,32 +632,45 @@ def run_analysis_job(workspace_id, job_id):
             created += analyze(workspace_id,conversation_id)["candidates_created"]
             with _connect() as db:
                 db.execute("UPDATE tenant_analysis_jobs SET processed=?,candidates_created=?,updated_at=? WHERE id=? AND workspace_id=?",(index,created,_now(),job_id,workspace_id))
+        generate_links(workspace_id)
         with _connect() as db: db.execute("UPDATE tenant_analysis_jobs SET status='complete',updated_at=? WHERE id=? AND workspace_id=?",(_now(),job_id,workspace_id))
     except Exception as exc:
         with _connect() as db: db.execute("UPDATE tenant_analysis_jobs SET status='failed',error=?,updated_at=? WHERE id=? AND workspace_id=?",(str(exc),_now(),job_id,workspace_id))
     return get_analysis_job(workspace_id,job_id)
 
 
-_STOP={"that","this","with","from","have","will","your","about","should","would","could","their","there","into","build","want","need","idea"}
-def _terms(text): return {word for word in re.findall(r"[a-z0-9]{4,}",str(text).lower()) if word not in _STOP}
-
-
-def generate_links(workspace_id):
-    """Propose lexical overlap between candidates with bounded work and storage."""
-    from archive_store import bounded_term_pairs
-    candidates=list_candidates(workspace_id,"pending",limit=None); created=0
-    term_sets=[
-        _terms(f"{item.get('conversation_title','')} {item.get('title','')} {item.get('interpretation','')} {item.get('excerpt','')}")
-        for item in candidates
-    ]
-    conversation_ids=[item["conversation_id"] for item in candidates]
+def generate_links(workspace_id, min_score=.18, min_shared=2):
+    """Propose lexical overlap across conversations (pending + accepted candidates) with bounded work."""
+    from archive_store import _link_term_map, bounded_term_pairs
+    initialize(); created=0
     with _connect() as db:
+        rows=db.execute("""SELECT c.*,v.title conversation_title, COALESCE(m.content, c.interpretation) source_excerpt
+          FROM tenant_candidates c
+          JOIN tenant_conversations v ON v.id=c.conversation_id AND v.workspace_id=c.workspace_id
+          LEFT JOIN tenant_messages m ON m.id=c.message_id AND m.workspace_id=c.workspace_id
+          WHERE c.workspace_id=? AND c.status!='rejected' ORDER BY c.created_at,c.id""",(workspace_id,)).fetchall()
+        prepared=[]
+        for row in rows:
+            tmap=_link_term_map(f"{row['conversation_title'] or ''} {row['title'] or ''} {row['interpretation'] or ''} {str(row['source_excerpt'] or '')[:700]}")
+            prepared.append((row, set(tmap.keys()), tmap))
+        term_sets=[terms for _,terms,_ in prepared]
+        conversation_ids=[row["conversation_id"] for row,_,_ in prepared]
         existing={(row[0],row[1]) for row in db.execute("SELECT left_candidate_id,right_candidate_id FROM tenant_candidate_links WHERE workspace_id=?",(workspace_id,))}
-        for left_index,right_index,shared in bounded_term_pairs(term_sets,conversation_ids,2):
-            pair=tuple(sorted([candidates[left_index]["id"],candidates[right_index]["id"]]))
+        for left_index,right_index,shared_set in bounded_term_pairs(term_sets,conversation_ids,min_shared):
+            left,left_terms,left_map=prepared[left_index]; right,right_terms,right_map=prepared[right_index]
+            jaccard=len(shared_set)/len(left_terms | right_terms)
+            overlap_coeff=len(shared_set)/max(1, min(len(left_terms), len(right_terms)))
+            score=min(0.98, max(jaccard, 0.75 * overlap_coeff))
+            threshold = min_score if len(shared_set) >= 3 else max(min_score, 0.22)
+            if score < threshold:
+                continue
+            pair=tuple(sorted([left["id"],right["id"]]))
             if pair in existing: continue
-            score=min(.95,len(shared)/10)
-            db.execute("INSERT INTO tenant_candidate_links VALUES(?,?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,workspace_id,pair[0],pair[1],json.dumps(sorted(shared)),score,"pending",_now(),None)); created+=1; existing.add(pair)
+            shared=sorted({
+                (left_map.get(s) if len(left_map.get(s, s)) <= len(right_map.get(s, s)) else right_map.get(s, s))
+                for s in shared_set
+            })
+            db.execute("INSERT INTO tenant_candidate_links VALUES(?,?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,workspace_id,pair[0],pair[1],json.dumps(shared),round(score,3),"pending",_now(),None)); created+=1; existing.add(pair)
     return {"links_created":created}
 
 
@@ -672,14 +685,16 @@ def list_links(workspace_id,status="pending",limit=250,offset=0):
     initialize()
     with _connect() as db:
         rows=db.execute("""SELECT l.*,a.title left_title,a.interpretation left_interpretation,
-          a.excerpt left_excerpt,av.title left_conversation,av.platform left_platform,
+          COALESCE(am.content, a.interpretation) left_excerpt,av.title left_conversation,av.platform left_platform,
           b.title right_title,b.interpretation right_interpretation,
-          b.excerpt right_excerpt,bv.title right_conversation,bv.platform right_platform
+          COALESCE(bm.content, b.interpretation) right_excerpt,bv.title right_conversation,bv.platform right_platform
           FROM tenant_candidate_links l
           JOIN tenant_candidates a ON a.id=l.left_candidate_id AND a.workspace_id=l.workspace_id
           JOIN tenant_conversations av ON av.id=a.conversation_id AND av.workspace_id=l.workspace_id
+          LEFT JOIN tenant_messages am ON am.id=a.message_id AND am.workspace_id=l.workspace_id
           JOIN tenant_candidates b ON b.id=l.right_candidate_id AND b.workspace_id=l.workspace_id
           JOIN tenant_conversations bv ON bv.id=b.conversation_id AND bv.workspace_id=l.workspace_id
+          LEFT JOIN tenant_messages bm ON bm.id=b.message_id AND bm.workspace_id=l.workspace_id
           WHERE l.workspace_id=? AND l.status=?
           ORDER BY (LOWER(COALESCE(av.platform,'')) != LOWER(COALESCE(bv.platform,''))) DESC,
           l.score DESC,l.created_at DESC,l.id LIMIT ? OFFSET ?""",
@@ -687,6 +702,8 @@ def list_links(workspace_id,status="pending",limit=250,offset=0):
     items=[]
     for row in rows:
         item=dict(row); item["shared_terms"]=json.loads(item.pop("shared_terms_json"))
+        item["left_excerpt"]=str(item.get("left_excerpt") or "")[:700]
+        item["right_excerpt"]=str(item.get("right_excerpt") or "")[:700]
         lp=str(item.get("left_platform") or "").strip(); rp=str(item.get("right_platform") or "").strip()
         item["cross_platform"]=bool(lp and rp and lp.lower()!=rp.lower())
         item["evidence_origin"]="rule_based" if "lexical" in str(item.get("method") or "lexical").lower() else "model_assisted"

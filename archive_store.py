@@ -933,16 +933,88 @@ def run_archive_analysis(job_id):
 
 
 _LINK_STOPWORDS = {
-    "about","after","again","also","and","are","because","been","before","being","build","could",
-    "does","from","have","into","just","more","must","need","only","other","should","that","their",
-    "them","then","there","these","they","this","through","using","want","what","when","where","which",
-    "will","with","would","your","idea","make","work","user","users","system","platform"
+    "about","above","across","action","actions","actual","actually","after","again","against","allow",
+    "already","also","always","another","around","assistant","back","based","because","been","before",
+    "being","below","between","both","build","building","built","cannot","change","changed","changes",
+    "chat","chats","check","code","continue","conversation","conversations","could","create","created",
+    "current","data","decided","decision","decisions","different","does","doing","done","down","each",
+    "enable","ensure","every","existing","feature","features","file","files","find","first","from",
+    "full","given","goal","goals","going","good","great","handle","have","having","help","here",
+    "idea","ideas","implement","implementation","important","into","issue","issues","item","items",
+    "just","keep","know","like","line","list","local","look","looking","made","main","make","making",
+    "many","maybe","message","messages","might","model","models","more","most","move","much","must",
+    "need","needed","needs","never","next","note","notes","only","open","option","order","other",
+    "over","page","part","path","people","plan","planning","platform","platforms","point","possible",
+    "problem","process","product","project","projects","prompt","prompts","question","read","ready",
+    "real","really","remove","report","request","required","requirement","result","results","return",
+    "review","right","running","same","save","saved","second","section","send","separate","server",
+    "service","session","sessions","setup","share","should","show","simple","since","single","site",
+    "some","something","source","sources","specific","start","started","starting","state","status",
+    "step","steps","still","stop","store","such","support","sure","system","systems","take","task",
+    "tasks","tell","test","testing","text","than","that","their","them","then","there","these","they",
+    "thing","things","think","this","those","thread","threads","through","time","title","today","todo",
+    "tool","tools","toward","track","trying","turn","under","until","update","updated","used","user",
+    "users","using","very","view","want","wanted","wants","well","were","what","when","where","which",
+    "while","will","with","within","without","work","working","workspace","would","write","your"
 }
+
+_ACRONYM_WHITELIST_3 = frozenset({
+    "api","aws","cli","crm","css","csv","dns","erp","gcp","git","gpu","hls","jwt","llm","mcp",
+    "nda","ocr","orm","pat","pdf","pos","rag","rpc","rss","sdk","seo","sla","sms","sql","ssh",
+    "ssl","sso","svg","tls","tts","usb","ux","vps","vpn","xml","zdr","zip"
+})
+
+
+def _stem_link_token(token):
+    w = token.lower().strip("_-")
+    if len(w) < 3 or w.isdigit() or w in _LINK_STOPWORDS:
+        return ""
+    if len(w) == 3:
+        return w if w in _ACRONYM_WHITELIST_3 else ""
+    base = w
+    if len(base) > 5 and base.endswith("ies"):
+        base = base[:-3] + "y"
+    elif len(base) > 6 and base.endswith(("sses", "shes", "ches", "xes", "zes")):
+        base = base[:-2]
+    elif len(base) > 6 and base.endswith("ing"):
+        base = base[:-3]
+        if len(base) >= 4 and base[-1] == base[-2] and base[-1] not in "lsz":
+            base = base[:-1]
+    elif len(base) > 6 and base.endswith("ers"):
+        base = base[:-3]
+    elif len(base) > 5 and base.endswith("er") and not base.endswith(("ter", "ber", "der", "ger", "ver", "ner")):
+        base = base[:-2]
+    elif len(base) > 5 and base.endswith("ed") and not base.endswith(("eed", "ted", "ded")):
+        base = base[:-2]
+    elif len(base) > 4 and base.endswith("s") and not base.endswith(("ss", "us", "is", "as")):
+        base = base[:-1]
+    if len(base) > 5 and base.endswith("e") and not base.endswith(("ee", "oe", "ye")):
+        base = base[:-1]
+    if len(base) < 3 or base in _LINK_STOPWORDS or w in _LINK_STOPWORDS:
+        return ""
+    return base
+
+
+def _link_term_map(text):
+    """Map normalized stems -> cleanest readable surface word from text."""
+    raw = str(text or "")
+    mapping = {}
+    for match in re.finditer(r"[A-Za-z0-9][A-Za-z0-9_-]{2,}", raw):
+        word = match.group(0)
+        low = word.lower().strip("_-")
+        if len(low) == 3 and not (word.isupper() or low in _ACRONYM_WHITELIST_3):
+            continue
+        stem = _stem_link_token(low)
+        if not stem:
+            continue
+        prev = mapping.get(stem)
+        if prev is None or len(low) < len(prev):
+            mapping[stem] = low
+    return mapping
 
 
 def _link_terms(text):
-    return {token for token in re.findall(r"[a-z0-9][a-z0-9_-]{3,}", (text or "").lower())
-            if token not in _LINK_STOPWORDS and not token.isdigit()}
+    return set(_link_term_map(text).keys())
 
 
 MAX_LINKS_PER_CANDIDATE = 8
@@ -1002,44 +1074,46 @@ def generate_candidate_links(min_score=.18, min_shared=2):
     with _connect() as db:
         rows=db.execute("""SELECT c.*,v.title conversation_title FROM idea_candidates c
           JOIN conversations v ON v.id=c.conversation_id WHERE c.status!='rejected' ORDER BY c.created_at,c.id""").fetchall()
-        prepared=[
-            (
-                row,
-                _link_terms(
-                    f"{row['conversation_title'] or ''} {row['title'] or ''} {row['interpretation'] or ''} {row['excerpt'] or ''}"
-                ),
+        prepared=[]
+        for row in rows:
+            tmap = _link_term_map(
+                f"{row['conversation_title'] or ''} {row['title'] or ''} {row['interpretation'] or ''} {row['excerpt'] or ''}"
             )
-            for row in rows
-        ]
-        term_sets=[terms for _,terms in prepared]; conversation_ids=[row["conversation_id"] for row,_ in prepared]
+            prepared.append((row, set(tmap.keys()), tmap))
+        term_sets=[terms for _,terms,_ in prepared]; conversation_ids=[row["conversation_id"] for row,_,_ in prepared]
         for left_index,right_index,shared_set in bounded_term_pairs(term_sets,conversation_ids,min_shared):
-            left,left_terms=prepared[left_index]; right,right_terms=prepared[right_index]
-            if True:
-                shared=sorted(shared_set)
-                score=len(shared)/len(left_terms | right_terms)
-                if score<min_score: continue
-                kinds={left["kind"],right["kind"]}
-                if "abandoned" in kinds:
-                    relation_type="possible_abandonment"
-                    rationale="One source explicitly uses abandonment language and both candidates share specific terms. Review whether it actually closes or abandons the related work."
-                elif "decision" in kinds and kinds & {"idea","requirement","constraint"}:
-                    relation_type="possible_decision_link"
-                    rationale="A decision candidate and related work share specific source terms. Review whether the decision governs that work."
-                elif "task" in kinds and "idea" in kinds:
-                    relation_type="possible_next_step"
-                    rationale="An idea and task candidate share specific source terms. Review whether the task advances that idea."
-                elif kinds & {"constraint","requirement"} and kinds & {"idea","task"}:
-                    relation_type="possible_boundary"
-                    rationale="A requirement or constraint shares specific source terms with related work. Review whether it defines a real boundary for that work."
-                else:
-                    relation_type="possible_overlap"
-                    rationale="These candidates share specific source-language terms across different conversations. Lexical overlap does not prove they are the same idea."
-                left_id,right_id=sorted((left["id"],right["id"]))
-                cursor=db.execute("""INSERT OR IGNORE INTO candidate_links VALUES(?,?,?,?,?,?,?,?,?,?,?)""",(
-                    uuid.uuid4().hex,left_id,right_id,relation_type,json.dumps(shared),round(score,3),rationale,
-                    "lexical_overlap_v1","pending",None,_now()))
-                created += cursor.rowcount
-    return {"created":created,"method":"lexical_overlap_v1"}
+            left,left_terms,left_map=prepared[left_index]; right,right_terms,right_map=prepared[right_index]
+            jaccard=len(shared_set)/len(left_terms | right_terms)
+            overlap_coeff=len(shared_set)/max(1, min(len(left_terms), len(right_terms)))
+            score=min(0.98, max(jaccard, 0.75 * overlap_coeff))
+            threshold = min_score if len(shared_set) >= 3 else max(min_score, 0.22)
+            if score < threshold: continue
+            shared = sorted({
+                (left_map.get(s) if len(left_map.get(s, s)) <= len(right_map.get(s, s)) else right_map.get(s, s))
+                for s in shared_set
+            })
+            kinds={left["kind"],right["kind"]}
+            if "abandoned" in kinds:
+                relation_type="possible_abandonment"
+                rationale="One source explicitly uses abandonment language and both candidates share specific terms. Review whether it actually closes or abandons the related work."
+            elif "decision" in kinds and kinds & {"idea","requirement","constraint"}:
+                relation_type="possible_decision_link"
+                rationale="A decision candidate and related work share specific source terms. Review whether the decision governs that work."
+            elif "task" in kinds and "idea" in kinds:
+                relation_type="possible_next_step"
+                rationale="An idea and task candidate share specific source terms. Review whether the task advances that idea."
+            elif kinds & {"constraint","requirement"} and kinds & {"idea","task"}:
+                relation_type="possible_boundary"
+                rationale="A requirement or constraint shares specific source terms with related work. Review whether it defines a real boundary for that work."
+            else:
+                relation_type="possible_overlap"
+                rationale="These candidates share specific source-language terms across different conversations. Lexical overlap does not prove they are the same idea."
+            left_id,right_id=sorted((left["id"],right["id"]))
+            cursor=db.execute("""INSERT OR IGNORE INTO candidate_links VALUES(?,?,?,?,?,?,?,?,?,?,?)""",(
+                uuid.uuid4().hex,left_id,right_id,relation_type,json.dumps(shared),round(score,3),rationale,
+                "lexical_overlap_v2","pending",None,_now()))
+            created += cursor.rowcount
+    return {"created":created,"method":"lexical_overlap_v2"}
 
 
 def count_candidate_links(status="pending"):
