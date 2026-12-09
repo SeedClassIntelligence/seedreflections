@@ -1,6 +1,6 @@
 /* Shared page header for public pages (home, Prompt Engine, comparison, sign-in).
    Mercury Daylight Operational palette: crisp near-white canvas, hairline borders,
-   plum-graphite ink, and Mercury Indigo (#5266eb) primary actions. */
+   deep charcoal ink, and SeedReflections Green (#16794b) primary actions. */
 .site-header {
   position: sticky;
   top: 0;
@@ -20,7 +20,7 @@
 .nav-logo {
   font-weight: 700;
   font-size: 16.5px;
-  color: var(--green, #5266eb);
+  color: var(--green, #16794b);
   letter-spacing: -0.025em;
   text-decoration: none;
   white-space: nowrap;
@@ -29,7 +29,7 @@
   gap: 0;
 }
 .nav-logo em {
-  color: var(--text, #28253b);
+  color: var(--text, #171d1b);
   font-style: normal;
 }
 .nav-top-right {
@@ -43,18 +43,18 @@
   text-decoration: none;
 }
 .nav-top-right .signin {
-  color: var(--text2, #554e7b);
+  color: var(--text2, #4a5551);
   padding: 6px 12px;
   border-radius: 999px;
   transition: color 0.15s, background 0.15s;
 }
 .nav-top-right .signin:hover {
-  color: var(--text, #28253b);
-  background: rgba(82, 102, 235, 0.08);
+  color: var(--text, #171d1b);
+  background: rgba(22, 121, 75, 0.08);
   text-decoration: none;
 }
 .nav-top-right .signup {
-  background: var(--green, #5266eb);
+  background: var(--green, #16794b);
   color: #ffffff;
   padding: 7px 16px;
   border-radius: 999px;
@@ -62,7 +62,7 @@
   transition: background 0.15s;
 }
 .nav-top-right .signup:hover {
-  background: #4054d6;
+  background: #11623c;
   text-decoration: none;
 }
 .nav-bottom {
@@ -81,7 +81,7 @@
   gap: 6px;
   font-size: 12.5px;
   font-weight: 500;
-  color: var(--text2, #554e7b);
+  color: var(--text2, #4a5551);
   text-decoration: none;
   padding: 5px 12px;
   border-radius: 999px;
@@ -89,13 +89,13 @@
   flex-shrink: 0;
 }
 .nav-bottom a:hover {
-  color: var(--text, #28253b);
-  background: rgba(82, 102, 235, 0.07);
+  color: var(--text, #171d1b);
+  background: rgba(22, 121, 75, 0.07);
   text-decoration: none;
 }
 .nav-bottom a.active {
-  color: var(--green, #5266eb);
-  background: rgba(82, 102, 235, 0.1);
+  color: var(--green, #16794b);
+  background: rgba(22, 121, 75, 0.1);
   font-weight: 600;
 }
 .nav-bottom .nav-ico {

@@ -10,12 +10,12 @@
     :root{
       --bg:#fbfcfd;--bg-card:#ffffff;--bg-surface:#f4f5f9;
       --border:#e4e6ef;--border-light:#cdd1e0;
-      --text:#28253b;--text2:#554e7b;--text3:#70707d;
-      --blue:#5266eb;--cyan:#3d52d5;--green:#5266eb;--red:#c23030;--success:#16794b;
+      --text:#171d1b;--text2:#4a5551;--text3:#68736f;
+      --blue:#16794b;--cyan:#0f6b46;--green:#16794b;--red:#c23030;--success:#16794b;
     }
     body{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:var(--bg);color:var(--text);
          min-height:100vh;display:flex;flex-direction:column}
-    ::selection{background:rgba(82,102,235,.16);color:var(--text)}
+    ::selection{background:rgba(22,121,75,.16);color:var(--text)}
     a{color:var(--blue);text-decoration:none}
     a:hover{text-decoration:underline}
 
@@ -26,7 +26,7 @@
 
     .auth-wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:44px 16px}
     .auth-card{width:100%;max-width:430px;background:var(--bg-card);border:1px solid var(--border);
-               border-radius:16px;padding:38px 36px;box-shadow:0 4px 20px rgba(40,37,59,.05)}
+               border-radius:16px;padding:38px 36px;box-shadow:0 4px 20px rgba(23,29,27,.05)}
     .auth-logo{text-align:center;font-size:26px;font-weight:700;letter-spacing:-.03em;margin-bottom:6px;color:var(--green);margin-top:0}
     .auth-logo span{color:var(--text)}
     .auth-tagline{text-align:center;color:var(--text3);font-size:14px;margin-bottom:28px}
@@ -35,20 +35,20 @@
              color:var(--text2);cursor:pointer;border-radius:7px;
              transition:color .15s,background .15s,box-shadow .15s;font-family:inherit}
     .tab-btn:hover{color:var(--text)}
-    .tab-btn.active{color:var(--text);background:var(--bg-card);font-weight:600;box-shadow:0 1px 3px rgba(40,37,59,.08)}
+    .tab-btn.active{color:var(--text);background:var(--bg-card);font-weight:600;box-shadow:0 1px 3px rgba(23,29,27,.08)}
 
     .field{margin-bottom:18px}
     .field label{display:block;font-size:13px;font-weight:500;color:var(--text2);margin-bottom:6px}
     .field input{width:100%;background:var(--bg-card);border:1px solid var(--border-light);
                  border-radius:9px;padding:11px 14px;font-size:14px;color:var(--text);
                  font-family:inherit;outline:none;transition:border-color .15s,box-shadow .15s}
-    .field input:focus{border-color:var(--green);box-shadow:0 0 0 3px rgba(82,102,235,.12)}
+    .field input:focus{border-color:var(--green);box-shadow:0 0 0 3px rgba(22,121,75,.12)}
     .field input.error-field{border-color:var(--red)}
 
     .btn-submit{width:100%;padding:12px 18px;border:none;border-radius:999px;
                 background:var(--green);color:#ffffff;font-size:14.5px;font-weight:600;
                 cursor:pointer;font-family:inherit;transition:background .15s;margin-top:4px}
-    .btn-submit:hover:not(:disabled){background:#4054d6}
+    .btn-submit:hover:not(:disabled){background:#11623c}
     .btn-submit:disabled{opacity:.6;cursor:not-allowed}
 
     .error-msg{background:#fef2f2;border:1px solid #f7c4c4;
@@ -61,7 +61,7 @@
     .footer-link{text-align:center;font-size:13px;color:var(--text3);margin-top:20px}
     .pw-hint{font-size:11.5px;color:var(--text3);margin-top:5px}
 
-    .plan-badge{display:inline-block;background:#edecfb;border:1px solid rgba(82,102,235,.22);
+    .plan-badge{display:inline-block;background:#ebf7f0;border:1px solid rgba(22,121,75,.22);
                 color:var(--blue);padding:3px 10px;border-radius:999px;font-size:11px;font-weight:600;
                 margin-left:8px;vertical-align:middle}
 
@@ -80,7 +80,7 @@
               transition:border-color .15s,background .15s}
     .plan-opt:last-child{margin-bottom:0}
     .plan-opt.selected,.plan-opt:hover{border-color:var(--green)}
-    .plan-opt.selected{background:#edecfb}
+    .plan-opt.selected{background:#ebf7f0}
     .plan-opt-radio{width:15px;height:15px;border-radius:50%;border:2px solid var(--border-light);
                     flex-shrink:0;display:flex;align-items:center;justify-content:center}
     .plan-opt.selected .plan-opt-radio{border-color:var(--green);background:var(--green)}
@@ -146,7 +146,7 @@
 
     <!-- ── ADMIN LOGIN FORM ── -->
     <form id="form-admin" role="tabpanel" aria-labelledby="tab-admin" onsubmit="doAdminLogin(event)" style="display:none">
-      <div style="background:#edecfb;border:1px solid rgba(82,102,235,0.22);border-radius:10px;padding:12px 14px;margin-bottom:18px;font-size:12.5px;color:var(--text2);line-height:1.5;display:flex;gap:10px;align-items:flex-start;">
+      <div style="background:#ebf7f0;border:1px solid rgba(22,121,75,0.22);border-radius:10px;padding:12px 14px;margin-bottom:18px;font-size:12.5px;color:var(--text2);line-height:1.5;display:flex;gap:10px;align-items:flex-start;">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--blue)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;margin-top:2px"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
         <div><strong style="color:var(--text)">Platform Master Control</strong><br>Enter the master admin password configured for this deployment to open the Admin Dashboard.</div>
       </div>

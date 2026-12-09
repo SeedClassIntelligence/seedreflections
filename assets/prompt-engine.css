@@ -6,13 +6,13 @@
   --bg-raised: #f4f5f9;
   --border: #e4e6ef;
   --border-hi: #cdd1e0;
-  --text: #28253b;
-  --text2: #554e7b;
-  --text3: #70707d;
-  --green: #5266eb;
-  --green-hover: #4054d6;
+  --text: #171d1b;
+  --text2: #4a5551;
+  --text3: #68736f;
+  --green: #16794b;
+  --green-hover: #11623c;
   --green-ink: #ffffff;
-  --green-dim: #edecfb;
+  --green-dim: #ebf7f0;
   --amber: #b45309;
   --amber-bg: #fef6e7;
   --amber-border: #f5d59c;
@@ -33,10 +33,10 @@
   --text: #ededf3;
   --text2: #b8b8cc;
   --text3: #8c8ca3;
-  --green: #6375f2;
-  --green-hover: #7585f5;
+  --green: #22995a;
+  --green-hover: #2ab068;
   --green-ink: #ffffff;
-  --green-dim: rgba(99, 117, 242, 0.16);
+  --green-dim: rgba(34, 153, 90, 0.16);
   --amber: #f0b44c;
   --amber-bg: rgba(240, 180, 76, 0.12);
   --amber-border: rgba(240, 180, 76, 0.28);
@@ -52,7 +52,7 @@
   overflow: hidden;
   max-width: 1040px;
   margin: 24px auto 0;
-  box-shadow: 0 2px 12px rgba(40, 37, 59, 0.05);
+  box-shadow: 0 2px 12px rgba(23, 29, 27, 0.05);
   text-align: left;
 }
 .prompt-builder-host .console-header {
@@ -147,7 +147,7 @@
 .prompt-builder-host .wiz-card-icon svg { width: 18px; height: 18px; }
 .prompt-builder-host .wiz-card.active .wiz-card-icon {
   background: var(--bg-card);
-  border-color: rgba(82, 102, 235, 0.28);
+  border-color: rgba(22, 121, 75, 0.28);
   color: var(--green);
 }
 .prompt-builder-host .wiz-card-title { font-size: 14px; font-weight: 600; color: var(--text); }
@@ -375,7 +375,7 @@
   font-weight: 500;
   color: var(--code-muted);
 }
-.prompt-builder-host .output-console-title svg { width: 14px; height: 14px; color: #9cb4e8; }
+.prompt-builder-host .output-console-title svg { width: 14px; height: 14px; color: #7dd3a8; }
 .prompt-builder-host .output-console-body {
   padding: 18px;
   max-height: 400px;

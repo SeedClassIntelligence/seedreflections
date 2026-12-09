@@ -16,12 +16,12 @@
             --bg-hover: #eceef5;
             --border: #e4e6ef;
             --border-light: #cdd1e0;
-            --text-primary: #28253b;
-            --text-secondary: #554e7b;
-            --text-muted: #70707d;
+            --text-primary: #171d1b;
+            --text-secondary: #4a5551;
+            --text-muted: #68736f;
             --text-dim: #8a8a98;
-            --accent-blue: #5266eb;
-            --accent-cyan: #5266eb;
+            --accent-blue: #16794b;
+            --accent-cyan: #16794b;
             --accent-emerald: #16794b;
             --accent-amber: #b45309;
             --accent-purple: #6d5ce7;
@@ -36,7 +36,7 @@
             line-height: 1.5;
             padding-bottom: 60px;
         }
-        ::selection { background: rgba(82, 102, 235, 0.16); color: var(--text-primary); }
+        ::selection { background: rgba(22, 121, 75, 0.16); color: var(--text-primary); }
 
         header.header {
             position: sticky;
@@ -59,8 +59,8 @@
         .logo-mark {
             width: 34px; height: 34px;
             border-radius: 9px;
-            background: #edecfb;
-            border: 1px solid rgba(82, 102, 235, 0.22);
+            background: #ebf7f0;
+            border: 1px solid rgba(22, 121, 75, 0.22);
             color: var(--accent-blue);
             display: flex; align-items: center; justify-content: center;
         }
@@ -73,7 +73,7 @@
         .logo-text em { font-style: normal; color: var(--text-primary); }
         .logo-text span {
             color: var(--accent-blue); font-weight: 600; font-size: 11.5px; margin-left: 6px;
-            background: #edecfb; padding: 3px 9px; border-radius: 999px; border: 1px solid rgba(82, 102, 235, 0.22);
+            background: #ebf7f0; padding: 3px 9px; border-radius: 999px; border: 1px solid rgba(22, 121, 75, 0.22);
         }
 
         .btn {
@@ -87,7 +87,7 @@
         .btn-cyan {
             background: var(--accent-blue); color: #ffffff; border-color: var(--accent-blue); font-weight: 600;
         }
-        .btn-cyan:hover { background: #4054d6; border-color: #4054d6; color: #ffffff; }
+        .btn-cyan:hover { background: #11623c; border-color: #11623c; color: #ffffff; }
         .btn-emerald {
             background: #ecfdf3; color: var(--accent-emerald); border-color: #bbe5cd;
         }
@@ -117,7 +117,7 @@
             padding: 20px;
             position: relative;
             overflow: hidden;
-            box-shadow: 0 2px 8px rgba(40, 37, 59, 0.04);
+            box-shadow: 0 2px 8px rgba(23, 29, 27, 0.04);
         }
         .stat-card::before {
             content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px;
@@ -155,7 +155,7 @@
             border: 1px solid var(--border);
             border-radius: 12px;
             overflow: hidden;
-            box-shadow: 0 2px 8px rgba(40, 37, 59, 0.04);
+            box-shadow: 0 2px 8px rgba(23, 29, 27, 0.04);
         }
         .card-header {
             padding: 15px 20px;
@@ -178,7 +178,7 @@
             border-radius: 8px; padding: 9px 12px; font-size: 13px; color: var(--text-primary);
             font-family: inherit; outline: none; transition: border-color 0.15s, box-shadow 0.15s;
         }
-        .form-control:focus { border-color: var(--accent-blue); box-shadow: 0 0 0 3px rgba(82, 102, 235, 0.12); }
+        .form-control:focus { border-color: var(--accent-blue); box-shadow: 0 0 0 3px rgba(22, 121, 75, 0.12); }
         .form-control,
         input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=hidden]),
         select,textarea { border-color: var(--border-light); }
@@ -212,8 +212,8 @@
             padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; display: inline-block;
         }
         .badge-green { background: #ecfdf3; color: var(--accent-emerald); border: 1px solid #bbe5cd; }
-        .badge-purple { background: #edecfb; color: var(--accent-purple); border: 1px solid rgba(109, 92, 231, 0.25); }
-        .badge-blue { background: #edecfb; color: var(--accent-blue); border: 1px solid rgba(82, 102, 235, 0.25); }
+        .badge-purple { background: #ebf7f0; color: var(--accent-purple); border: 1px solid rgba(109, 92, 231, 0.25); }
+        .badge-blue { background: #ebf7f0; color: var(--accent-blue); border: 1px solid rgba(22, 121, 75, 0.25); }
         .badge-amber { background: #fef6e7; color: var(--accent-amber); border: 1px solid #f5d59c; }
         .badge-red { background: #fef2f2; color: var(--accent-red); border: 1px solid #f7c4c4; }
 
@@ -448,8 +448,8 @@
     </div>
 
     <!-- Create Account Modal -->
-    <div id="add-account-modal" data-dialog="Add account" style="display:none; position:fixed; top:0; left:0; width:100vw; height:100vh; background:rgba(40,37,59,0.42); z-index:9999; backdrop-filter:blur(4px); align-items:center; justify-content:center;">
-        <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:14px; width:90%; max-width:480px; padding:24px; box-shadow:0 16px 40px rgba(40,37,59,0.16);">
+    <div id="add-account-modal" data-dialog="Add account" style="display:none; position:fixed; top:0; left:0; width:100vw; height:100vh; background:rgba(23,29,27,0.42); z-index:9999; backdrop-filter:blur(4px); align-items:center; justify-content:center;">
+        <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:14px; width:90%; max-width:480px; padding:24px; box-shadow:0 16px 40px rgba(23,29,27,0.16);">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
                 <h3 style="font-size:16px; font-weight:600;">Create Tenant Account</h3>
                 <button type="button" class="btn" aria-label="Close" onclick="closeAddAccountModal()" style="padding:4px 10px;">&times;</button>

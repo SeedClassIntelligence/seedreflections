@@ -1,5 +1,5 @@
 /* SeedReflections Design System — Mercury Daylight Operational (DESIGN.md)
- * Clean near-white alabaster canvas, hairline borders, plum-graphite ink, and Mercury Indigo (#5266eb).
+ * Clean near-white alabaster canvas, hairline borders, deep charcoal ink, and SeedReflections Green (#16794b).
  */
 :root {
   --bg-ground: #fbfcfd;
@@ -11,19 +11,19 @@
   --border-strong: #cdd1e0;
   --border-field: #cdd1e0;
 
-  --text: #28253b;
-  --text-secondary: #554e7b;
-  --text-muted: #70707d;
+  --text: #171d1b;
+  --text-secondary: #4a5551;
+  --text-muted: #68736f;
   --text-dim: #8a8a98;
 
-  /* Mercury Indigo primary action + soft lavender selection wash */
-  --green: #5266eb;
-  --green-hover: #4054d6;
-  --green-tint: #edecfb;
-  --green-border: rgba(82, 102, 235, 0.28);
+  /* SeedReflections Green primary action + soft sage-emerald selection wash */
+  --green: #16794b;
+  --green-hover: #11623c;
+  --green-tint: #ebf7f0;
+  --green-border: rgba(22, 121, 75, 0.28);
 
-  --link-blue: #5266eb;
-  --cyan: #3d52d5;
+  --link-blue: #16794b;
+  --cyan: #0f6b46;
   --teal: #0f766e;
   --amber: #b45309;
   --amber-tint: #fef6e7;
@@ -31,7 +31,7 @@
   --danger-fill: #c23030;
   --danger-tint: #fef2f2;
   --purple: #6d5ce7;
-  --purple-tint: #edecfb;
+  --purple-tint: #ebf7f0;
 
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
