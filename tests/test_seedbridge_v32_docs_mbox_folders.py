@@ -150,6 +150,39 @@ class SeedBridgeV32DocsMboxFolderTests(unittest.TestCase):
             self.assertEqual(titles, {"SeedReflections Platform", "Q4 Launch Roadmap", "Notes"})
             self.assertTrue(all(it["source_platform"] == "work_folder" for it in items))
 
+    def test_codex_zstd_compressed_and_archived_sessions(self):
+        from compression import zstd
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = Path(tmp) / "home"
+            sess_dir = fake_home / ".codex" / "sessions" / "2026" / "11"
+            arch_dir = fake_home / ".codex" / "archived_sessions"
+            sess_dir.mkdir(parents=True)
+            arch_dir.mkdir(parents=True)
+
+            lines = "\n".join([
+                json.dumps({"type": "session_meta", "payload": {"id": "codex-zst-1", "cwd": "C:\\Projects\\SCIA"}}),
+                json.dumps({"type": "response_item", "payload": {"role": "user", "content": "Audit SCIA pipeline"}}),
+                json.dumps({"type": "response_item", "payload": {"role": "assistant", "content": "SCIA pipeline audited."}}),
+            ]).encode("utf-8")
+            (sess_dir / "rollout-2026-11-01.jsonl.zst").write_bytes(zstd.compress(lines))
+
+            arch_lines = "\n".join([
+                json.dumps({"type": "session_meta", "payload": {"id": "codex-arch-1"}}),
+                json.dumps({"type": "response_item", "payload": {"role": "user", "content": "Archived thread question"}}),
+            ]).encode("utf-8")
+            (arch_dir / "rollout-archived.jsonl.zst").write_bytes(zstd.compress(arch_lines))
+
+            with patch.object(Path, "home", return_value=fake_home), patch.dict(
+                os.environ,
+                {"CODEX_HOME": str(fake_home / ".codex"), "SEEDBRIDGE_HOME": str(Path(tmp) / "bridge")},
+                clear=False,
+            ):
+                report = seedbridge_client.scan()
+                by_p = {p["provider"]: p for p in report["platforms"]}
+                self.assertTrue(by_p["codex"]["detected"])
+                self.assertEqual(by_p["codex"]["file_count"], 2)
+                self.assertEqual(by_p["codex"]["conversation_count"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

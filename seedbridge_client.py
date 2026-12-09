@@ -682,7 +682,7 @@ def discover():
     return results
 
 
-def scan(max_files_per_source=1000):
+def scan(max_files_per_source=5000):
     """Discover all known local AI platforms and count exact readable conversation files & chats."""
     discovered = discover()
     entries = []

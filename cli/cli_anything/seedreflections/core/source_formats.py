@@ -21,9 +21,38 @@ from pathlib import Path
 from typing import Any
 
 try:
+    from compression import zstd as _stdlib_zstd
+except ImportError:
+    _stdlib_zstd = None
+
+try:
+    import zstandard as _thirdparty_zstd
+except ImportError:
+    _thirdparty_zstd = None
+
+try:
     import ijson
 except ImportError:
     ijson = None
+
+
+def _decompress_zst(raw: bytes) -> bytes:
+    if _stdlib_zstd is not None:
+        return _stdlib_zstd.decompress(raw)
+    if _thirdparty_zstd is not None:
+        return _thirdparty_zstd.ZstdDecompressor().decompress(raw)
+    raise RuntimeError("Zstandard decompression requires Python 3.14+ or the zstandard package")
+
+
+def _iter_jsonl_lines(path: Path):
+    if path.name.lower().endswith(".jsonl.zst"):
+        text = _decompress_zst(path.read_bytes()).decode("utf-8-sig", errors="replace")
+        for line in text.splitlines():
+            yield line
+        return
+    with path.open("r", encoding="utf-8-sig") as stream:
+        for line in stream:
+            yield line
 
 CONVERSATION_SUFFIXES = {".json", ".jsonl"}
 WORK_DOC_SUFFIXES = {".md", ".markdown", ".txt", ".rst", ".csv"}
@@ -139,7 +168,7 @@ def provider_catalog() -> dict[str, dict[str, Any]]:
     return {
         "antigravity": {"name": "Antigravity (Chats)", "paths": antigravity_paths},
         "antigravity_docs": {"name": "Antigravity Docs & Blueprints", "paths": antigravity_paths},
-        "codex": {"name": "Codex", "paths": [codex_home / "sessions"]},
+        "codex": {"name": "Codex", "paths": [codex_home / "sessions", codex_home / "archived_sessions"]},
         "claude_code": {"name": "Claude Code", "paths": [claude_home / "projects"]},
         "claude_cowork": {"name": "Claude Cowork", "paths": cowork},
         "cursor": {"name": "Cursor", "paths": cursor},
@@ -249,6 +278,8 @@ def eligible_file(path: Path, provider: str) -> bool:
             return 40 <= st.st_size <= _MAX_WORK_DOC_BYTES
         except OSError:
             return False
+    if provider == "codex":
+        return path.suffix.lower() in CONVERSATION_SUFFIXES or path.name.lower().endswith(".jsonl.zst")
     if provider == "aider":
         return path.name == ".aider.chat.history.md" or path.suffix.lower() in CONVERSATION_SUFFIXES
     if provider == "google_ai_studio":
@@ -452,37 +483,36 @@ def parse_jsonl_conversation(path: Path, root: Path, provider: str) -> dict[str,
     session_id = None
     title = None
     cwd = None
-    with path.open("r", encoding="utf-8-sig") as stream:
-        for line_number, raw_line in enumerate(stream, 1):
-            if not raw_line.strip():
-                continue
-            try:
-                record = json.loads(raw_line)
-            except json.JSONDecodeError as exc:
-                raise ValueError(f"Invalid JSONL at line {line_number}") from exc
-            if not isinstance(record, dict):
-                continue
-            payload = record.get("payload") if isinstance(record.get("payload"), dict) else None
-            session_id = session_id or record.get("sessionId") or record.get("session_id")
-            cwd = cwd or record.get("cwd")
-            if payload and record.get("type") == "session_meta":
-                session_id = session_id or payload.get("id")
-                cwd = cwd or payload.get("cwd")
-            message, role = _record_message(record)
-            if role not in {"user", "assistant", "system", "tool"}:
-                continue
-            content = _text(message.get("content") or message.get("text") or record.get("content"))
-            if not content.strip():
-                continue
-            messages.append({
-                "id": str(record.get("uuid") or record.get("id") or message.get("id") or f"line-{line_number}"),
-                "parent_source_id": record.get("parentUuid") or record.get("parent_id") or message.get("parentId"),
-                "role": role,
-                "content": content,
-                "created_at": record.get("timestamp") or record.get("created_at") or message.get("created_at"),
-            })
-            if not title and role == "user":
-                title = " ".join(content.split())[:100]
+    for line_number, raw_line in enumerate(_iter_jsonl_lines(path), 1):
+        if not raw_line.strip():
+            continue
+        try:
+            record = json.loads(raw_line)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Invalid JSONL at line {line_number}") from exc
+        if not isinstance(record, dict):
+            continue
+        payload = record.get("payload") if isinstance(record.get("payload"), dict) else None
+        session_id = session_id or record.get("sessionId") or record.get("session_id")
+        cwd = cwd or record.get("cwd")
+        if payload and record.get("type") == "session_meta":
+            session_id = session_id or payload.get("id")
+            cwd = cwd or payload.get("cwd")
+        message, role = _record_message(record)
+        if role not in {"user", "assistant", "system", "tool"}:
+            continue
+        content = _text(message.get("content") or message.get("text") or record.get("content"))
+        if not content.strip():
+            continue
+        messages.append({
+            "id": str(record.get("uuid") or record.get("id") or message.get("id") or f"line-{line_number}"),
+            "parent_source_id": record.get("parentUuid") or record.get("parent_id") or message.get("parentId"),
+            "role": role,
+            "content": content,
+            "created_at": record.get("timestamp") or record.get("created_at") or message.get("created_at"),
+        })
+        if not title and role == "user":
+            title = " ".join(content.split())[:100]
     if not messages:
         return None
     relative = path.relative_to(root).as_posix()
@@ -1269,7 +1299,7 @@ def iter_conversations_from_file(path: Path, root: Path, provider: str):
     if suffix == ".ics" and provider == "exports":
         yield from _iter_ics_calendar(path.read_bytes(), relative, title_hint=path.name)
         return
-    if suffix == ".jsonl":
+    if suffix == ".jsonl" or path.name.lower().endswith(".jsonl.zst"):
         conv = parse_jsonl_conversation(path, root, provider)
         if conv:
             yield conv
