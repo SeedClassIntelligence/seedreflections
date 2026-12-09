@@ -9,7 +9,7 @@ conversation files incrementally via SHA-256 hashing.
 """
 from __future__ import annotations
 
-import argparse, base64, ctypes, hashlib, json, os, platform, shutil, socket, sqlite3, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
+import argparse, base64, ctypes, hashlib, json, os, platform, shutil, socket, sqlite3, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, zipfile
 from contextlib import contextmanager
 from ctypes import wintypes
 from datetime import datetime, timezone
@@ -32,10 +32,12 @@ except ImportError:
         provider_catalog,
     )
 
-VERSION = "3.0"
+VERSION = "3.1"
 DEFAULT_SERVER = "https://seedreflections.com"
 MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024
+MAX_ZIP_BYTES = 50 * 1024 * 1024 * 1024
 MAX_SESSION_FILE_BYTES = 250 * 1024 * 1024
+FAST_ZIP_HASH_THRESHOLD = 100 * 1024 * 1024
 PROVIDERS = provider_catalog()
 
 
@@ -44,10 +46,26 @@ def _providers():
 
 
 def _file_limit(path):
-    return MAX_FILE_BYTES if path.suffix.lower() in {".json", ".zip"} else MAX_SESSION_FILE_BYTES
+    suffix = path.suffix.lower()
+    if suffix == ".zip":
+        return MAX_ZIP_BYTES
+    return MAX_FILE_BYTES if suffix == ".json" else MAX_SESSION_FILE_BYTES
 
 
 def _file_sha256(path):
+    """Hash files for incremental sync; for >100MB ZIPs (e.g. 2GB+ Google Takeout parts),
+    fingerprint size + mtime + ZIP central directory so we never re-read 24GB of media every 60s."""
+    st = path.stat()
+    if path.suffix.lower() == ".zip" and st.st_size > FAST_ZIP_HASH_THRESHOLD:
+        digest = hashlib.sha256()
+        digest.update(f"zipv1:{st.st_size}:{st.st_mtime_ns}\n".encode("utf-8"))
+        try:
+            with zipfile.ZipFile(path) as zf:
+                for info in zf.infolist():
+                    digest.update(f"{info.filename}|{info.file_size}|{info.CRC}\n".encode("utf-8", errors="replace"))
+            return digest.hexdigest()
+        except Exception:
+            pass
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         for block in iter(lambda: stream.read(1024 * 1024), b""):

@@ -41,6 +41,7 @@ EXPORTS = {"application/vnd.google-apps.document": ("text/plain", ".txt"),
            "application/vnd.google-apps.spreadsheet": ("text/csv", ".csv"),
            "application/vnd.google-apps.presentation": ("text/plain", ".txt")}
 DOWNLOADS = {"application/pdf": ".pdf", "text/plain": ".txt", "text/markdown": ".md", "text/csv": ".csv", "text/html": ".html",
+             "application/json": ".json", "application/vnd.google-makersuite.prompt": ".json",
              "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx"}
 _ID = re.compile(r"^(root|[A-Za-z0-9_-]{5,120})$")
@@ -253,7 +254,7 @@ def preview(workspace_id, folder_id, folder_name, deployment_mode):
 
 def _filename(name, extension):
     stem = re.sub(r"[^\w\- .()]+", "_", name).strip(" .")[:80] or "file"
-    stem = re.sub(r"\.(pdf|txt|md|csv|html|docx|xlsx)$", "", stem, flags=re.I)
+    stem = re.sub(r"\.(pdf|txt|md|csv|html|docx|xlsx|json)$", "", stem, flags=re.I)
     return "drive-" + stem + extension
 
 

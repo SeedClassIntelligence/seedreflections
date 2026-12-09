@@ -5,6 +5,8 @@ installed SeedBridge companion and the in-app local connector use it.
 """
 from __future__ import annotations
 
+import html
+from html.parser import HTMLParser
 import json
 import hashlib
 import os
@@ -21,8 +23,61 @@ except ImportError:
     ijson = None
 
 CONVERSATION_SUFFIXES = {".json", ".jsonl"}
-PROVIDER_SUFFIXES = {"aider": {".md"}, "exports": {".json", ".zip"}}
+PROVIDER_SUFFIXES = {"aider": {".md"}, "exports": {".json", ".zip", ".html", ".ics"}}
 _SKIP_DIR_NAMES = {"node_modules", ".git", "__pycache__", "browser_evidence", "scratch", "steps", ".user_uploaded"}
+_EXPORT_SUBDIR_HINTS = (
+    "takeout", "google ai studio", "ai studio", "my activity", "gemini",
+    "drive", "calendar", "keep", "chatgpt", "openai", "claude", "anthropic", "grok",
+)
+_MEDIA_AND_BINARY_EXTS = frozenset({
+    ".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".heif", ".bmp", ".tif", ".tiff", ".svg", ".raw", ".cr2", ".nef", ".dng",
+    ".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v", ".3gp", ".wmv", ".flv",
+    ".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac", ".opus",
+    ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+    ".exe", ".dll", ".msi", ".dmg", ".pkg", ".iso", ".bin", ".apk", ".ipa", ".so", ".dylib",
+    ".zip", ".tar", ".gz", ".7z", ".rar", ".sqlite", ".db",
+})
+
+
+class _HTMLTextExtractor(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self._parts: list[str] = []
+        self._skip = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        if t in {"script", "style"}:
+            self._skip = True
+        elif t in {"br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4"}:
+            self._parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t in {"script", "style"}:
+            self._skip = False
+        elif t in {"p", "div", "li", "tr"}:
+            self._parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if not self._skip and data:
+            self._parts.append(data)
+
+    def get_text(self) -> str:
+        raw = html.unescape("".join(self._parts))
+        lines = [" ".join(ln.split()) for ln in raw.splitlines()]
+        return "\n".join(ln for ln in lines if ln).strip()
+
+
+def _html_to_text(raw_html: str) -> str:
+    parser = _HTMLTextExtractor()
+    try:
+        parser.feed(raw_html or "")
+        parser.close()
+        return parser.get_text()
+    except Exception:
+        cleaned = re.sub(r"<[^>]+>", " ", raw_html or "")
+        return re.sub(r"\s+", " ", html.unescape(cleaned)).strip()
 
 
 def provider_catalog() -> dict[str, dict[str, Any]]:
@@ -48,6 +103,24 @@ def provider_catalog() -> dict[str, dict[str, Any]]:
     ) if p]
     antigravity_paths = [home / ".gemini" / "antigravity" / "brain"]
     downloads_paths = [home / "Downloads"]
+    ai_studio_candidates = [
+        home / "Downloads" / "Google AI Studio",
+        home / "Google Drive" / "My Drive" / "Google AI Studio",
+        home / "Google Drive" / "Google AI Studio",
+        home / "My Drive" / "Google AI Studio",
+    ]
+    if os.name == "nt":
+        for drive_letter in ("G", "H", "I", "D", "E"):
+            ai_studio_candidates.append(Path(f"{drive_letter}:\\My Drive\\Google AI Studio"))
+    elif sys.platform == "darwin":
+        cloud_root = home / "Library" / "CloudStorage"
+        try:
+            if cloud_root.is_dir():
+                for child in cloud_root.iterdir():
+                    if child.name.startswith("GoogleDrive-"):
+                        ai_studio_candidates.append(child / "My Drive" / "Google AI Studio")
+        except OSError:
+            pass
     return {
         "antigravity": {"name": "Antigravity", "paths": antigravity_paths},
         "codex": {"name": "Codex", "paths": [codex_home / "sessions"]},
@@ -55,13 +128,14 @@ def provider_catalog() -> dict[str, dict[str, Any]]:
         "claude_cowork": {"name": "Claude Cowork", "paths": cowork},
         "cursor": {"name": "Cursor", "paths": cursor},
         "gemini_cli": {"name": "Gemini CLI", "paths": [home / ".gemini" / "tmp"]},
+        "google_ai_studio": {"name": "Google AI Studio (Drive / Local)", "paths": ai_studio_candidates},
         "opencode": {"name": "OpenCode", "paths": opencode_paths},
         "jan": {"name": "Jan", "paths": [p for p in (
             appdata / "Jan" / "data" / "threads" if appdata else None,
             home / "Library" / "Application Support" / "Jan" / "data" / "threads" if sys.platform == "darwin" else None,
             home / ".local" / "share" / "Jan" / "data" / "threads" if os.name != "nt" else None,
         ) if p]},
-        "exports": {"name": "AI Exports (Downloads)", "paths": downloads_paths},
+        "exports": {"name": "AI Exports & Google Takeout (Downloads)", "paths": downloads_paths},
         "aider": {"name": "Aider", "paths": []},
         "open_webui": {"name": "Open WebUI export", "paths": []},
         "librechat": {"name": "LibreChat export", "paths": []},
@@ -76,20 +150,71 @@ def _looks_like_ai_export_json(path: Path) -> bool:
             head = fh.read(8192).decode("utf-8", errors="ignore")
     except OSError:
         return False
-    return any(marker in head for marker in ('"mapping"', '"chat_messages"', '"chunkedPrompt"', '"safeHtmlItem"', '"conversations"'))
+    return any(
+        marker in head
+        for marker in (
+            '"mapping"',
+            '"chat_messages"',
+            '"chunkedPrompt"',
+            '"runSettings"',
+            '"safeHtmlItem"',
+            '"conversations"',
+            '"Gemini Apps"',
+            '"textContent"',
+            '"responses"',
+        )
+    )
+
+
+def _zip_member_kind(member_name: str) -> str | None:
+    """Classify a ZIP member path without reading its payload. Returns kind or None if ignored."""
+    norm = member_name.replace("\\", "/")
+    low = norm.lower()
+    base = Path(norm).name.lower()
+    if not base or base.startswith(".") or "__macosx" in low:
+        return None
+    suffix = Path(base).suffix.lower()
+    if suffix in _MEDIA_AND_BINARY_EXTS:
+        return None
+    if base in {"conversations.json", "chat.json", "chats.json", "prod-grok-backend.json"}:
+        return "export_json"
+    if suffix == ".json" and any(k in low for k in ("conversation", "chatgpt", "claude", "grok", "perplexity", "deepseek")):
+        return "export_json"
+    if "gemini" in low and suffix == ".json":
+        return "takeout_gemini_json"
+    if "gemini" in low and suffix == ".html" and ("myactivity" in base or "activity" in base or "gemini" in base):
+        return "takeout_gemini_html"
+    if "google ai studio" in low and suffix in {"", ".json", ".prompt"}:
+        return "ai_studio_prompt"
+    if ("takeout/calendar/" in low or "/calendar/" in low) and suffix == ".ics":
+        return "takeout_calendar_ics"
+    if ("takeout/keep/" in low or "/keep/" in low) and suffix == ".json":
+        return "takeout_keep_json"
+    return None
 
 
 def _looks_like_ai_export_zip(path: Path) -> bool:
+    """Inspect full ZIP central directory (never reads media payloads — <10ms even on 2GB Takeout ZIPs)."""
     try:
         with zipfile.ZipFile(path) as zf:
-            names = zf.namelist()[:200]
-            return any(
-                Path(n).name.lower() in {"conversations.json", "chat.json", "chats.json"}
-                or (n.lower().endswith(".json") and ("conversation" in n.lower() or "chatgpt" in n.lower() or "claude" in n.lower()))
-                for n in names
-            )
+            for name in zf.namelist():
+                if _zip_member_kind(name) is not None:
+                    return True
+            return False
     except Exception:
         return False
+
+
+def _looks_like_takeout_gemini_html(path: Path) -> bool:
+    low = str(path).replace("\\", "/").lower()
+    if "gemini" not in low:
+        return False
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(8192).decode("utf-8", errors="ignore")
+    except OSError:
+        return False
+    return "content-cell" in head and ("Gemini" in head or "Prompted" in head)
 
 
 def eligible_file(path: Path, provider: str) -> bool:
@@ -97,12 +222,28 @@ def eligible_file(path: Path, provider: str) -> bool:
         return path.name == "transcript.jsonl"
     if provider == "aider":
         return path.name == ".aider.chat.history.md" or path.suffix.lower() in CONVERSATION_SUFFIXES
+    if provider == "google_ai_studio":
+        suffix = path.suffix.lower()
+        if suffix in _MEDIA_AND_BINARY_EXTS:
+            return False
+        if suffix in {"", ".json", ".prompt"}:
+            return _looks_like_ai_export_json(path)
+        return False
     if provider == "exports":
         suffix = path.suffix.lower()
         if suffix == ".zip":
             return _looks_like_ai_export_zip(path)
         if suffix == ".json":
             return _looks_like_ai_export_json(path)
+        if suffix == ".html":
+            return _looks_like_takeout_gemini_html(path)
+        if suffix == ".ics":
+            low = str(path).replace("\\", "/").lower()
+            return "takeout" in low or "calendar" in low
+        if suffix == "":
+            low = str(path).replace("\\", "/").lower()
+            if "google ai studio" in low:
+                return _looks_like_ai_export_json(path)
         return False
     return path.suffix.lower() in CONVERSATION_SUFFIXES
 
@@ -110,7 +251,7 @@ def eligible_file(path: Path, provider: str) -> bool:
 def candidate_conversation_files(root: Path, provider: str, max_files: int = 5000) -> list[Path]:
     """Safely enumerate eligible conversation files under root without following symlinks outside root."""
     files: list[Path] = []
-    max_depth = 1 if provider == "exports" else 8
+    max_depth = 5 if provider == "exports" else 8
     root_resolved = root.resolve()
     for dirpath, dirnames, filenames in os.walk(root_resolved):
         cur = Path(dirpath)
@@ -120,6 +261,17 @@ def candidate_conversation_files(root: Path, provider: str, max_files: int = 500
             continue
         if provider == "antigravity":
             dirnames[:] = [d for d in dirnames if d not in _SKIP_DIR_NAMES]
+        elif provider == "exports":
+            if depth == 0:
+                # Only recurse into recognized Takeout / AI export folders inside Downloads
+                dirnames[:] = [
+                    d for d in dirnames
+                    if d not in _SKIP_DIR_NAMES
+                    and not d.startswith(".")
+                    and any(h in d.lower() for h in _EXPORT_SUBDIR_HINTS)
+                ]
+            else:
+                dirnames[:] = [d for d in dirnames if d not in _SKIP_DIR_NAMES and not d.startswith(".")]
         else:
             dirnames[:] = [d for d in dirnames if d not in _SKIP_DIR_NAMES and not d.startswith(".")]
         if depth >= max_depth:
@@ -501,12 +653,276 @@ def _open_webui_conversation(item: dict[str, Any], index: int) -> dict[str, Any]
     }
 
 
+def _parse_ai_studio_prompt(item: dict[str, Any], relative: str, title_hint: str = "") -> dict[str, Any] | None:
+    """Normalize a Google AI Studio prompt JSON (from Drive, Takeout, or local folder)."""
+    prompt = item.get("chunkedPrompt")
+    chunks = prompt.get("chunks") if isinstance(prompt, dict) else None
+    if not isinstance(chunks, list):
+        return None
+    messages: list[dict[str, Any]] = []
+    fallback_thoughts: list[dict[str, Any]] = []
+    for idx, chunk in enumerate(chunks):
+        if not isinstance(chunk, dict):
+            continue
+        text = str(chunk.get("text") or chunk.get("content") or "").strip()
+        if not text:
+            continue
+        role_raw = str(chunk.get("role") or "user").lower()
+        role = "assistant" if role_raw == "model" else ("user" if role_raw == "human" else role_raw)
+        entry = {"id": f"ais-{idx}", "role": role, "content": text}
+        if chunk.get("isThought"):
+            fallback_thoughts.append(entry)
+        else:
+            messages.append(entry)
+    if not messages:
+        messages = fallback_thoughts
+    if not messages:
+        return None
+    base_name = Path(title_hint or relative.split("!")[-1]).stem.strip()
+    first_user = next((m["content"] for m in messages if m["role"] == "user"), "")
+    title = base_name if base_name and base_name.lower() not in {"prompt", "untitled", "export"} else (" ".join(first_user.split())[:100] or "Google AI Studio Prompt")
+    digest = hashlib.sha256((relative + "\0" + title + "\0" + messages[0]["content"][:200]).encode("utf-8")).hexdigest()[:14]
+    return {
+        "id": f"aistudio:{digest}",
+        "title": title,
+        "source_platform": "google_ai_studio",
+        "source_path": relative,
+        "messages": messages,
+    }
+
+
+def _parse_takeout_gemini_entry(item: dict[str, Any], relative: str, index: int) -> dict[str, Any] | None:
+    """Normalize a single Google Takeout Gemini Apps MyActivity.json record."""
+    header = str(item.get("header") or "")
+    if "safeHtmlItem" not in item and not header.lower().startswith("gemini"):
+        return None
+    raw_title = str(item.get("title") or "").strip()
+    prompt_text = re.sub(r"^(Prompted|Asked|Said|Used Gemini Apps:?)\s*", "", raw_title, flags=re.I).strip()
+    html_parts: list[str] = []
+    for sub in item.get("safeHtmlItem") or []:
+        if isinstance(sub, dict) and sub.get("html"):
+            html_parts.append(_html_to_text(str(sub["html"])))
+        elif isinstance(sub, str) and sub.strip():
+            html_parts.append(_html_to_text(sub))
+    answer_text = "\n\n".join(p for p in html_parts if p).strip()
+    if not prompt_text and not answer_text:
+        return None
+    ts = item.get("time")
+    messages: list[dict[str, Any]] = []
+    if prompt_text:
+        messages.append({"id": f"gem-{index}-u", "role": "user", "content": prompt_text, "created_at": ts})
+    if answer_text:
+        messages.append({"id": f"gem-{index}-a", "role": "assistant", "content": answer_text, "created_at": ts})
+    digest = hashlib.sha256(f"{ts}|{prompt_text[:200]}|{answer_text[:200]}".encode("utf-8")).hexdigest()[:14]
+    return {
+        "id": f"gemini-takeout:{digest}",
+        "title": " ".join((prompt_text or answer_text).split())[:100],
+        "source_platform": "gemini",
+        "source_path": relative,
+        "created_at": ts,
+        "updated_at": ts,
+        "messages": messages,
+    }
+
+
+_TAKEOUT_CELL_RE = re.compile(
+    r'<div[^>]+class="[^"]*content-cell[^"]*mdl-cell--6-col[^"]*"[^>]*>(.*?)</div>',
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def _iter_takeout_gemini_html(raw_bytes: bytes, relative: str):
+    """Parse Google Takeout Gemini Apps MyActivity.html into clean user/assistant turns."""
+    doc = raw_bytes.decode("utf-8-sig", errors="replace")
+    cells = _TAKEOUT_CELL_RE.findall(doc)
+    for idx, cell_html in enumerate(cells, 1):
+        text = _html_to_text(cell_html)
+        if not text:
+            continue
+        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+        if not lines:
+            continue
+        first = lines[0]
+        if not re.match(r"^(Prompted|Asked|Said)\b", first, flags=re.I) and "gemini" not in relative.lower():
+            continue
+        prompt_text = re.sub(r"^(Prompted|Asked|Said)\s+", "", first, flags=re.I).strip()
+        created_at = None
+        body_start = 1
+        if len(lines) > 1 and re.search(r"\b(?:20\d{2}|19\d{2})\b", lines[1]) and len(lines[1]) <= 64:
+            created_at = lines[1]
+            body_start = 2
+        answer_text = "\n".join(lines[body_start:]).strip()
+        if not prompt_text and not answer_text:
+            continue
+        messages: list[dict[str, Any]] = []
+        if prompt_text:
+            messages.append({"id": f"gemhtml-{idx}-u", "role": "user", "content": prompt_text, "created_at": created_at})
+        if answer_text:
+            messages.append({"id": f"gemhtml-{idx}-a", "role": "assistant", "content": answer_text, "created_at": created_at})
+        digest = hashlib.sha256(f"{created_at}|{prompt_text[:200]}|{answer_text[:200]}".encode("utf-8")).hexdigest()[:14]
+        yield {
+            "id": f"gemini-html:{digest}",
+            "title": " ".join((prompt_text or answer_text).split())[:100],
+            "source_platform": "gemini",
+            "source_path": relative,
+            "created_at": created_at,
+            "updated_at": created_at,
+            "messages": messages,
+        }
+
+
+def _parse_takeout_keep_json(item: dict[str, Any], relative: str, title_hint: str = "") -> dict[str, Any] | None:
+    """Normalize a Google Keep JSON note from Google Takeout."""
+    if item.get("isTrashed"):
+        return None
+    if "textContent" not in item and "listContent" not in item:
+        return None
+    title = str(item.get("title") or "").strip()
+    body_parts: list[str] = []
+    if item.get("textContent"):
+        body_parts.append(str(item["textContent"]).strip())
+    if isinstance(item.get("listContent"), list):
+        for entry in item["listContent"]:
+            if isinstance(entry, dict) and entry.get("text"):
+                mark = "[x]" if entry.get("isChecked") else "[ ]"
+                body_parts.append(f"- {mark} {entry['text']}")
+    labels = [str(lb.get("name")) for lb in (item.get("labels") or []) if isinstance(lb, dict) and lb.get("name")]
+    if labels:
+        body_parts.append(f"Labels: {', '.join(labels)}")
+    body = "\n".join(p for p in body_parts if p).strip()
+    if not title and not body:
+        return None
+    ts_iso = None
+    usec = item.get("userEditedTimestampUsec") or item.get("createdTimestampUsec")
+    if isinstance(usec, (int, float)) and usec > 0:
+        try:
+            ts_iso = datetime.fromtimestamp(float(usec) / 1_000_000.0, timezone.utc).isoformat()
+        except (ValueError, OSError, OverflowError):
+            ts_iso = None
+    final_title = title or Path(title_hint or relative.split("!")[-1]).stem or " ".join(body.split())[:80]
+    digest = hashlib.sha256(f"keep|{final_title}|{body[:200]}".encode("utf-8")).hexdigest()[:14]
+    return {
+        "id": f"google-keep:{digest}",
+        "title": final_title[:120],
+        "source_platform": "google_keep",
+        "source_path": relative,
+        "created_at": ts_iso,
+        "updated_at": ts_iso,
+        "messages": [{"id": f"keep-{digest}", "role": "user", "content": f"# {final_title}\n\n{body}".strip(), "created_at": ts_iso}],
+    }
+
+
+def _iter_ics_calendar(raw_bytes: bytes, relative: str, title_hint: str = ""):
+    """Parse RFC 5545 Google Calendar .ics exports into clean, searchable schedule records."""
+    text = raw_bytes.decode("utf-8-sig", errors="replace")
+    # RFC 5545 line unfolding (CRLF/LF followed by space or tab)
+    unfolded = re.sub(r"\r?\n[ \t]", "", text)
+    cal_name = Path(title_hint or relative.split("!")[-1]).stem.strip() or "Google Calendar"
+    events: list[dict[str, str]] = []
+    in_event = False
+    cur: dict[str, str] = {}
+    for raw_line in unfolded.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("X-WR-CALNAME:") and not in_event:
+            val = line.split(":", 1)[1].strip()
+            if val:
+                cal_name = val
+        elif line == "BEGIN:VEVENT":
+            in_event = True
+            cur = {}
+        elif line == "END:VEVENT" and in_event:
+            in_event = False
+            if cur.get("SUMMARY") or cur.get("DTSTART"):
+                events.append(cur)
+            cur = {}
+        elif in_event and ":" in line:
+            k_part, v_part = line.split(":", 1)
+            key = k_part.split(";", 1)[0].upper()
+            if key in {"SUMMARY", "DTSTART", "DTEND", "LOCATION", "DESCRIPTION", "STATUS"}:
+                cleaned = v_part.replace("\\n", " ").replace("\\,", ",").replace("\\;", ";").strip()
+                if cleaned:
+                    cur[key] = cleaned
+    if not events:
+        return
+    events.sort(key=lambda e: e.get("DTSTART", ""))
+    chunk_size = 200
+    for chunk_idx in range(0, len(events), chunk_size):
+        slice_ev = events[chunk_idx:chunk_idx + chunk_size]
+        lines_out = [f"Calendar: {cal_name} ({len(slice_ev)} events)"]
+        for ev in slice_ev:
+            dt = ev.get("DTSTART", "")
+            if len(dt) >= 8 and dt[:8].isdigit():
+                dt_fmt = f"{dt[0:4]}-{dt[4:6]}-{dt[6:8]}" + (f" {dt[9:11]}:{dt[11:13]}" if len(dt) >= 13 and dt[8:9] == "T" else "")
+            else:
+                dt_fmt = dt
+            summary = ev.get("SUMMARY", "(No title)")
+            loc = f" · Location: {ev['LOCATION']}" if ev.get("LOCATION") else ""
+            desc = f" — {ev['DESCRIPTION'][:180]}" if ev.get("DESCRIPTION") else ""
+            lines_out.append(f"- [{dt_fmt}] {summary}{loc}{desc}")
+        part_label = f" (Part {chunk_idx // chunk_size + 1})" if len(events) > chunk_size else ""
+        title = f"Google Calendar · {cal_name}{part_label}"
+        digest = hashlib.sha256(f"gcal|{cal_name}|{chunk_idx}|{len(slice_ev)}".encode("utf-8")).hexdigest()[:14]
+        yield {
+            "id": f"gcal:{digest}",
+            "title": title[:120],
+            "source_platform": "google_calendar",
+            "source_path": relative,
+            "messages": [{"id": f"gcal-{digest}", "role": "user", "content": "\n".join(lines_out)}],
+        }
+
+
+def _parse_grok_conversation(item: dict[str, Any], relative: str, index: int) -> dict[str, Any] | None:
+    """Normalize xAI Grok prod-grok-backend.json conversation objects."""
+    conv_meta = item.get("conversation") if isinstance(item.get("conversation"), dict) else {}
+    responses = item.get("responses")
+    if not isinstance(responses, list):
+        return None
+    messages: list[dict[str, Any]] = []
+    for idx, entry in enumerate(responses, 1):
+        resp = entry.get("response") if isinstance(entry, dict) and isinstance(entry.get("response"), dict) else entry
+        if not isinstance(resp, dict):
+            continue
+        content = _text(resp.get("message") or resp.get("content") or resp.get("text")).strip()
+        if not content:
+            continue
+        sender = str(resp.get("sender") or resp.get("role") or "user").lower()
+        role = "user" if sender in {"human", "user"} else "assistant"
+        messages.append({
+            "id": str(resp.get("_id") or resp.get("id") or f"grok-{idx}"),
+            "role": role,
+            "content": content,
+            "created_at": resp.get("create_time") or resp.get("created_at"),
+        })
+    if not messages:
+        return None
+    title = str(conv_meta.get("title") or "").strip() or " ".join(messages[0]["content"].split())[:100] or f"Grok conversation {index}"
+    return {
+        "id": str(conv_meta.get("id") or f"grok:{relative}:{index}"),
+        "title": title,
+        "source_platform": "grok",
+        "source_path": relative,
+        "created_at": conv_meta.get("create_time"),
+        "updated_at": conv_meta.get("modify_time") or conv_meta.get("create_time"),
+        "messages": messages,
+    }
+
+
 def _normalize_json_item(item: Any, provider: str, index: int, relative: str) -> dict[str, Any] | None:
     if not isinstance(item, dict):
         return None
+    if "chunkedPrompt" in item:
+        return _parse_ai_studio_prompt(item, relative)
+    if "safeHtmlItem" in item or str(item.get("header") or "").lower().startswith("gemini"):
+        return _parse_takeout_gemini_entry(item, relative, index)
+    if isinstance(item.get("responses"), list) and (isinstance(item.get("conversation"), dict) or "grok" in relative.lower()):
+        return _parse_grok_conversation(item, relative, index)
+    if ("textContent" in item or "listContent" in item) and ("keep" in relative.lower() or "isPinned" in item or "userEditedTimestampUsec" in item):
+        return _parse_takeout_keep_json(item, relative)
     if provider == "open_webui" or isinstance(item.get("chat"), dict) and isinstance(item["chat"].get("history"), dict):
         item = _open_webui_conversation(item, index)
-    elif not (isinstance(item.get("messages"), list) or isinstance(item.get("chat_messages"), list) or isinstance(item.get("mapping"), dict) or isinstance(item.get("turns"), list) or "chunkedPrompt" in item or "safeHtmlItem" in item):
+    elif not (isinstance(item.get("messages"), list) or isinstance(item.get("chat_messages"), list) or isinstance(item.get("mapping"), dict) or isinstance(item.get("turns"), list)):
         return None
     if item is None:
         return None
@@ -519,8 +935,6 @@ def _normalize_json_item(item: Any, provider: str, index: int, relative: str) ->
             platform = "chatgpt"
         elif isinstance(item.get("chat_messages"), list):
             platform = "claude"
-        elif "chunkedPrompt" in item or "safeHtmlItem" in item:
-            platform = "gemini"
         else:
             platform = "generic"
     else:
@@ -549,35 +963,58 @@ def _iter_json_bytes(raw_bytes: bytes, provider: str, relative: str):
                     if normalized:
                         yield normalized
                 return
-        raw = data.get("conversation") if isinstance(data.get("conversation"), dict) else data
+        raw = data.get("conversation") if isinstance(data.get("conversation"), dict) and not isinstance(data.get("responses"), list) else data
         normalized = _normalize_json_item(raw, provider, 1, relative)
         if normalized:
             yield normalized
 
 
 def iter_conversations_from_file(path: Path, root: Path, provider: str):
-    """Yield one conversation at a time from large JSON arrays, ZIP exports, and known logs."""
+    """Yield one conversation at a time from large JSON arrays, multi-GB Takeout/AI ZIPs, HTML/ICS exports, and known logs."""
     relative = path.relative_to(root).as_posix()
+    suffix = path.suffix.lower()
     if provider == "aider" and path.name == ".aider.chat.history.md":
         yield from parse_aider_history(path, root)
         return
-    if path.suffix.lower() == ".zip" and provider == "exports":
+    if suffix == ".zip" and provider == "exports":
         with zipfile.ZipFile(path) as zf:
             for info in zf.infolist():
-                if info.is_dir() or not info.filename.lower().endswith(".json") or info.file_size > 250 * 1024 * 1024:
+                if info.is_dir() or info.file_size > 250 * 1024 * 1024:
                     continue
-                if Path(info.filename).name.lower() in {"conversations.json", "chat.json", "chats.json"} or "conversation" in info.filename.lower():
-                    try:
-                        yield from _iter_json_bytes(zf.read(info), provider, f"{relative}!{info.filename}")
-                    except Exception:
-                        continue
+                kind = _zip_member_kind(info.filename)
+                if not kind:
+                    continue
+                member_rel = f"{relative}!{info.filename}"
+                try:
+                    raw_member = zf.read(info)
+                    if kind == "takeout_gemini_html":
+                        yield from _iter_takeout_gemini_html(raw_member, member_rel)
+                    elif kind == "takeout_calendar_ics":
+                        yield from _iter_ics_calendar(raw_member, member_rel, title_hint=Path(info.filename).name)
+                    elif kind in {"export_json", "takeout_gemini_json", "ai_studio_prompt", "takeout_keep_json"}:
+                        yield from _iter_json_bytes(raw_member, provider, member_rel)
+                except Exception:
+                    continue
         return
-    if path.suffix.lower() == ".jsonl":
+    if suffix == ".html" and provider == "exports":
+        yield from _iter_takeout_gemini_html(path.read_bytes(), relative)
+        return
+    if suffix == ".ics" and provider == "exports":
+        yield from _iter_ics_calendar(path.read_bytes(), relative, title_hint=path.name)
+        return
+    if suffix == ".jsonl":
         conv = parse_jsonl_conversation(path, root, provider)
         if conv:
             yield conv
         return
-    if path.suffix.lower() != ".json":
+    if suffix not in {".json", ".prompt", ""}:
+        return
+    if suffix in {".prompt", ""}:
+        # Extensionless Google AI Studio prompt files from Drive / Takeout
+        try:
+            yield from _iter_json_bytes(path.read_bytes(), provider, relative)
+        except Exception:
+            return
         return
     if ijson is None:
         yield from _iter_json_bytes(path.read_bytes(), provider, relative)
@@ -603,7 +1040,7 @@ def iter_conversations_from_file(path: Path, root: Path, provider: str):
             return
     if first == b"{":
         data = json.loads(path.read_text(encoding="utf-8-sig"))
-        raw = data.get("conversation") if isinstance(data, dict) and isinstance(data.get("conversation"), dict) else data
+        raw = data.get("conversation") if isinstance(data, dict) and isinstance(data.get("conversation"), dict) and not isinstance(data.get("responses"), list) else data
         normalized = _normalize_json_item(raw, provider, 1, relative)
         if normalized:
             yield normalized

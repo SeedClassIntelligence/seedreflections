@@ -97,12 +97,13 @@ def import_json(workspace_id, content, filename="export.json"):
                 continue
             source_id = _source_id(raw, index)
             raw_title = str(raw.get("title") or raw.get("name") or raw.get("subject") or "")
+            item_platform = _platform([raw], filename) if (raw.get("source_platform") or raw.get("platform")) else platform
             messages = _messages(raw, source_id)
             existing = db.execute("SELECT id FROM tenant_conversations WHERE workspace_id=? AND platform=? AND source_id=?",
-                                  (workspace_id, platform, source_id)).fetchone()
+                                  (workspace_id, item_platform, source_id)).fetchone()
             conversation_id = existing["id"] if existing else uuid.uuid4().hex
             snippet = " ".join(next((m["content"] for m in messages if m["role"].lower() in {"user","human","customer"}), "").split())[:240]
-            title = clean_conversation_title(raw_title, messages=messages, snippet=snippet, platform=platform, fallback_index=index + 1)
+            title = clean_conversation_title(raw_title, messages=messages, snippet=snippet, platform=item_platform, fallback_index=index + 1)
             values = (import_id, title, snippet, _timestamp(raw.get("create_time") or raw.get("created_at")),
                       _timestamp(raw.get("update_time") or raw.get("updated_at")), len(messages),
                       json.dumps(raw, ensure_ascii=False, sort_keys=True), conversation_id, workspace_id)
@@ -112,7 +113,7 @@ def import_json(workspace_id, content, filename="export.json"):
                 db.execute("UPDATE tenant_conversations SET import_id=?,title=?,snippet=?,created_at=?,updated_at=?,message_count=?,raw_json=?,analysis_status='not_analyzed' WHERE id=? AND workspace_id=?", values)
             else:
                 db.execute("INSERT INTO tenant_conversations VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                           (conversation_id, workspace_id, import_id, source_id, platform, title, snippet,
+                           (conversation_id, workspace_id, import_id, source_id, item_platform, title, snippet,
                             values[3], values[4], len(messages), values[6], "not_analyzed"))
             for message in messages:
                 db.execute("INSERT INTO tenant_messages VALUES(?,?,?,?,?,?,?,?,?)",
