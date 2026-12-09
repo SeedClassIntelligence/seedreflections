@@ -52,6 +52,8 @@ class AppRuntime:
         gateway: Any,
         connectors: dict[str, Any] | None = None,
         oauth_state_store: Any = None,
+        memory_store: Any = None,
+        generated_files: Any = None,
         companion_enabled: bool = False,
         billing_enabled: bool = False,
         teams_enabled: bool = False,
@@ -67,6 +69,8 @@ class AppRuntime:
         self.gateway = gateway
         self.connectors = connectors or {}
         self.oauth_state_store = oauth_state_store
+        self.memory_store = memory_store
+        self.generated_files = generated_files
         self.companion_enabled = companion_enabled
         self.billing_enabled = billing_enabled
         self.teams_enabled = teams_enabled

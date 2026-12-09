@@ -21,6 +21,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
+from scia_api.code_sandbox import GeneratedFileStore
 from scia_api.deps import AppRuntime, is_local_request_allowed
 from scia_api.event_bus import WorkspaceEventBus
 from scia_api.legacy_bridge import proxy_to_legacy
@@ -28,6 +29,7 @@ from scia_api.model_gateway_v2 import ModelGatewayV2
 from scia_api.model_router import WorkspaceRateLimiter
 from scia_api.routers import archive, artifacts, companion, connectors, mcp, review, seedbridge, system, work
 from scia_api.worker import BackgroundJobWorker
+from scia_api.working_memory import WorkingMemoryStore
 from scia_connectors import OAuthStateStore, default_connectors
 from scia_store import LocalBlobStore, SQLiteDatabase, UnifiedArchiveRepository
 
@@ -81,6 +83,8 @@ def create_app(
     )
 
     oauth_state_store = OAuthStateStore(base_dir / "oauth_connectors.db")
+    memory_store = WorkingMemoryStore(base_dir / "working_memory.db")
+    generated_files = GeneratedFileStore(base_dir / "working_memory.db", base_dir / "blobs")
     resolved_connectors = connector_adapters if connector_adapters is not None else default_connectors()
 
     runtime = AppRuntime(
@@ -92,6 +96,8 @@ def create_app(
         gateway=model_gw,
         connectors=resolved_connectors,
         oauth_state_store=oauth_state_store,
+        memory_store=memory_store,
+        generated_files=generated_files,
         companion_enabled=(
             companion_enabled
             if companion_enabled is not None

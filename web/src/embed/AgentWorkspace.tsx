@@ -87,6 +87,26 @@ interface ProposalRecord {
   payload: Record<string, unknown>;
 }
 
+interface PlanStepItem {
+  title: string;
+  status: "pending" | "in_progress" | "done";
+}
+
+interface GeneratedFileRecord {
+  file_id: string;
+  filename: string;
+  mime_type?: string;
+  size_bytes: number;
+  download_url: string;
+}
+
+interface MemoryNoteRecord {
+  id: string;
+  note_key: string;
+  category?: string;
+  content: string;
+}
+
 interface ThreadTurn {
   id: string;
   role: "user" | "assistant";
@@ -94,10 +114,13 @@ interface ThreadTurn {
   attachedConversations?: AttachedConversation[];
   attachedFiles?: AttachedFile[];
   steps?: StepItem[];
+  plan?: PlanStepItem[];
   tools?: ToolTraceItem[];
   sources?: CitedSource[];
   drafts?: ArtifactRecord[];
   proposals?: ProposalRecord[];
+  files?: GeneratedFileRecord[];
+  memories?: MemoryNoteRecord[];
   usage?: { prompt_tokens: number; completion_tokens: number; cost_usd: number };
   error?: string;
   streaming?: boolean;
@@ -1600,6 +1623,20 @@ export const AgentWorkspace: React.FC<{
                 : item
             ),
           }));
+        } else if (eventName === "plan" && Array.isArray(payload.steps)) {
+          patchAssistant((t) => ({ ...t, plan: payload.steps as PlanStepItem[] }));
+        } else if (eventName === "file_created" && payload.file) {
+          const f = payload.file as GeneratedFileRecord;
+          patchAssistant((t) => ({
+            ...t,
+            files: (t.files || []).some((x) => x.file_id === f.file_id) ? t.files : [...(t.files || []), f],
+          }));
+        } else if (eventName === "memory_saved" && payload.note) {
+          const note = payload.note as MemoryNoteRecord;
+          patchAssistant((t) => ({
+            ...t,
+            memories: (t.memories || []).some((x) => x.id === note.id) ? t.memories : [...(t.memories || []), note],
+          }));
         } else if (eventName === "draft_created" && payload.artifact) {
           const art = payload.artifact as ArtifactRecord;
           patchAssistant((t) => ({ ...t, drafts: [...(t.drafts || []), art] }));
@@ -1616,6 +1653,15 @@ export const AgentWorkspace: React.FC<{
             ...t,
             streaming: false,
             sources: (payload.sources as CitedSource[]) || t.sources || [],
+            files: Array.isArray(payload.files) && (payload.files as GeneratedFileRecord[]).length > 0
+              ? (payload.files as GeneratedFileRecord[])
+              : t.files,
+            plan: Array.isArray(payload.plan) && (payload.plan as PlanStepItem[]).length > 0
+              ? (payload.plan as PlanStepItem[])
+              : t.plan,
+            memories: Array.isArray(payload.memories) && (payload.memories as MemoryNoteRecord[]).length > 0
+              ? (payload.memories as MemoryNoteRecord[])
+              : t.memories,
             usage: payload.usage as ThreadTurn["usage"],
           }));
           void loadSessions();
@@ -1660,6 +1706,27 @@ export const AgentWorkspace: React.FC<{
     } finally {
       setStreaming(false);
       abortRef.current = null;
+    }
+  };
+
+  const downloadGeneratedFile = async (file: GeneratedFileRecord) => {
+    try {
+      const resp = await fetch(file.download_url, {
+        headers: authHeaders(),
+        credentials: "same-origin",
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = file.filename || "download";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setCanvasNotice((err as Error).message || "Could not download file.");
     }
   };
 
@@ -3325,6 +3392,63 @@ export const AgentWorkspace: React.FC<{
                         </div>
                       )}
 
+                      {turn.plan && turn.plan.length > 0 && (
+                        <div
+                          style={{
+                            border: "1px solid var(--aw-border-subtle)",
+                            borderRadius: 10,
+                            padding: "10px 12px",
+                            marginBottom: 10,
+                            background: "var(--aw-bg-subtle, rgba(255,255,255,0.03))",
+                          }}
+                        >
+                          <div
+                            style={{
+                              fontSize: 11.5,
+                              fontWeight: 600,
+                              color: "var(--aw-text-secondary)",
+                              marginBottom: 6,
+                              display: "flex",
+                              justifyContent: "space-between",
+                            }}
+                          >
+                            <span>Execution Plan</span>
+                            <span>
+                              {turn.plan.filter((st) => st.status === "done").length} / {turn.plan.length} done
+                            </span>
+                          </div>
+                          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                            {turn.plan.map((st, idx) => (
+                              <div
+                                key={`${turn.id}-plan-${idx}`}
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 8,
+                                  fontSize: 12.5,
+                                  color: st.status === "pending" ? "var(--aw-text-muted)" : "var(--aw-text-primary)",
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    fontWeight: 700,
+                                    color:
+                                      st.status === "done"
+                                        ? "#3fb950"
+                                        : st.status === "in_progress"
+                                          ? "#58a6ff"
+                                          : "var(--aw-text-muted)",
+                                  }}
+                                >
+                                  {st.status === "done" ? "✓" : st.status === "in_progress" ? "●" : "○"}
+                                </span>
+                                <span>{st.title}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
                       {turn.tools && turn.tools.length > 0 && (
                         <>
                           <div className="aw-tools-row">
@@ -3391,6 +3515,58 @@ export const AgentWorkspace: React.FC<{
                           </div>
                         );
                       })()}
+
+                      {turn.files && turn.files.length > 0 && (
+                        <div className="aw-card-row">
+                          {turn.files.map((file) => {
+                            const kb =
+                              file.size_bytes >= 1024 * 1024
+                                ? `${(file.size_bytes / (1024 * 1024)).toFixed(1)} MB`
+                                : file.size_bytes >= 1024
+                                  ? `${(file.size_bytes / 1024).toFixed(1)} KB`
+                                  : `${file.size_bytes} B`;
+                            return (
+                              <div key={file.file_id} className="aw-deliverable-card">
+                                <div className="aw-deliverable-meta">
+                                  <span className="aw-deliverable-kicker">
+                                    Generated file · {kb}
+                                  </span>
+                                  <span className="aw-deliverable-title">{file.filename}</span>
+                                </div>
+                                <div className="aw-deliverable-actions">
+                                  <button
+                                    type="button"
+                                    className="aw-btn-primary"
+                                    onClick={() => void downloadGeneratedFile(file)}
+                                  >
+                                    ↓ Download
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {turn.memories && turn.memories.length > 0 && (
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+                          {turn.memories.map((m) => (
+                            <span
+                              key={m.id}
+                              style={{
+                                fontSize: 11.5,
+                                padding: "3px 8px",
+                                borderRadius: 999,
+                                border: "1px solid var(--aw-border-subtle)",
+                                color: "var(--aw-text-secondary)",
+                              }}
+                              title={m.content}
+                            >
+                              Remembered: <strong>{m.note_key}</strong>
+                            </span>
+                          ))}
+                        </div>
+                      )}
 
                       {turn.drafts && turn.drafts.length > 0 && (
                         <div className="aw-card-row">
