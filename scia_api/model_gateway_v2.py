@@ -267,7 +267,14 @@ def build_provider_request(
                 )
             openai_messages.append({"role": m["role"], "content": content_parts})
         else:
-            openai_messages.append({"role": m["role"], "content": m.get("content", "")})
+            entry: dict[str, Any] = {"role": m["role"], "content": m.get("content", "")}
+            if m.get("tool_calls"):
+                entry["tool_calls"] = m["tool_calls"]
+            if m.get("tool_call_id"):
+                entry["tool_call_id"] = m["tool_call_id"]
+            if m.get("name"):
+                entry["name"] = m["name"]
+            openai_messages.append(entry)
     payload = {
         "model": route.model,
         "messages": openai_messages,

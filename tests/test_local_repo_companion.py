@@ -60,6 +60,35 @@ class SeedCoderSandboxUnitTests(unittest.TestCase):
             with self.assertRaises(ValueError, msg=f"Expected block for {bad}"):
                 _check_safe_command(bad)
 
+    def test_openrouter_provider_request_accepts_normalized_seed_coder_tools_and_tool_turns(self) -> None:
+        from scia_api.model_gateway_v2 import ModelRoute, build_provider_request
+        from scia_runtime.seed_coder import SEED_CODER_TOOLS
+
+        flat_tools = [
+            {
+                "name": t["function"]["name"],
+                "description": t["function"]["description"],
+                "inputSchema": t["function"]["parameters"],
+            }
+            for t in SEED_CODER_TOOLS
+        ]
+        msgs = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "fix calc.py"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read_file", "arguments": '{"path":"calc.py"}'}}],
+            },
+            {"role": "tool", "tool_call_id": "c1", "name": "read_file", "content": '{"ok":true}'},
+        ]
+        route = ModelRoute(provider="openrouter", model="z-ai/glm-5.3", api_url="https://openrouter.ai/api/v1", api_key="sk-or-test")
+        url, headers, payload = build_provider_request(route, msgs, flat_tools, stream=True)
+        self.assertTrue(url.endswith("/chat/completions"))
+        self.assertEqual(len(payload["tools"]), len(SEED_CODER_TOOLS))
+        self.assertEqual(payload["messages"][2]["tool_calls"][0]["id"], "c1")
+        self.assertEqual(payload["messages"][3]["tool_call_id"], "c1")
+
 
 class SeedCoderEndToEndTests(unittest.TestCase):
     def setUp(self) -> None:

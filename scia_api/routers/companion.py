@@ -768,8 +768,28 @@ def device_proxy_llm(
     cost_usd = 0.0
     used_model = route.model
 
+    # Normalize tools from either OpenAI function-wrapper format or flat MCP format into ModelGatewayV2 flat format
+    normalized_tools: list[dict[str, Any]] = []
+    for t in body.tools:
+        if not isinstance(t, dict):
+            continue
+        if isinstance(t.get("function"), dict):
+            fn = t["function"]
+            if fn.get("name"):
+                normalized_tools.append({
+                    "name": str(fn["name"]),
+                    "description": str(fn.get("description") or ""),
+                    "inputSchema": fn.get("parameters") or {"type": "object", "properties": {}},
+                })
+        elif t.get("name"):
+            normalized_tools.append({
+                "name": str(t["name"]),
+                "description": str(t.get("description") or ""),
+                "inputSchema": t.get("inputSchema") or t.get("parameters") or {"type": "object", "properties": {}},
+            })
+
     try:
-        for evt in runtime.gateway.stream_chat(route, body.messages, body.tools, caller="companion_coder"):
+        for evt in runtime.gateway.stream_chat(route, body.messages, normalized_tools, caller="companion_coder"):
             if evt.kind == "delta" and evt.text:
                 text_chunks.append(evt.text)
             elif evt.kind == "tool_call" and evt.tool_call is not None:
