@@ -150,7 +150,7 @@ function compileWizardPrompt() {
     outputEl.textContent = text + '\n\n---SIGNATURE---\nType: Seed Reflections-PREMADE-SNIPPET-' + selectedSnippetNum + '\nProtocol: Seed Reflections (SCIA v4.0)\n---END SIGNATURE---';
 
     guideEl.innerHTML = `
-      <li>Click <strong>Run in Workspace →</strong> to load this prompt into your Workspace composer and attach specific <code>@</code>-sources or a Project scope.</li>
+      <li>Click <strong>Open in Workspace →</strong> to load this prompt into your Workspace composer, attach specific <code>@</code>-sources or a Project scope, and press Send when ready.</li>
       <li>Or copy it and paste it into ChatGPT, Claude, or Gemini—then import the result back into SeedReflections.</li>
     `;
     syncWorkspaceRunButton();
@@ -189,7 +189,7 @@ function compileWizardPrompt() {
     outputEl.textContent = starter;
 
     guideEl.innerHTML = `
-      <li>Click <strong>Run in Workspace →</strong> to start this scoped task directly against your archive, or copy it into an external chat.</li>
+      <li>Click <strong>Open in Workspace →</strong> to load this starter into your Workspace composer so you can choose sources and send, or copy it into an external chat.</li>
       <li>State your source scope explicitly so findings remain traceable to exact passages.</li>
     `;
     syncWorkspaceRunButton();
@@ -216,7 +216,7 @@ function compileWizardPrompt() {
     outputEl.textContent = recPrompt + '\n\n---GENERATOR-SIGNATURE---\n' + recSig + '\n---END---';
 
     guideEl.innerHTML = `
-      <li>Click <strong>Run in Workspace →</strong> to execute this audit directly inside SeedReflections against your imported archive or chosen <code>@</code>-sources.</li>
+      <li>Click <strong>Open in Workspace →</strong> to load this prompt into your Workspace composer, attach specific <code>@</code>-sources or a Project scope, and press Send when you are ready.</li>
       <li>Or copy it and paste a transcript below the divider in an external assistant.</li>
       <li>Every finding is returned as <strong>Proposed</strong> with cited source passages so you decide what to confirm or save as an artifact.</li>
     `;

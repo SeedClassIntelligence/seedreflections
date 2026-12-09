@@ -4231,7 +4231,12 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
             minutes=body.get("expires_in_minutes") if "expires_in_minutes" in body else None
             if "expires_in_minutes" in body and (type(minutes) is not int or not 1 <= minutes <= 60):
                 self._send_json({"error":"expires_in_minutes must be an integer from 1 to 60"},400); return
-            try: self._send_json(agent_tokens.create_token(user["workspace_id"],body.get("name"),minutes=minutes),201)
+            req_scopes = body.get("scopes") if "scopes" in body else None
+            if req_scopes is None and body.get("allow_append") is True:
+                req_scopes = ["archive:read", "archive:append"]
+            elif "allow_append" in body and type(body.get("allow_append")) is not bool:
+                self._send_json({"error":"allow_append must be a boolean"},400); return
+            try: self._send_json(agent_tokens.create_token(user["workspace_id"],body.get("name"),minutes=minutes,scopes=req_scopes),201)
             except ValueError as exc: self._send_json({"error":str(exc)},400)
             return
         if path == "/api/v2/agent-tokens/revoke":

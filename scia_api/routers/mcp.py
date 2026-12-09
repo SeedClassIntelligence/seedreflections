@@ -214,7 +214,8 @@ async def mcp_post(request: Request, runtime: AppRuntime = Depends(get_runtime))
             if not latest or latest["kind"] != "permission_decision" or latest["payload"].get("behavior") != "allow":
                 return JSONResponse(status_code=403, content={"error": "Approve this source read in the Workspace first"})
 
-    stores = _UnifiedMcpReadOnlyStores(runtime.repo, ws_id) if companion_job else _UnifiedMcpStores(runtime.repo, ws_id)
+    allow_append = (not companion_job) and ("archive:append" in (grant.get("scopes") or ()))
+    stores = _UnifiedMcpStores(runtime.repo, ws_id) if allow_append else _UnifiedMcpReadOnlyStores(runtime.repo, ws_id)
     reply = mcp_endpoint.handle(payload, stores)
     if reply is None:
         return Response(status_code=202)

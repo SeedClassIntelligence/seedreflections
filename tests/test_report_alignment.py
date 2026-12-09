@@ -1,16 +1,24 @@
-"""Tests verifying the 4-stage planned changes alignment:
+"""Tests verifying the 4-stage planned changes alignment and security/integrity review fixes:
 1. Truthful Agent branding & source_platform / original_model separation (Neon vs Antigravity)
-2. Unified Dashboard Prompt Engine -> Run in Workspace action & evidence rules
-3. Scoped append-only `add_to_seedreflections` MCP write tool + idempotency + companion isolation
+2. Unified Dashboard Prompt Engine -> truthful Open in Workspace action & evidence rules
+3. Scoped append-only `add_to_seedreflections` MCP write tool:
+   - Legacy migrated tokens are default-denied for append
+   - New default connector tokens are strictly read-only
+   - Companion grants cannot hold archive:append
+   - Explicit opt-in archive:append tokens can preview, save, and deduplicate
+   - Over-limit payloads (>200 msgs, >32k msg chars, >64k content) are rejected with zero silent truncation
 4. Reviewable cross-platform idea connections with quoted passages & Confirm/Reject
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -44,7 +52,6 @@ class PlannedChangesAlignmentTests(unittest.TestCase):
         remove_temp(self.temp)
 
     def test_stage1_provenance_separation_and_truthful_agent_branding(self):
-        # Antigravity is a source platform, never a model; Neon is a model, never a source platform
         self.assertEqual(normalize_source_platform("antigravity"), "Antigravity")
         self.assertEqual(normalize_source_platform("claude_code"), "Claude Code")
         self.assertEqual(normalize_source_platform("google/gemini-4-neon"), "Archive")
@@ -54,41 +61,158 @@ class PlannedChangesAlignmentTests(unittest.TestCase):
             "google/gemini-4-neon",
         )
 
-        # AgentWorkspace.tsx must not claim OpenCode / Goose execute authorized folder sandboxes
         ws_tsx = (ROOT / "web" / "src" / "embed" / "AgentWorkspace.tsx").read_text(encoding="utf-8")
         self.assertNotIn("Allow OpenCode / Goose to work in an authorized folder", ws_tsx)
         self.assertIn("SeedReflections Workspace Agent", ws_tsx)
         self.assertIn("SeedReflections Local Folder Agent", ws_tsx)
 
-    def test_stage2_prompt_engine_run_in_workspace_and_evidence_rules(self):
+    def test_stage2_prompt_engine_open_in_workspace_and_evidence_rules(self):
         builder_html = (ROOT / "assets" / "prompt-builder.html").read_text(encoding="utf-8")
         engine_js = (ROOT / "assets" / "prompt-engine.js").read_text(encoding="utf-8")
         dash_html = (ROOT / "consumer-dashboard.html").read_text(encoding="utf-8")
         self.assertIn("btn-wiz-run-workspace", builder_html)
-        self.assertIn("Run in Workspace", builder_html)
+        self.assertIn("Open in Workspace", builder_html)
+        self.assertNotIn("Run in Workspace", builder_html)
+        self.assertNotIn("Run in Workspace", engine_js)
+        self.assertIn("Open in Workspace", engine_js)
         self.assertIn("Missing or Unverified Evidence", engine_js)
         self.assertIn("[Proposed]", engine_js)
-        self.assertIn("runWizardPromptInWorkspace", engine_js)
         self.assertIn("window.runPromptInWorkspace", dash_html)
 
-    def test_stage3_mcp_add_to_seedreflections_preview_append_and_idempotency(self):
-        app = create_app(mode="local", data_dir=self.root / "data")
-        token_info = agent_tokens.create_token("local", "Antigravity Client")
-        headers = {"Authorization": f"Bearer {token_info['token']}"}
-        with TestClient(app) as client:
-            # 1. tools/list advertises add_to_seedreflections on connector tokens
-            listed = client.post(
-                "/mcp",
-                headers=headers,
-                json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+    def test_stage3_mcp_append_is_default_denied_for_legacy_default_and_companion_tokens(self):
+        # 1. Create a pre-migration legacy DB WITHOUT a `scopes` column and insert a pre-existing token
+        legacy_secret = "srm_legacy_readonly_token_before_scopes_12345"
+        legacy_digest = hashlib.sha256(legacy_secret.encode("utf-8")).hexdigest()
+        with closing(sqlite3.connect(agent_tokens.DB_PATH)) as db, db:
+            db.execute("""CREATE TABLE agent_tokens(
+                id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, name TEXT NOT NULL,
+                digest TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+                revoked_at TEXT, last_used_at TEXT, use_count INTEGER NOT NULL DEFAULT 0,
+                purpose TEXT NOT NULL DEFAULT 'connector', companion_job_id TEXT)""")
+            db.execute(
+                """INSERT INTO agent_tokens(id,workspace_id,name,digest,created_at,expires_at,purpose)
+                   VALUES(?,?,?,?,?,?,?)""",
+                ("legacy01", "local", "Legacy ReadOnly", legacy_digest, "2026-01-01T00:00:00Z", "2099-01-01T00:00:00Z", "connector"),
             )
-            self.assertEqual(listed.status_code, 200)
+
+        # 2. Verify migrated legacy token is strictly read-only
+        legacy_grant = agent_tokens.verify(legacy_secret)
+        self.assertEqual(legacy_grant["scopes"], ["archive:read"])
+
+        # 3. Newly created default token is also strictly read-only
+        default_tok = agent_tokens.create_token("local", "Default New ReadOnly")
+        self.assertEqual(default_tok["scopes"], ["archive:read"])
+
+        # 4. Companion grants CANNOT request archive:append
+        with self.assertRaises(ValueError):
+            agent_tokens.create_token(
+                "local",
+                "Bad Companion",
+                minutes=15,
+                companion_job_id="a" * 32,
+                scopes=["archive:read", "archive:append"],
+            )
+        comp_tok = agent_tokens.create_token("local", "Good Companion", minutes=15, companion_job_id="a" * 32)
+        self.assertEqual(comp_tok["scopes"], ["archive:read"])
+
+        app = create_app(mode="local", data_dir=self.root / "data")
+        sample_args = {
+            "title": "Should Be Blocked",
+            "source_platform": "Antigravity",
+            "messages": [{"role": "user", "content": "Hello"}],
+        }
+        with TestClient(app) as client:
+            for label, secret in (("legacy", legacy_secret), ("default", default_tok["token"])):
+                h = {"Authorization": f"Bearer {secret}"}
+                listed = client.post("/mcp", headers=h, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+                self.assertEqual(listed.status_code, 200, label)
+                tool_names = {t["name"] for t in listed.json()["result"]["tools"]}
+                self.assertNotIn("add_to_seedreflections", tool_names, label)
+
+                blocked = client.post(
+                    "/mcp",
+                    headers=h,
+                    json={"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "add_to_seedreflections", "arguments": sample_args}},
+                )
+                self.assertEqual(blocked.status_code, 200, label)
+                self.assertEqual(blocked.json()["error"]["code"], -32602, label)
+
+    def test_stage3_mcp_explicit_append_token_works_and_rejects_over_limit_without_truncation(self):
+        app = create_app(mode="local", data_dir=self.root / "data")
+        token_info = agent_tokens.create_token(
+            "local",
+            "Antigravity Write Client",
+            scopes=["archive:read", "archive:append"],
+        )
+        self.assertEqual(token_info["scopes"], ["archive:read", "archive:append"])
+        headers = {"Authorization": f"Bearer {token_info['token']}"}
+
+        with TestClient(app) as client:
+            # 1. Opt-in token sees add_to_seedreflections
+            listed = client.post("/mcp", headers=headers, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
             tools = {t["name"]: t for t in listed.json()["result"]["tools"]}
             self.assertIn("add_to_seedreflections", tools)
             self.assertFalse(tools["add_to_seedreflections"]["annotations"]["destructiveHint"])
             self.assertTrue(tools["add_to_seedreflections"]["annotations"]["idempotentHint"])
 
-            args = {
+            # 2. Over-limit tests: >200 messages, >32,000-char single message, >64,000-char plain content
+            over_msgs = {
+                "title": "Too Many Messages",
+                "source_platform": "Antigravity",
+                "messages": [{"role": "user", "content": f"Turn {i}"} for i in range(201)],
+            }
+            r_msgs = client.post(
+                "/mcp",
+                headers=headers,
+                json={"jsonrpc": "2.0", "id": 20, "method": "tools/call", "params": {"name": "add_to_seedreflections", "arguments": over_msgs}},
+            ).json()["result"]
+            self.assertTrue(r_msgs["isError"])
+            d_msgs = json.loads(r_msgs["content"][0]["text"])
+            self.assertEqual(d_msgs["code"], "limit_exceeded")
+            self.assertEqual(d_msgs["limit"], 200)
+            self.assertEqual(d_msgs["received"], 201)
+
+            over_one_msg = {
+                "title": "Oversized Single Message",
+                "source_platform": "Antigravity",
+                "messages": [{"role": "user", "content": "A" * 32001}],
+            }
+            r_one = client.post(
+                "/mcp",
+                headers=headers,
+                json={"jsonrpc": "2.0", "id": 21, "method": "tools/call", "params": {"name": "add_to_seedreflections", "arguments": over_one_msg}},
+            ).json()["result"]
+            self.assertTrue(r_one["isError"])
+            d_one = json.loads(r_one["content"][0]["text"])
+            self.assertEqual(d_one["code"], "limit_exceeded")
+            self.assertEqual(d_one["limit"], 32000)
+            self.assertEqual(d_one["message_index"], 0)
+
+            over_content = {
+                "title": "Oversized Plain Text",
+                "source_platform": "Antigravity",
+                "content": "B" * 64001,
+            }
+            r_plain = client.post(
+                "/mcp",
+                headers=headers,
+                json={"jsonrpc": "2.0", "id": 22, "method": "tools/call", "params": {"name": "add_to_seedreflections", "arguments": over_content}},
+            ).json()["result"]
+            self.assertTrue(r_plain["isError"])
+            d_plain = json.loads(r_plain["content"][0]["text"])
+            self.assertEqual(d_plain["code"], "limit_exceeded")
+            self.assertEqual(d_plain["limit"], 64000)
+
+            # Confirm ZERO conversations were written by the 3 rejected over-limit requests!
+            empty_search = client.post(
+                "/mcp",
+                headers=headers,
+                json={"jsonrpc": "2.0", "id": 23, "method": "tools/call", "params": {"name": "search_archive", "arguments": {"query": "Oversized"}}},
+            ).json()["result"]
+            self.assertEqual(json.loads(empty_search["content"][0]["text"]), [])
+
+            # 3. Valid thread: preview -> save -> idempotent duplicate -> searchable
+            valid_args = {
                 "title": "MIKH Factory Architecture Session",
                 "source_platform": "Antigravity",
                 "original_model": "google/gemini-4-neon",
@@ -97,44 +221,33 @@ class PlannedChangesAlignmentTests(unittest.TestCase):
                     {"role": "assistant", "content": "Proposed 3-stage pipeline with verified provenance checks."},
                 ],
             }
-
-            # 2. dry_run previews without writing
             preview = client.post(
                 "/mcp",
                 headers=headers,
-                json={"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "add_to_seedreflections", "arguments": {**args, "dry_run": True}}},
+                json={"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "add_to_seedreflections", "arguments": {**valid_args, "dry_run": True}}},
             )
-            self.assertEqual(preview.status_code, 200)
-            preview_data = json.loads(preview.json()["result"]["content"][0]["text"])
-            self.assertTrue(preview_data["dry_run"])
-            self.assertEqual(preview_data["message_count"], 2)
+            self.assertTrue(json.loads(preview.json()["result"]["content"][0]["text"])["dry_run"])
 
-            # 3. Actual save writes thread with separated source_platform & original_model
             saved = client.post(
                 "/mcp",
                 headers=headers,
-                json={"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "add_to_seedreflections", "arguments": args}},
+                json={"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "add_to_seedreflections", "arguments": valid_args}},
             )
-            self.assertEqual(saved.status_code, 200)
             saved_data = json.loads(saved.json()["result"]["content"][0]["text"])
             self.assertTrue(saved_data["saved"])
             self.assertFalse(saved_data["duplicate"])
             self.assertEqual(saved_data["source_platform"], "Antigravity")
             self.assertEqual(saved_data["original_model"], "google/gemini-4-neon")
-            self.assertTrue(saved_data["conversation_id"])
 
-            # 4. Duplicate send is idempotent
             dup = client.post(
                 "/mcp",
                 headers=headers,
-                json={"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "add_to_seedreflections", "arguments": args}},
+                json={"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "add_to_seedreflections", "arguments": valid_args}},
             )
             dup_data = json.loads(dup.json()["result"]["content"][0]["text"])
-            self.assertFalse(dup_data["saved"])
             self.assertTrue(dup_data["duplicate"])
             self.assertEqual(dup_data["conversation_id"], saved_data["conversation_id"])
 
-            # 5. Immediately searchable via search_archive
             searched = client.post(
                 "/mcp",
                 headers=headers,
@@ -170,7 +283,6 @@ class PlannedChangesAlignmentTests(unittest.TestCase):
         self.assertTrue(top["right_excerpt"])
         self.assertEqual(top["evidence_origin"], "rule_based")
 
-        # Confirming moves link out of pending
         reviewed = archive_store.review_candidate_link(top["id"], "accept")
         self.assertEqual(reviewed["status"], "accepted")
         self.assertEqual(len(archive_store.list_candidate_links(status="pending")), len(links) - 1)

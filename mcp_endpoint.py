@@ -92,38 +92,109 @@ def _tool_list(stores=None):
     return tools
 
 
+MAX_APPEND_MESSAGES = 200
+MAX_APPEND_MESSAGE_CHARS = 32000
+MAX_APPEND_CONTENT_CHARS = 64000
+MAX_APPEND_TOTAL_CHARS = 400000
+
+
 def _handle_add_to_seedreflections(stores, arguments):
-    title = str(arguments.get("title") or "").strip()[:200]
-    source_platform = str(arguments.get("source_platform") or "").strip()[:64]
-    original_model = str(arguments.get("original_model") or "").strip()[:120] or None
-    source_url = str(arguments.get("source_url") or "").strip()[:500] or None
+    title = str(arguments.get("title") or "").strip()
+    source_platform = str(arguments.get("source_platform") or "").strip()
+    original_model = str(arguments.get("original_model") or "").strip() or None
+    source_url = str(arguments.get("source_url") or "").strip() or None
     dry_run = bool(arguments.get("dry_run", False))
+
     if len(title) < 2:
         return {"error": "A conversation title (at least 2 characters) is required."}
-    if len(source_platform) < 2:
-        return {"error": "source_platform is required (e.g., Antigravity, Claude Code, Codex, ChatGPT)."}
-    if source_url and not source_url.lower().startswith(("http://", "https://")):
-        return {"error": "source_url must start with http:// or https://."}
+    if len(title) > 200:
+        return {"error": f"Title exceeds the {200}-character limit (got {len(title)}).", "code": "limit_exceeded"}
+    if len(source_platform) < 2 or len(source_platform) > 64:
+        return {"error": "source_platform must be 2 to 64 characters (e.g., Antigravity, Claude Code, Codex, ChatGPT)."}
+    if original_model and len(original_model) > 120:
+        return {"error": f"original_model exceeds the 120-character limit (got {len(original_model)}).", "code": "limit_exceeded"}
+    if source_url:
+        if len(source_url) > 500:
+            return {"error": f"source_url exceeds the 500-character limit (got {len(source_url)}).", "code": "limit_exceeded"}
+        if not source_url.lower().startswith(("http://", "https://")):
+            return {"error": "source_url must start with http:// or https://."}
 
     raw_msgs = arguments.get("messages")
     normalized_msgs = []
-    if isinstance(raw_msgs, list):
-        for item in raw_msgs[:200]:
+    if raw_msgs is not None:
+        if not isinstance(raw_msgs, list):
+            return {"error": "`messages` must be an array of {role, content} objects."}
+        if len(raw_msgs) > MAX_APPEND_MESSAGES:
+            return {
+                "error": (
+                    f"Thread has {len(raw_msgs)} messages, exceeding the single-call MCP limit of "
+                    f"{MAX_APPEND_MESSAGES} messages. Nothing was saved to prevent silent truncation; "
+                    "import longer threads via JSON export or SeedBridge."
+                ),
+                "code": "limit_exceeded",
+                "limit_name": "max_messages",
+                "limit": MAX_APPEND_MESSAGES,
+                "received": len(raw_msgs),
+            }
+        for idx, item in enumerate(raw_msgs):
             if not isinstance(item, dict):
-                continue
+                return {"error": f"Message at index {idx} must be an object with role and content."}
             role = str(item.get("role") or "user").strip().lower()
             if role not in {"user", "assistant", "system"}:
                 role = "user"
             text = str(item.get("content") or "").strip()
-            if text:
-                normalized_msgs.append({"role": role, "content": text[:32000]})
-    fallback_content = str(arguments.get("content") or "").strip()
-    if not normalized_msgs and fallback_content:
-        normalized_msgs = [{"role": "user", "content": fallback_content[:64000]}]
+            if not text:
+                return {"error": f"Message at index {idx} has empty content. Remove blank entries before sending."}
+            if len(text) > MAX_APPEND_MESSAGE_CHARS:
+                return {
+                    "error": (
+                        f"Message at index {idx} is {len(text):,} characters, exceeding the "
+                        f"{MAX_APPEND_MESSAGE_CHARS:,}-character per-message MCP limit. Nothing was saved "
+                        "to prevent silent truncation; import oversized threads via JSON export or SeedBridge."
+                    ),
+                    "code": "limit_exceeded",
+                    "limit_name": "max_message_chars",
+                    "limit": MAX_APPEND_MESSAGE_CHARS,
+                    "message_index": idx,
+                    "received": len(text),
+                }
+            normalized_msgs.append({"role": role, "content": text})
+
+    fallback_content = arguments.get("content")
+    if not normalized_msgs and fallback_content is not None:
+        text_body = str(fallback_content).strip()
+        if len(text_body) > MAX_APPEND_CONTENT_CHARS:
+            return {
+                "error": (
+                    f"Plain-text content is {len(text_body):,} characters, exceeding the "
+                    f"{MAX_APPEND_CONTENT_CHARS:,}-character MCP limit. Nothing was saved to prevent "
+                    "silent truncation; import larger documents via Upload or SeedBridge."
+                ),
+                "code": "limit_exceeded",
+                "limit_name": "max_content_chars",
+                "limit": MAX_APPEND_CONTENT_CHARS,
+                "received": len(text_body),
+            }
+        if text_body:
+            normalized_msgs = [{"role": "user", "content": text_body}]
+
     if not normalized_msgs:
         return {"error": "Provide at least one non-empty message in `messages` or plain text in `content`."}
 
     total_chars = sum(len(m["content"]) for m in normalized_msgs)
+    if total_chars > MAX_APPEND_TOTAL_CHARS:
+        return {
+            "error": (
+                f"Combined thread text is {total_chars:,} characters, exceeding the "
+                f"{MAX_APPEND_TOTAL_CHARS:,}-character MCP limit. Nothing was saved to prevent "
+                "silent truncation; import larger threads via JSON export or SeedBridge."
+            ),
+            "code": "limit_exceeded",
+            "limit_name": "max_total_chars",
+            "limit": MAX_APPEND_TOTAL_CHARS,
+            "received": total_chars,
+        }
+
     if dry_run:
         return {
             "dry_run": True,
