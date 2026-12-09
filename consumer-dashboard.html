@@ -3597,7 +3597,8 @@ async function mapEntireArchive() {
     await loadCandidateLinkQueue();
     await loadArchiveAnalysisOverview();
     switchDashTab('review');
-    showToast(job.candidates_created + ' new candidate(s) ready for review; ' + job.abstained + ' conversation(s) had no explicit evidence.');
+    var abstainedClause = Number.isFinite(Number(job.abstained)) ? '; ' + Number(job.abstained) + ' conversation(s) had no explicit evidence.' : '.';
+    showToast((job.candidates_created || 0) + ' new candidate(s) ready for review' + abstainedClause);
   } catch (error) {
     showToast(error.message || 'Archive mapping failed.');
     await loadArchiveAnalysisOverview();
@@ -4326,12 +4327,12 @@ async function reviewCandidateLink(linkId, action) {
     await loadCandidateLinkQueue();
     if (action === 'accept' && data.relationships_created) {
       await loadAllSeeds();
-      showToast('Relationship confirmed and added to the lineage graph.');
-    } else if (action === 'accept' && data.awaiting_accepted_ideas) {
-      showToast('Relationship confirmed. It will enter lineage when both ideas are accepted.');
+      showToast('Connection confirmed and added to the lineage graph.');
+    } else if (action === 'accept') {
+      showToast('Connection confirmed. It will enter the lineage graph once both ideas are accepted.');
     }
-    else if (action === 'defer') showToast('Relationship suggestion deferred.');
-    else showToast('Relationship suggestion dismissed.');
+    else if (action === 'defer') showToast('Connection suggestion deferred.');
+    else showToast('Connection suggestion rejected.');
   } catch (error) {
     showToast(error.message || 'Relationship review failed.');
   }

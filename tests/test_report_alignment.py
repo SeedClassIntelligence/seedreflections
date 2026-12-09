@@ -337,18 +337,23 @@ class PlannedChangesAlignmentTests(unittest.TestCase):
         ]
         noise_titles = {"Sourdough Starter Schedule", "Marathon Training Plan", "Backyard Solar Pergola"}
 
-        # Hosted mode: run_analysis_job MUST automatically generate cross-platform links with high precision
+        # Hosted mode: import_json_path MUST preserve per-item platforms AND multi-word search + auto-links
         with patch.object(tenant_archive_store, "DB_PATH", self.db_path):
             ws = "ws_messy_test"
             tenant_archive_store.initialize()
-            tenant_archive_store.import_json(ws, json.dumps(messy_export).encode("utf-8"), "messy.json")
-            # Preserve exact source platforms per thread (import_json detects generic format for mixed export)
-            with tenant_archive_store._connect() as db:
-                for conv in messy_export:
-                    db.execute(
-                        "UPDATE tenant_conversations SET platform=? WHERE workspace_id=? AND title=?",
-                        (conv["platform"], ws, conv["title"]),
-                    )
+            export_file = self.root / "messy.json"
+            export_file.write_text(json.dumps(messy_export), encoding="utf-8")
+            tenant_archive_store.import_json_path(ws, export_file, "messy.json")
+            imported = {c["title"]: c["platform"] for c in tenant_archive_store.list_conversations(ws, limit=20)}
+            self.assertEqual(imported["Plumbing Invoice Scanner Idea"], "chatgpt")
+            self.assertEqual(imported["Stripe Billing for Plumbers"], "antigravity")
+            self.assertEqual(imported["MCP Append Scope Design"], "claude")
+            self.assertEqual(imported["Hosted ZDR MCP Hardening"], "codex")
+
+            # Multi-word search ("Stripe Plumbers") must find non-contiguous token matches
+            hits = tenant_archive_store.list_conversations(ws, query="Stripe Plumbers", limit=10)
+            self.assertTrue(any(h["title"] == "Stripe Billing for Plumbers" for h in hits), hits)
+
             job = tenant_archive_store.create_analysis_job(ws)
             done = tenant_archive_store.run_analysis_job(ws, job["id"])
             self.assertEqual(done["status"], "complete")

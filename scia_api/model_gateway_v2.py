@@ -72,7 +72,7 @@ class ModelRoute:
     api_url: str = ""
     api_key: str = ""
     billed: str = "platform"  # "platform" | "own_key"
-    max_tokens: int = 2048
+    max_tokens: int = 4096
     timeout: float = 90.0
     fallback_models: tuple[str, ...] = ()
     zdr: bool = True
@@ -710,13 +710,27 @@ class ModelGatewayV2:
 
         for idx in sorted(pending_tool_calls):
             slot = pending_tool_calls[idx]
-            try:
-                parsed = json.loads(slot["args"]) if slot["args"].strip() else {}
-            except ValueError:
-                parsed = {}
+            raw_args = slot["args"].strip()
+            if not raw_args:
+                parsed: dict[str, Any] = {}
+            else:
+                try:
+                    loaded = json.loads(raw_args)
+                    parsed = loaded if isinstance(loaded, dict) else {"__tool_args_error__": "Tool call arguments must be a JSON object."}
+                except ValueError:
+                    try:
+                        loaded = json.loads(raw_args, strict=False)
+                        parsed = loaded if isinstance(loaded, dict) else {"__tool_args_error__": "Tool call arguments must be a JSON object."}
+                    except ValueError:
+                        parsed = {
+                            "__tool_args_error__": (
+                                f"Tool call arguments for '{slot['name']}' were truncated or malformed JSON "
+                                f"({len(raw_args)} chars). Retry with concise, valid JSON."
+                            )
+                        }
             yield GatewayEvent(
                 kind="tool_call",
-                tool_call=ToolCall(id=slot["id"], name=slot["name"], arguments=parsed if isinstance(parsed, dict) else {}),
+                tool_call=ToolCall(id=slot["id"], name=slot["name"], arguments=parsed),
             )
         yield GatewayEvent(
             kind="done",

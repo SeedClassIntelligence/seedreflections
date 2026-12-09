@@ -121,7 +121,7 @@ def import_json(workspace_id, content, filename="export.json"):
                             message["ordinal"], message["role"], message["content"], message["created_at"]))
             message_total += len(messages)
             normalized.append({"id": conversation_id, "source_id": source_id, "title": title, "snippet": snippet,
-                               "depth": len(messages), "platform": platform, "import_id": import_id})
+                               "depth": len(messages), "platform": item_platform, "import_id": import_id})
         db.execute("UPDATE tenant_imports SET conversation_count=?,message_count=? WHERE id=? AND workspace_id=?",
                    (len(normalized), message_total, import_id, workspace_id))
     return {"import_id": import_id, "platform": platform, "conversations": len(normalized),
@@ -186,11 +186,26 @@ def list_conversations(workspace_id, query="", limit=500, offset=0):
     initialize()
     with _connect() as db:
         if query.strip():
-            like = f"%{query.strip()}%"
-            rows = db.execute(f"""SELECT DISTINCT {_TENANT_CONV_META_COLS_C} FROM tenant_conversations c LEFT JOIN tenant_messages m
-              ON m.conversation_id=c.id AND m.workspace_id=c.workspace_id
-              WHERE c.workspace_id=? AND (c.title LIKE ? OR m.content LIKE ?)
-              ORDER BY c.updated_at DESC, c.created_at DESC LIMIT ? OFFSET ?""", (workspace_id, like, like,limit,offset)).fetchall()
+            tokens = [t for t in re.findall(r"[A-Za-z0-9_-]{2,}", query.strip())][:6]
+            if len(tokens) > 1:
+                clauses = []
+                params = [workspace_id]
+                for tok in tokens:
+                    like_t = f"%{tok}%"
+                    clauses.append("(c.title LIKE ? OR EXISTS (SELECT 1 FROM tenant_messages m WHERE m.conversation_id=c.id AND m.workspace_id=c.workspace_id AND m.content LIKE ?))")
+                    params.extend([like_t, like_t])
+                rows = db.execute(
+                    f"""SELECT {_TENANT_CONV_META_COLS_C} FROM tenant_conversations c
+                        WHERE c.workspace_id=? AND {' AND '.join(clauses)}
+                        ORDER BY c.updated_at DESC, c.created_at DESC LIMIT ? OFFSET ?""",
+                    tuple(params + [limit, offset]),
+                ).fetchall()
+            else:
+                like = f"%{query.strip()}%"
+                rows = db.execute(f"""SELECT DISTINCT {_TENANT_CONV_META_COLS_C} FROM tenant_conversations c LEFT JOIN tenant_messages m
+                  ON m.conversation_id=c.id AND m.workspace_id=c.workspace_id
+                  WHERE c.workspace_id=? AND (c.title LIKE ? OR m.content LIKE ?)
+                  ORDER BY c.updated_at DESC, c.created_at DESC LIMIT ? OFFSET ?""", (workspace_id, like, like,limit,offset)).fetchall()
         else:
             rows = db.execute(f"SELECT {_TENANT_CONV_META_COLS} FROM tenant_conversations WHERE workspace_id=? ORDER BY updated_at DESC, created_at DESC LIMIT ? OFFSET ?", (workspace_id,limit,offset)).fetchall()
     return [dict(row) for row in rows]
@@ -200,6 +215,18 @@ def count_conversations(workspace_id,query=""):
     initialize()
     with _connect() as db:
         if query.strip():
+            tokens = [t for t in re.findall(r"[A-Za-z0-9_-]{2,}", query.strip())][:6]
+            if len(tokens) > 1:
+                clauses = []
+                params = [workspace_id]
+                for tok in tokens:
+                    like_t = f"%{tok}%"
+                    clauses.append("(c.title LIKE ? OR EXISTS (SELECT 1 FROM tenant_messages m WHERE m.conversation_id=c.id AND m.workspace_id=c.workspace_id AND m.content LIKE ?))")
+                    params.extend([like_t, like_t])
+                return db.execute(
+                    f"SELECT COUNT(*) FROM tenant_conversations c WHERE c.workspace_id=? AND {' AND '.join(clauses)}",
+                    tuple(params),
+                ).fetchone()[0]
             like=f"%{query.strip()}%"
             return db.execute("""SELECT COUNT(DISTINCT c.id) FROM tenant_conversations c LEFT JOIN tenant_messages m
               ON m.conversation_id=c.id AND m.workspace_id=c.workspace_id
@@ -587,11 +614,12 @@ def import_json_path(workspace_id, path, filename="export.json"):
             if not isinstance(raw,dict): continue
             source_id=_source_id(raw, index)
             raw_title=str(raw.get("title") or raw.get("name") or raw.get("subject") or "")
+            item_platform=_platform([raw],filename) if (raw.get("source_platform") or raw.get("platform") or raw.get("provider")) else platform
             messages=_messages(raw,source_id); existing=db.execute(
-                "SELECT id FROM tenant_conversations WHERE workspace_id=? AND platform=? AND source_id=?",(workspace_id,platform,source_id)).fetchone()
+                "SELECT id FROM tenant_conversations WHERE workspace_id=? AND platform=? AND source_id=?",(workspace_id,item_platform,source_id)).fetchone()
             conversation_id=existing["id"] if existing else uuid.uuid4().hex
             snippet=" ".join(next((m["content"] for m in messages if m["role"].lower() in {"user","human","customer"}),"").split())[:240]
-            title=clean_conversation_title(raw_title, messages=messages, snippet=snippet, platform=platform, fallback_index=index + 1)
+            title=clean_conversation_title(raw_title, messages=messages, snippet=snippet, platform=item_platform, fallback_index=index + 1)
             created=_timestamp(raw.get("create_time") or raw.get("created_at")); updated=_timestamp(raw.get("update_time") or raw.get("updated_at")); raw_json=json.dumps(raw,ensure_ascii=False,sort_keys=True)
             if existing:
                 db.execute("DELETE FROM tenant_messages WHERE workspace_id=? AND conversation_id=?",(workspace_id,conversation_id))
@@ -600,10 +628,10 @@ def import_json_path(workspace_id, path, filename="export.json"):
                            (import_id,title,snippet,created,updated,len(messages),raw_json,conversation_id,workspace_id))
             else:
                 db.execute("INSERT INTO tenant_conversations VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                           (conversation_id,workspace_id,import_id,source_id,platform,title,snippet,created,updated,len(messages),raw_json,"not_analyzed"))
+                           (conversation_id,workspace_id,import_id,source_id,item_platform,title,snippet,created,updated,len(messages),raw_json,"not_analyzed"))
             for message in messages:
                 db.execute("INSERT INTO tenant_messages VALUES(?,?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,workspace_id,conversation_id,message["source_id"],message["parent_source_id"],message["ordinal"],message["role"],message["content"],message["created_at"]))
-            message_total+=len(messages); normalized.append({"id":conversation_id,"source_id":source_id,"title":title,"snippet":snippet,"depth":len(messages),"platform":platform,"import_id":import_id})
+            message_total+=len(messages); normalized.append({"id":conversation_id,"source_id":source_id,"title":title,"snippet":snippet,"depth":len(messages),"platform":item_platform,"import_id":import_id})
         db.execute("UPDATE tenant_imports SET conversation_count=?,message_count=? WHERE id=? AND workspace_id=?",(len(normalized),message_total,import_id,workspace_id))
     return {"import_id":import_id,"platform":platform,"conversations":len(normalized),"messages":message_total,"items":normalized,"duplicate":False,"streamed":True}
 

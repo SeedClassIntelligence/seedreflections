@@ -348,17 +348,18 @@ def import_json(content, filename="export.json"):
             source_id = _source_id(raw, index)
             title = str(raw.get("title") or raw.get("name") or raw.get("subject") or f"Conversation {index + 1}")
             messages = _messages(raw, source_id)
+            item_platform = _platform([raw], filename) if (raw.get("source_platform") or raw.get("platform") or raw.get("provider")) else platform
             raw_json = json.dumps(raw, ensure_ascii=False, sort_keys=True)
             existing_conversation = db.execute(
                 "SELECT * FROM conversations WHERE source_id=? AND platform=? ORDER BY COALESCE(updated_at,created_at) DESC LIMIT 1",
-                (source_id, platform),
+                (source_id, item_platform),
             ).fetchone()
             if existing_conversation and json.dumps(json.loads(existing_conversation["raw_json"]), ensure_ascii=False, sort_keys=True) == raw_json:
                 unchanged_count += 1
                 normalized.append({"id": existing_conversation["id"], "source_id": source_id,
                                    "title": existing_conversation["title"], "snippet": existing_conversation["snippet"],
                                    "created_at": existing_conversation["created_at"] or "—",
-                                   "depth": existing_conversation["message_count"], "platform": platform,
+                                   "depth": existing_conversation["message_count"], "platform": item_platform,
                                    "import_id": existing_conversation["import_id"], "change": "unchanged"})
                 message_total += existing_conversation["message_count"]
                 continue
@@ -377,7 +378,7 @@ def import_json(content, filename="export.json"):
                 change = "updated"
             else:
                 db.execute("INSERT INTO conversations VALUES(?,?,?,?,?,?,?,?,?,?)", (
-                    conversation_id, import_id, source_id, platform, title, snippet,
+                    conversation_id, import_id, source_id, item_platform, title, snippet,
                     created_at, updated_at, len(messages), raw_json,
                 ))
                 added_count += 1
@@ -475,12 +476,13 @@ def import_json_path(path, filename="export.json"):
         for index, raw in enumerate(itertools.chain([first], iterator)):
             if not isinstance(raw, dict): continue
             source_id=_source_id(raw, index)
+            item_platform = _platform([raw], filename) if (raw.get("source_platform") or raw.get("platform") or raw.get("provider")) else platform
             title=str(raw.get("title") or raw.get("name") or raw.get("subject") or f"Conversation {index+1}")
             messages=_messages(raw, source_id); raw_json=json.dumps(raw,ensure_ascii=False,sort_keys=True)
-            prior=db.execute("SELECT * FROM conversations WHERE source_id=? AND platform=? ORDER BY COALESCE(updated_at,created_at) DESC LIMIT 1",(source_id,platform)).fetchone()
+            prior=db.execute("SELECT * FROM conversations WHERE source_id=? AND platform=? ORDER BY COALESCE(updated_at,created_at) DESC LIMIT 1",(source_id,item_platform)).fetchone()
             if prior and json.dumps(json.loads(prior["raw_json"]),ensure_ascii=False,sort_keys=True)==raw_json:
                 unchanged+=1; message_total+=prior["message_count"]
-                normalized.append({"id":prior["id"],"source_id":source_id,"title":prior["title"],"snippet":prior["snippet"],"created_at":prior["created_at"] or "—","depth":prior["message_count"],"platform":platform,"import_id":prior["import_id"],"change":"unchanged"}); continue
+                normalized.append({"id":prior["id"],"source_id":source_id,"title":prior["title"],"snippet":prior["snippet"],"created_at":prior["created_at"] or "—","depth":prior["message_count"],"platform":item_platform,"import_id":prior["import_id"],"change":"unchanged"}); continue
             conversation_id=prior["id"] if prior else uuid.uuid4().hex
             snippet=" ".join(next((m["content"] for m in messages if m["role"].lower() in {"user","human","customer"}),"").split())[:240]
             created_at=_timestamp(raw.get("create_time") or raw.get("created_at")); updated_at=_timestamp(raw.get("update_time") or raw.get("updated_at"))
@@ -488,11 +490,11 @@ def import_json_path(path, filename="export.json"):
                 db.execute("DELETE FROM messages WHERE conversation_id=?",(conversation_id,)); db.execute("DELETE FROM archive_search WHERE conversation_id=?",(conversation_id,))
                 db.execute("UPDATE conversations SET import_id=?,title=?,snippet=?,created_at=?,updated_at=?,message_count=?,raw_json=? WHERE id=?",(import_id,title,snippet,created_at,updated_at,len(messages),raw_json,conversation_id)); updated+=1; change="updated"
             else:
-                db.execute("INSERT INTO conversations VALUES(?,?,?,?,?,?,?,?,?,?)",(conversation_id,import_id,source_id,platform,title,snippet,created_at,updated_at,len(messages),raw_json)); added+=1; change="added"
+                db.execute("INSERT INTO conversations VALUES(?,?,?,?,?,?,?,?,?,?)",(conversation_id,import_id,source_id,item_platform,title,snippet,created_at,updated_at,len(messages),raw_json)); added+=1; change="added"
             for message in messages:
                 message_id=uuid.uuid4().hex; db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?)",(message_id,conversation_id,message["source_id"],message["parent_source_id"],message["ordinal"],message["role"],message["content"],message["created_at"]))
                 db.execute("INSERT INTO archive_search VALUES(?,?,?)",(conversation_id,title,message["content"]))
-            message_total+=len(messages); normalized.append({"id":conversation_id,"source_id":source_id,"title":title,"snippet":snippet,"created_at":created_at or "—","depth":len(messages),"platform":platform,"import_id":import_id,"change":change})
+            message_total+=len(messages); normalized.append({"id":conversation_id,"source_id":source_id,"title":title,"snippet":snippet,"created_at":created_at or "—","depth":len(messages),"platform":item_platform,"import_id":import_id,"change":change})
         db.execute("UPDATE imports SET conversation_count=?,message_count=? WHERE id=?",(len(normalized),message_total,import_id))
     return {"import_id":import_id,"platform":platform,"message_count":message_total,"conversations":normalized,"duplicate":False,"reconciliation":{"added":added,"updated":updated,"unchanged":unchanged}}
 

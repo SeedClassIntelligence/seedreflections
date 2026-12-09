@@ -974,6 +974,8 @@ def _prepare_work_turn(
         return name
 
     def execute_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
+        if isinstance(args, dict) and args.get("__tool_args_error__"):
+            return {"error": str(args["__tool_args_error__"])}
         if name == "archive_inventory":
             raw_terms = args.get("terms")
             terms_list = [str(t) for t in raw_terms] if isinstance(raw_terms, list) else None
@@ -1205,11 +1207,24 @@ def _prepare_work_turn(
             if name == "draft_artifact":
                 if len(drafts_created) >= 2:
                     return {"error": "Maximum of 2 drafts per turn reached."}
+                draft_title = str(args.get("title") or "").strip()
+                draft_body = str(
+                    args.get("content_md") or args.get("content") or args.get("markdown") or args.get("body") or ""
+                ).strip()
+                if not draft_body:
+                    return {
+                        "error": (
+                            "draft_artifact requires non-empty `content_md` and `title`. "
+                            "Nothing was saved. Retry draft_artifact with a complete Markdown body in `content_md`."
+                        )
+                    }
+                if not draft_title:
+                    draft_title = "Recovery Draft"
                 saved = runtime.repo.save_artifact(
                     ws_id,
                     kind=str(args.get("kind") or "note"),
-                    title=str(args.get("title") or "Untitled draft"),
-                    content_md=str(args.get("content_md") or ""),
+                    title=draft_title,
+                    content_md=draft_body,
                     created_by="assistant",
                     project_id=body.project_id,
                     seed_id=body.seed_id,
