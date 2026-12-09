@@ -21,9 +21,9 @@ function selectPromptType(type) {
   // Update footer button name
   var nextBtn = document.getElementById('btn-wiz-next');
   if (type === 'snippet') {
-    nextBtn.textContent = 'Next: Choose Snippet ➔';
+    nextBtn.textContent = 'Next: Choose Snippet';
   } else {
-    nextBtn.textContent = 'Next: Platform Details ➔';
+    nextBtn.textContent = 'Next: Platform Details';
   }
 }
 
@@ -60,13 +60,13 @@ function switchWizPanel(step) {
   prevBtn.style.visibility = (step === 1) ? 'hidden' : 'visible';
 
   if (step === 4) {
-    nextBtn.textContent = 'Reset Engine ↺';
+    nextBtn.textContent = 'Reset Engine';
   } else if (step === 3) {
-    nextBtn.textContent = 'Generate Custom Prompt ✨';
+    nextBtn.textContent = 'Generate Custom Prompt';
   } else if (step === 1) {
-    nextBtn.textContent = (selectedPromptType === 'snippet') ? 'Next: Choose Snippet ➔' : 'Next: Platform Details ➔';
+    nextBtn.textContent = (selectedPromptType === 'snippet') ? 'Next: Choose Snippet' : 'Next: Platform Details';
   } else {
-    nextBtn.textContent = (selectedPromptType === 'system') ? 'Generate Instructions ✨' : 'Next: Setup Focus ➔';
+    nextBtn.textContent = (selectedPromptType === 'system') ? 'Generate Instructions' : 'Next: Setup Focus';
   }
 }
 
@@ -227,7 +227,7 @@ function copyWizardOutputPrompt() {
   navigator.clipboard.writeText(text).then(function() {
     const btn = document.getElementById('btn-wiz-copy');
     const orig = btn.textContent;
-    btn.textContent = '✓ Copied!';
+    btn.textContent = 'Copied';
     setTimeout(function() { btn.textContent = orig; }, 2000);
   });
 }
@@ -285,31 +285,31 @@ const SYSTEM_GUIDE_TEXTS = {
 const PREMADE_SNIPPETS = {
   "1": {
     desc: "Use this snippet at the very start of a chat session to state your project goals, setting up strict contextual borders so the model doesn't drift.",
-    text: `🌱 SEED PLANT — SCIA v4.0\n\nMy intent for this conversation:\n[YOUR GOAL HERE]\n\nKey constraints: [any limits]\nSuccess looks like: [what done means]\n\nPlease confirm you've received this seed and repeat it back before we begin.`
+    text: `SEED PLANT — SCIA v4.0\n\nMy intent for this conversation:\n[YOUR GOAL HERE]\n\nKey constraints: [any limits]\nSuccess looks like: [what done means]\n\nPlease confirm you've received this seed and repeat it back before we begin.`
   },
   "2": {
     desc: "Scan the current conversation history to find ideas, feature requests, or details that were discussed but abandoned.",
-    text: `🔍 SEED RECOVERY — SCIA v4.0\n\nReview this conversation and identify:\n1. Every idea I mentioned but didn't complete\n2. Every project I started but abandoned\n3. Every question I raised but never answered\n\nFor each, give me: what it was, why it matters, and the single next action to pick it up.`
+    text: `SEED RECOVERY — SCIA v4.0\n\nReview this conversation and identify:\n1. Every idea I mentioned but didn't complete\n2. Every project I started but abandoned\n3. Every question I raised but never answered\n\nFor each, give me: what it was, why it matters, and the single next action to pick it up.`
   },
   "3": {
     desc: "Mid-conversation audit: Ask the AI to compare the current direction of the conversation against the original seed goal.",
-    text: `📊 COHERENCE CHECK — SCIA v4.0\n\nOriginal goal: [paste your opening message]\n\nAre we still working toward that goal?\nWhat have we drifted from?\nWhat should we do next to get back on track?`
+    text: `COHERENCE CHECK — SCIA v4.0\n\nOriginal goal: [paste your opening message]\n\nAre we still working toward that goal?\nWhat have we drifted from?\nWhat should we do next to get back on track?`
   },
   "4": {
     desc: "Generate a markdown planning bundle of the session, ready to paste into a new chat session to maintain continuity.",
-    text: `📋 SESSION HANDOFF — SCIA v4.0\n\nGenerate a handoff summary I can paste into a new conversation:\n1. My original goal\n2. What we accomplished\n3. What's still unfinished\n4. The exact next step\n5. Any important context a new session needs`
+    text: `SESSION HANDOFF — SCIA v4.0\n\nGenerate a handoff summary I can paste into a new conversation:\n1. My original goal\n2. What we accomplished\n3. What's still unfinished\n4. The exact next step\n5. Any important context a new session needs`
   },
   "5": {
     desc: "Lists all abandoned seeds from the conversation history and ranks them based on complexity vs impact.",
-    text: `🎯 PRIORITY RECOVERY — SCIA v4.0\n\nFrom this conversation, list every abandoned idea.\nScore each on:\n- Impact (1-10): how much does completing this matter?\n- Effort (1-10): how hard is it?\n- Urgency (high/medium/low)\n\nSort by Impact/Effort ratio. Tell me what to do first.`
+    text: `PRIORITY RECOVERY — SCIA v4.0\n\nFrom this conversation, list every abandoned idea.\nScore each on:\n- Impact (1-10): how much does completing this matter?\n- Effort (1-10): how hard is it?\n- Urgency (high/medium/low)\n\nSort by Impact/Effort ratio. Tell me what to do first.`
   },
   "6": {
     desc: "Instruct the AI to generate a signature block verification receipt at the end of its response.",
-    text: `✍️ PROVENANCE STAMP REQUEST — SCIA v4.0\n\nPlease end your response with a Provenance Stamp block:\n\n[SEED-SIG]\nContent-Hash: {first 8 chars of SHA-256 of response}\nIntent-Preserved: {yes/partial/no}\nDrift-Score: {0-100, where 0 = perfect alignment}\nNext-Seed: {the logical next question or action}\n[/SEED-SIG]`
+    text: `PROVENANCE STAMP REQUEST — SCIA v4.0\n\nPlease end your response with a Provenance Stamp block:\n\n[SEED-SIG]\nContent-Hash: {first 8 chars of SHA-256 of response}\nIntent-Preserved: {yes/partial/no}\nDrift-Score: {0-100, where 0 = perfect alignment}\nNext-Seed: {the logical next question or action}\n[/SEED-SIG]`
   },
   "7": {
     desc: "Bootstraps a fresh seed structure containing milestones, dependencies, and success criteria based on your project description.",
-    text: `🚀 PROJECT BOOTSTRAP — SCIA v4.0\n\nIdea: [YOUR IDEA]\n\nHelp me structure this as a Seed Reflections project:\n1. Core intent (one sentence)\n2. Top 5 seeds (specific, actionable tasks)\n3. Dependencies between seeds\n4. What to build first and why\n5. Success criteria for the whole project`
+    text: `PROJECT BOOTSTRAP — SCIA v4.0\n\nIdea: [YOUR IDEA]\n\nHelp me structure this as a Seed Reflections project:\n1. Core intent (one sentence)\n2. Top 5 seeds (specific, actionable tasks)\n3. Dependencies between seeds\n4. What to build first and why\n5. Success criteria for the whole project`
   }
 };
 
@@ -328,7 +328,7 @@ function buildPrompt(intent, platform, length, focuses) {
   lines.push('');
 
   if (intent) {
-    lines.push('## 🎯 Primary User Intent Seed');
+    lines.push('## Primary User Intent Seed');
     lines.push('The primary objective the user set out to achieve in this session:');
     lines.push('"' + intent + '"');
     lines.push('');
@@ -336,14 +336,14 @@ function buildPrompt(intent, platform, length, focuses) {
     lines.push('');
   }
 
-  lines.push('## 📐 Session Context');
+  lines.push('## Session Context');
   lines.push('- Ingestion Source: Public conversation log');
   lines.push('- Target Platform: ' + platform);
   lines.push('- Conversation Length: ' + { short: 'Short (under 10K tokens)', medium: 'Medium (10K–50K tokens)', long: 'Long (50K–200K tokens)', xlarge: 'Very Long (500K+ tokens)' }[length]);
   lines.push('');
 
   if (isXL) {
-    lines.push('## 🌊 Large-Scale Context Partitioning (Chunking Strategy)');
+    lines.push('## Large-Scale Context Partitioning (Chunking Strategy)');
     lines.push('Because this conversation is extremely long, you must use a rolling multi-pass audit strategy:');
     lines.push('1. PASS 1 (Seed Discovery Skim): Scan the entire text. Tag the exact message indexes where new goals, features, or questions are introduced.');
     lines.push('2. PASS 2 (Deep Semantic Crawl): For each tagged milestone, crawl the surrounding turns to analyze developers decisions, friction points, and code modules.');
@@ -351,12 +351,12 @@ function buildPrompt(intent, platform, length, focuses) {
     lines.push('');
   }
 
-  lines.push('## 📋 Analysis Protocols & Formatting Rules');
+  lines.push('## Analysis Protocols & Formatting Rules');
   lines.push('Your output report must adhere to the following strict markdown layout. Do not include introductory chatter.');
   lines.push('');
 
   // Section 1: Seed Catalog
-  lines.push('### 1. 🌱 SEED CATALOG');
+  lines.push('### 1. SEED CATALOG');
   lines.push('Identify every goal, project, task, feature, or plan introduced in this chat.');
   lines.push('Render this as a Markdown table with the columns:');
   lines.push('| Seed ID | Description (Max 15 words) | Status (ACTIVE / COMPLETED / ABANDONED / DRIFTING) | Location (Start/Mid/End) | Relevance to Primary Intent (HIGH/MED/LOW) |');
@@ -370,7 +370,7 @@ function buildPrompt(intent, platform, length, focuses) {
 
   // Section 2: Stuck points
   if (focuses.includes('stuck')) {
-    lines.push('### 2. 🧱 friction & stuck analysis');
+    lines.push('### 2. Friction & Stuck Analysis');
     lines.push('For every moment work stalled or failed:');
     lines.push('- Root Cause: Categorize the bottleneck (e.g., Code syntax limits, ambiguous prompt requirements, context shifts, tool failure, or technical blocker).');
     lines.push('- Technical Impact: What was blocked or broken?');
@@ -380,7 +380,7 @@ function buildPrompt(intent, platform, length, focuses) {
 
   // Section 3: Code inventory
   if (focuses.includes('code')) {
-    lines.push('### 3. 💾 code & content inventory');
+    lines.push('### 3. Code & Content Inventory');
     lines.push('List all code modules, scripts, files, or documents built or discussed:');
     lines.push('- Completed Assets: List names and paths of functional code snippets.');
     lines.push('- Incomplete Code: List code that was started but remains unfinished (note exactly what functions or lines are missing).');
@@ -390,7 +390,7 @@ function buildPrompt(intent, platform, length, focuses) {
 
   // Section 4: Drift analysis
   if (focuses.includes('drift')) {
-    lines.push('### 4. 🌊 drift & coherence analysis');
+    lines.push('### 4. Drift & Coherence Analysis');
     lines.push('Calculate the exact Coherence Score (0-100%) against the Primary Intent Seed using this formula:');
     lines.push('Coherence = (AlignTurns / TotalTurns) * 100 [Subtract 15 points per major drift occurrence].');
     lines.push('');
@@ -403,7 +403,7 @@ function buildPrompt(intent, platform, length, focuses) {
 
   // Section 5: Decisions
   if (focuses.includes('decisions')) {
-    lines.push('### 5. ⚖️ architectural decisions log');
+    lines.push('### 5. Architectural Decisions Log');
     lines.push('List every design pattern, technical choice, or architectural decision made:');
     lines.push('- Decision: What pattern or library was selected?');
     lines.push('- Alternatives Considered: What else was suggested?');
@@ -412,7 +412,7 @@ function buildPrompt(intent, platform, length, focuses) {
   }
 
   // Section 6: Next Steps & Recovery Envelopes
-  lines.push('### 6. 🍂 recovery envelopes & next steps');
+  lines.push('### 6. Recovery Envelopes & Next Steps');
   lines.push('Provide a priority list of 3 actionable next steps to recover abandoned seeds.');
   lines.push('For each next step, output a "RECOVERY ENVELOPE" block (formatted as a copyable markdown quote block):');
   lines.push('```');
@@ -450,10 +450,10 @@ function buildNewThreadPrompt(intent, platform) {
   lines.push('');
   lines.push('I want this conversation to follow the Seed Reflections (SCIA v4.0) protocol to keep our progress focused, prevent topic drift, and track active milestones.');
   lines.push('');
-  lines.push('1. 🎯 PRIMARY SEED (MAIN GOAL):');
+  lines.push('1. PRIMARY SEED (MAIN GOAL):');
   lines.push('"' + (intent || '[ YOUR GOAL HERE ]') + '"');
   lines.push('');
-  lines.push('2. 📋 CORE OPERATING RULES:');
+  lines.push('2. CORE OPERATING RULES:');
   lines.push('• DRIFT DETECTION: Monitor topic drift. If we drift off-topic, explicitly output: "Drift detected — refocus?" and prompt me to either refocus or explicitly branch the seed.');
   lines.push('• PROGRESS CHECKPOINTS: Every 4-5 exchanges, output a brief checklist marking accomplished milestones toward the seed.');
   lines.push('• SEED EXTRACTION: Capture any new ideas or feature requests that arise as "[SEED FOUND: Description]" but do not pursue them unless I explicitly request a scope branch.');
@@ -461,25 +461,25 @@ function buildNewThreadPrompt(intent, platform) {
   lines.push('');
 
   if (platform === 'Claude') {
-    lines.push('3. 🔮 CLAUDE OPTIMIZATION:');
+    lines.push('3. CLAUDE OPTIMIZATION:');
     lines.push('Leverage your internal XML thinking blocks to audit user requests against the primary seed before outputting responses. Note drift indicators inside your thinking blocks.');
   } else if (platform === 'ChatGPT') {
-    lines.push('3. 💬 CHATGPT OPTIMIZATION:');
+    lines.push('3. CHATGPT OPTIMIZATION:');
     lines.push('Prioritize clean structure, structured markdown logs, and clear bullet points for checkpoints.');
   } else if (platform === 'Gemini') {
-    lines.push('3. ♊ GEMINI OPTIMIZATION:');
+    lines.push('3. GEMINI OPTIMIZATION:');
     lines.push('Acknowledge personal productivity context. Help me stay productive by keeping explanations focused and concise.');
   }
   lines.push('');
 
-  lines.push('4. 📊 REQUIRED SESSION SUMMARY (REFLECT):');
+  lines.push('4. REQUIRED SESSION SUMMARY (REFLECT):');
   lines.push('When I state "reflect" or "end session", output a Seed Reflections Report containing:');
   lines.push('  • ACCOMPLISHED: Detailed list of what was fully built or solved.');
   lines.push('  • PENDING: Unfinished tasks or pending features.');
   lines.push('  • NEW SEEDS: Captured tangents/ideas.');
   lines.push('  • NEXT ACTIONS: Actionable priority steps to resume work.');
   lines.push('');
-  lines.push('Please acknowledge this protocol with: "🌱 Seed locked: [your 1-sentence summary of my goal]" and then let\'s begin.');
+  lines.push('Please acknowledge this protocol with: "Seed locked: [your 1-sentence summary of my goal]" and then let\'s begin.');
   lines.push('');
   lines.push('===');
 

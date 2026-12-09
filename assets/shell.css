@@ -1,19 +1,117 @@
-/* Shared page header for the public pages (home, Prompt Engine, comparison, sign-in).
-   One copy, so the top of every page is identical. Expects the tokens in each page's :root
-   (--border, --green, --cyan, --text, --text3). */
-.site-header { position:sticky; top:0; z-index:100; background:rgba(6,8,15,.95); backdrop-filter:blur(20px); border-bottom:1px solid var(--border,#21262d); }
-.nav-top { display:flex; align-items:center; justify-content:space-between; padding:0 5%; height:50px; border-bottom:1px solid rgba(33,38,45,.5); }
-.nav-logo { font-weight:900; font-size:17px; color:var(--green,#3fb950); letter-spacing:-.5px; text-decoration:none; white-space:nowrap; display:inline-flex; align-items:center; }
-.nav-logo em { color:var(--text,#f0f6fc); font-style:normal; }
-.nav-top-right { display:flex; align-items:center; gap:12px; }
-.nav-top-right a { font-size:13px; font-weight:600; text-decoration:none; }
-.nav-top-right .signin { color:var(--text3,#8b949e); }
-.nav-top-right .signin:hover { color:var(--text,#f0f6fc); }
-.nav-top-right .signup { background:var(--green,#3fb950); color:#000; padding:6px 14px; border-radius:6px; font-weight:700; }
-.nav-top-right .signup:hover { filter:brightness(1.1); }
-.nav-bottom { display:flex; align-items:center; justify-content:center; gap:6px; padding:0 5%; height:38px; overflow-x:auto; white-space:nowrap; }
-.nav-bottom a { font-size:12px; font-weight:600; color:var(--text3,#8b949e); text-decoration:none; padding:4px 10px; border-radius:4px; transition:color .15s, background .15s; flex-shrink:0; }
-.nav-bottom a:hover { color:var(--text,#f0f6fc); background:rgba(255,255,255,.05); text-decoration:none; }
-.nav-bottom a.active { color:var(--cyan,#39d0d8); }
-.nav-bottom .sep { width:1px; height:16px; background:var(--border,#21262d); flex-shrink:0; margin:0 4px; }
-@media(max-width:640px) { .nav-bottom { justify-content:flex-start; } .nav-bottom a { font-size:11px; padding:4px 7px; } }
+/* Shared page header for public pages (home, Prompt Engine, comparison, sign-in).
+   Mercury Daylight Operational palette: crisp near-white canvas, hairline borders,
+   plum-graphite ink, and Mercury Indigo (#5266eb) primary actions. */
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  background: rgba(251, 252, 253, 0.94);
+  backdrop-filter: blur(16px);
+  border-bottom: 1px solid var(--border, #e4e6ef);
+}
+.nav-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 5%;
+  height: 54px;
+  border-bottom: 1px solid rgba(228, 230, 239, 0.72);
+}
+.nav-logo {
+  font-weight: 700;
+  font-size: 16.5px;
+  color: var(--green, #5266eb);
+  letter-spacing: -0.025em;
+  text-decoration: none;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+}
+.nav-logo em {
+  color: var(--text, #28253b);
+  font-style: normal;
+}
+.nav-top-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.nav-top-right a {
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.nav-top-right .signin {
+  color: var(--text2, #554e7b);
+  padding: 6px 12px;
+  border-radius: 999px;
+  transition: color 0.15s, background 0.15s;
+}
+.nav-top-right .signin:hover {
+  color: var(--text, #28253b);
+  background: rgba(82, 102, 235, 0.08);
+  text-decoration: none;
+}
+.nav-top-right .signup {
+  background: var(--green, #5266eb);
+  color: #ffffff;
+  padding: 7px 16px;
+  border-radius: 999px;
+  font-weight: 600;
+  transition: background 0.15s;
+}
+.nav-top-right .signup:hover {
+  background: #4054d6;
+  text-decoration: none;
+}
+.nav-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 5%;
+  height: 40px;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.nav-bottom a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text2, #554e7b);
+  text-decoration: none;
+  padding: 5px 12px;
+  border-radius: 999px;
+  transition: color 0.15s, background 0.15s;
+  flex-shrink: 0;
+}
+.nav-bottom a:hover {
+  color: var(--text, #28253b);
+  background: rgba(82, 102, 235, 0.07);
+  text-decoration: none;
+}
+.nav-bottom a.active {
+  color: var(--green, #5266eb);
+  background: rgba(82, 102, 235, 0.1);
+  font-weight: 600;
+}
+.nav-bottom .nav-ico {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  opacity: 0.82;
+}
+.nav-bottom .sep {
+  width: 1px;
+  height: 16px;
+  background: var(--border, #e4e6ef);
+  flex-shrink: 0;
+  margin: 0 4px;
+}
+@media (max-width: 640px) {
+  .nav-bottom { justify-content: flex-start; }
+  .nav-bottom a { font-size: 12px; padding: 5px 9px; }
+}

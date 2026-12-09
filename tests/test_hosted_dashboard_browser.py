@@ -74,7 +74,7 @@ class HostedDashboardBrowserTests(unittest.TestCase):
                 page.set_input_files("#ws-file-input",{"name":"history.json","mimeType":"application/json","buffer":json.dumps(archive).encode()})
                 page.wait_for_selector(".archive-map-card",timeout=15000)
                 page.locator(".archive-map-card").first.click()
-                page.get_by_role("button",name="🌱 Map Ideas").click()
+                page.get_by_role("button",name="Map Ideas").click()
                 page.locator(".app-primary-tab[data-primary='library']").click()
                 page.locator(".library-view-tab[data-library='review']").click()
                 page.wait_for_selector(".inbox-row",timeout=10000)

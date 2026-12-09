@@ -4,12 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Seed Reflections — Idea Intelligence</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='28' font-size='28'>🌱</text></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%235266eb'/><path d='M10 16h12M16 10v12' stroke='%23ffffff' stroke-width='2.5' stroke-linecap='round'/></svg>">
 <script>
 (function(){
   try {
-    var t = localStorage.getItem('seed_dashboard_theme') || 'dark';
-    document.documentElement.setAttribute('data-theme', t === 'light' ? 'light' : 'dark');
+    var t = localStorage.getItem('seed_dashboard_theme_v2') || 'light';
+    document.documentElement.setAttribute('data-theme', t === 'dark' ? 'dark' : 'light');
     if (localStorage.getItem('seed_agent_workspace_ready') !== '0') {
       document.documentElement.classList.add('aw-booting');
       setTimeout(function(){ document.documentElement.classList.remove('aw-booting'); }, 1800);
@@ -38,27 +38,28 @@ html.aw-booting #section-workspace .cockpit-chat {
 /* ── Reset & Variables ──────────────────────────────────────────────── */
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
-  --bg-deep:#06080f;--bg-card:#0d1117;--bg-elevated:#161b22;
-  --border:#21262d;--border-bright:#30363d;
-  --text:#f0f6fc;--text-secondary:#c9d1d9;--text-muted:#8b949e;--text-dim:#6e7681;
-  --accent:#3fb950;--accent-glow:rgba(63,185,80,0.14);
-  --blue:#58a6ff;--blue-glow:rgba(88,166,255,0.14);
-  --green:#3fb950;--green-glow:rgba(63,185,80,0.15);
-  --amber:#d29922;--amber-glow:rgba(210,153,34,0.15);
-  --red:#f85149;
-  --purple:#bc8cff;--purple-glow:rgba(188,140,255,0.15);
-  --cyan:#39d0d8;--cyan-glow:rgba(57,208,216,0.12);
-  --teal:#2dd4bf;--teal-glow:rgba(45,212,191,0.12);
-  --chatgpt:#10a37f;--chatgpt-glow:rgba(16,163,127,0.18);
-  --claude-color:#d97706;--claude-glow:rgba(217,119,6,0.18);
-  --gemini:#4285f4;--gemini-glow:rgba(66,133,244,0.18);
+  --bg-deep:#fbfcfd;--bg-card:#ffffff;--bg-elevated:#f4f5f9;
+  --border:#e4e6ef;--border-bright:#cdd1e0;
+  --text:#28253b;--text-secondary:#554e7b;--text-muted:#70707d;--text-dim:#8a8a98;
+  --accent:#5266eb;--accent-glow:rgba(82,102,235,0.12);
+  --blue:#5266eb;--blue-glow:rgba(82,102,235,0.12);
+  --green:#5266eb;--green-glow:rgba(82,102,235,0.12);
+  --amber:#b45309;--amber-glow:rgba(180,83,9,0.12);
+  --red:#c23030;
+  --purple:#6d5ce7;--purple-glow:rgba(109,92,231,0.12);
+  --cyan:#3d52d5;--cyan-glow:rgba(61,82,213,0.10);
+  --teal:#0f766e;--teal-glow:rgba(15,118,110,0.10);
+  --chatgpt:#10a37f;--chatgpt-glow:rgba(16,163,127,0.14);
+  --claude-color:#b45309;--claude-glow:rgba(180,83,9,0.14);
+  --gemini:#3b82f6;--gemini-glow:rgba(59,130,246,0.14);
   --radius:12px;--radius-sm:8px;
   --surface:var(--bg-card);--surface-raised:var(--bg-elevated);
   --radius-lg:14px;--control-height:38px;
-  --shadow-card:0 14px 40px rgba(0,0,0,.18);
+  --shadow-card:0 2px 10px rgba(40,37,59,.05);
 }
 html{scroll-behavior:smooth}
-body{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:radial-gradient(ellipse at 50% -12%,rgba(63,185,80,.07) 0%,transparent 38%),var(--bg-deep);color:var(--text);line-height:1.6;min-height:100vh;overflow-x:hidden}
+body{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:var(--bg-deep);color:var(--text);line-height:1.6;min-height:100vh;overflow-x:hidden}
+::selection{background:rgba(82,102,235,.16);color:var(--text)}
 a{color:var(--accent);text-decoration:none}
 ::-webkit-scrollbar{width:6px;height:6px}
 ::-webkit-scrollbar-track{background:transparent}
@@ -73,20 +74,20 @@ a{color:var(--accent);text-decoration:none}
 .nav-btn{background:none;border:1px solid var(--border);color:var(--text-muted);border-radius:8px;width:34px;height:34px;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:all .2s}
 .nav-btn:hover{border-color:var(--accent);color:var(--accent)}
 .nav-btn-labeled{width:auto;padding:0 11px;gap:7px;font:700 11px/1 'Inter',sans-serif;white-space:nowrap}
-.nav-avatar{width:32px;height:32px;border-radius:50%;background:linear-gradient(135deg,var(--green),var(--cyan));color:#06080f;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;cursor:pointer}
+.nav-avatar{width:32px;height:32px;border-radius:50%;background:#edecfb;border:1px solid rgba(82,102,235,.28);color:#5266eb;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;cursor:pointer}
 
 /* ── Buttons ────────────────────────────────────────────────────────── */
-.btn{display:inline-flex;align-items:center;gap:6px;padding:8px 18px;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;border:none;transition:all .2s;font-family:inherit}
-.btn-primary{background:var(--green);color:#06080f;font-weight:700}
-.btn-primary:hover{filter:brightness(1.15);box-shadow:0 0 18px var(--accent-glow)}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:8px 18px;border-radius:999px;font-size:13px;font-weight:600;cursor:pointer;border:none;transition:all .15s;font-family:inherit}
+.btn-primary{background:var(--green);color:#ffffff;font-weight:600}
+.btn-primary:hover{background:#4054d6}
 .btn-primary:disabled{opacity:.45;cursor:not-allowed;filter:none;box-shadow:none}
-.btn-ghost{background:transparent;border:1px solid var(--border);color:var(--text-muted)}
+.btn-ghost{background:transparent;border:1px solid var(--border);color:var(--text-secondary)}
 .btn-ghost:hover{border-color:var(--accent);color:var(--accent)}
-.btn-sm{padding:5px 12px;font-size:12px;border-radius:6px}
+.btn-sm{padding:5px 12px;font-size:12px;border-radius:999px}
 .btn-danger{background:var(--red);color:#fff}
-.btn-danger:hover{filter:brightness(1.15)}
-.btn-green{background:var(--green);color:#000}
-.btn-green:hover{filter:brightness(1.15)}
+.btn-danger:hover{filter:brightness(1.08)}
+.btn-green{background:var(--green);color:#ffffff}
+.btn-green:hover{background:#4054d6}
 
 /* ── Compact Telemetry Status Strip ── */
 .telemetry-strip {
@@ -1565,47 +1566,65 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):
 .companion-code{font-family:monospace;user-select:all;overflow-wrap:anywhere;color:var(--accent)}
 @media(max-width:700px){.companion-work{padding:15px}.companion-work-head{flex-wrap:wrap}}
 
-/* ── Full-Screen Clean AI Playground Shell + Dark (Default) / Light Toggle ── */
-:root {
-  --pg-bg: #090c12;
-  --pg-card: #111620;
-  --pg-surface: #171d29;
-  --pg-surface-hover: #1e2636;
-  --pg-border: rgba(255, 255, 255, 0.09);
-  --pg-border-strong: rgba(255, 255, 255, 0.16);
-  --pg-text: #f3f6fc;
-  --pg-text-secondary: #9aa4b2;
-  --pg-text-muted: #6b7687;
-  --pg-green: #3fb950;
-  --pg-green-ink: #041108;
-  --pg-green-dim: rgba(63, 185, 80, 0.13);
-  --pg-shadow: 0 2px 14px rgba(0, 0, 0, 0.24);
-}
+/* ── Full-Screen Mercury Daylight Operational Shell (Default) + Mercury Night Toggle ── */
+:root,
 :root[data-theme="light"] {
-  --pg-bg: #f8fafc;
+  --pg-bg: #fbfcfd;
   --pg-card: #ffffff;
-  --pg-surface: #f1f5f9;
-  --pg-surface-hover: #e2e8f0;
-  --pg-border: rgba(15, 23, 42, 0.09);
-  --pg-border-strong: rgba(15, 23, 42, 0.16);
-  --pg-text: #0f172a;
-  --pg-text-secondary: #475569;
-  --pg-text-muted: #64748b;
-  --pg-green: #2da44e;
+  --pg-surface: #f4f5f9;
+  --pg-surface-hover: #eceef5;
+  --pg-border: #e4e6ef;
+  --pg-border-strong: #cdd1e0;
+  --pg-text: #28253b;
+  --pg-text-secondary: #554e7b;
+  --pg-text-muted: #70707d;
+  --pg-green: #5266eb;
   --pg-green-ink: #ffffff;
-  --pg-green-dim: rgba(45, 164, 78, 0.11);
-  --pg-shadow: 0 2px 14px rgba(15, 23, 42, 0.06);
-  --bg-deep: #f8fafc;
+  --pg-green-dim: #edecfb;
+  --pg-shadow: 0 2px 10px rgba(40, 37, 59, 0.04);
+  --bg-deep: #fbfcfd;
   --bg-card: #ffffff;
-  --bg-elevated: #f1f5f9;
+  --bg-elevated: #f4f5f9;
   --surface: #ffffff;
-  --surface-raised: #f1f5f9;
-  --border: rgba(15, 23, 42, 0.1);
-  --border-bright: rgba(15, 23, 42, 0.18);
-  --text: #0f172a;
-  --text-secondary: #334155;
-  --text-muted: #64748b;
-  --text-dim: #64748b;
+  --surface-raised: #f4f5f9;
+  --border: #e4e6ef;
+  --border-bright: #cdd1e0;
+  --text: #28253b;
+  --text-secondary: #554e7b;
+  --text-muted: #70707d;
+  --text-dim: #8a8a98;
+  --accent: #5266eb;
+  --green: #5266eb;
+  --green-glow: rgba(82, 102, 235, 0.12);
+}
+:root[data-theme="dark"] {
+  --pg-bg: #171721;
+  --pg-card: #1e1e2a;
+  --pg-surface: #252534;
+  --pg-surface-hover: #2d2d3f;
+  --pg-border: rgba(237, 237, 243, 0.1);
+  --pg-border-strong: rgba(237, 237, 243, 0.18);
+  --pg-text: #ededf3;
+  --pg-text-secondary: #b8b8cc;
+  --pg-text-muted: #8b8ba1;
+  --pg-green: #6375f2;
+  --pg-green-ink: #ffffff;
+  --pg-green-dim: rgba(99, 117, 242, 0.16);
+  --pg-shadow: 0 2px 14px rgba(0, 0, 0, 0.24);
+  --bg-deep: #171721;
+  --bg-card: #1e1e2a;
+  --bg-elevated: #252534;
+  --surface: #1e1e2a;
+  --surface-raised: #252534;
+  --border: rgba(237, 237, 243, 0.1);
+  --border-bright: rgba(237, 237, 243, 0.18);
+  --text: #ededf3;
+  --text-secondary: #b8b8cc;
+  --text-muted: #8b8ba1;
+  --text-dim: #75758c;
+  --accent: #6375f2;
+  --green: #6375f2;
+  --green-glow: rgba(99, 117, 242, 0.16);
 }
 
 body {
@@ -1781,24 +1800,64 @@ body {
   color: var(--pg-text-muted) !important;
 }
 
-/* Light mode polish for modals, drop-zones, and prompt console */
+/* Daylight polish for modals, drop-zones, and prompt console */
+:root .drop-zone,
 :root[data-theme="light"] .drop-zone {
-  background: rgba(45, 164, 78, 0.05) !important;
-  border-color: rgba(45, 164, 78, 0.35) !important;
+  background: rgba(82, 102, 235, 0.04) !important;
+  border-color: rgba(82, 102, 235, 0.32) !important;
   color: var(--pg-text) !important;
 }
+:root .modal,
+:root .modal-content,
 :root[data-theme="light"] .modal,
 :root[data-theme="light"] .modal-content {
-  background: #ffffff !important;
-  color: #0f172a !important;
-  border-color: rgba(15, 23, 42, 0.14) !important;
+  background: var(--pg-card) !important;
+  color: var(--pg-text) !important;
+  border-color: var(--pg-border) !important;
 }
+:root .nav-brand em,
 :root[data-theme="light"] .nav-brand em {
-  color: #0f172a !important;
+  color: var(--pg-text) !important;
 }
+:root .workspace-source-overlay,
 :root[data-theme="light"] .workspace-source-overlay {
-  background: #f8fafc !important;
-  border-color: rgba(15, 23, 42, 0.14) !important;
+  background: var(--pg-surface) !important;
+  border-color: var(--pg-border) !important;
+}
+.nav-glyph svg,
+.nav-account-item svg,
+#theme-toggle-icon svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+.nav-brand,
+.journey-kicker,
+.mcp-status-connected,
+#brief-needs-you .brief-label {
+  color: var(--pg-green) !important;
+}
+.mcp-tab.active {
+  background: var(--pg-green-dim) !important;
+  border-color: rgba(82, 102, 235, 0.3) !important;
+  color: var(--pg-green) !important;
+}
+.mcp-input:focus {
+  border-color: var(--pg-green) !important;
+}
+#brief-needs-you {
+  background: var(--pg-green-dim) !important;
+}
+#brief-needs-you.is-clear {
+  background: transparent !important;
+}
+#brief-needs-you.is-clear .brief-label {
+  color: var(--pg-text-muted) !important;
+}
+.overview-stat-val,
+.stat-val,
+.lc-count {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Desktop full-width top bar + full-screen AI Playground workspace */
@@ -1874,7 +1933,7 @@ body {
   .navbar .app-primary-tab.active {
     color: var(--pg-green) !important;
     background: var(--pg-green-dim) !important;
-    border-color: rgba(63, 185, 80, 0.28) !important;
+    border-color: rgba(82, 102, 235, 0.28) !important;
     font-weight: 600 !important;
   }
   .navbar .app-primary-tab .nav-glyph {
@@ -1979,7 +2038,7 @@ body {
     border-radius: 11px;
     border: 1px solid var(--pg-border-strong);
     background: var(--pg-card);
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.42);
+    box-shadow: 0 14px 34px rgba(40, 37, 59, 0.14);
     z-index: 260;
     display: flex;
     flex-direction: column;
@@ -2046,7 +2105,7 @@ body {
   }
   .library-subnav .library-view-tab.active {
     background: var(--pg-green-dim) !important;
-    border-color: rgba(63, 185, 80, 0.3) !important;
+    border-color: rgba(82, 102, 235, 0.28) !important;
     color: var(--pg-green) !important;
   }
   .workspace-source-overlay {
@@ -2119,7 +2178,7 @@ body {
     background: var(--pg-card) !important;
     border: 1px solid var(--pg-border-strong) !important;
     border-radius: 14px !important;
-    box-shadow: 0 22px 60px rgba(0, 0, 0, 0.45) !important;
+    box-shadow: 0 18px 44px rgba(40, 37, 59, 0.14) !important;
     transform: translateX(-340px);
     opacity: 0;
     pointer-events: none;
@@ -2168,7 +2227,7 @@ body {
   }
 }
 </style>
-<link rel="stylesheet" href="assets/prompt-engine.css">
+<link rel="stylesheet" href="assets/prompt-engine.css?v=20261209-01">
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to content</a>
@@ -2180,13 +2239,13 @@ body {
     <span class="nav-brand-sub">Idea Intelligence</span>
   </a>
   <div class="app-primary-nav" role="navigation" aria-label="Primary navigation">
-    <button class="app-primary-tab active" aria-current="page" data-primary="workspace" onclick="switchDashTab('workspace')"><span class="nav-glyph" aria-hidden="true">◫</span><span class="nav-label">Workspace</span></button>
-    <button class="app-primary-tab" data-primary="projects" onclick="switchDashTab('projects')"><span class="nav-glyph" aria-hidden="true">◩</span><span class="nav-label">Projects</span></button>
-    <button class="app-primary-tab" data-primary="library" onclick="switchDashTab('map')"><span class="nav-glyph" aria-hidden="true">≡</span><span class="nav-label">Library</span></button>
-    <button class="app-primary-tab" data-primary="overview" onclick="switchDashTab('overview')"><span class="nav-glyph" aria-hidden="true">⌁</span><span class="nav-label">Overview</span></button>
-    <button class="app-primary-tab" data-primary="export" onclick="downloadReadableLibrary('zip')" title="Download your Library as an offline searchable HTML &amp; Markdown ZIP"><span class="nav-glyph" aria-hidden="true">↓</span><span class="nav-label">Export</span></button>
-    <button class="app-primary-tab" data-primary="prompt" onclick="switchDashTab('prompt')"><span class="nav-glyph" aria-hidden="true">#</span><span class="nav-label">Prompts</span></button>
-    <button class="app-primary-tab app-more-tab" id="app-more-btn" aria-expanded="false" aria-controls="app-more-sheet" onclick="toggleMoreNav()"><span class="nav-glyph" aria-hidden="true">⋯</span><span class="nav-label">More</span></button>
+    <button class="app-primary-tab active" aria-current="page" data-primary="workspace" onclick="switchDashTab('workspace')"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg></span><span class="nav-label">Workspace</span></button>
+    <button class="app-primary-tab" data-primary="projects" onclick="switchDashTab('projects')"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span><span class="nav-label">Projects</span></button>
+    <button class="app-primary-tab" data-primary="library" onclick="switchDashTab('map')"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></span><span class="nav-label">Library</span></button>
+    <button class="app-primary-tab" data-primary="overview" onclick="switchDashTab('overview')"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></span><span class="nav-label">Overview</span></button>
+    <button class="app-primary-tab" data-primary="export" onclick="downloadReadableLibrary('zip')" title="Download your Library as an offline searchable HTML &amp; Markdown ZIP"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span><span class="nav-label">Export</span></button>
+    <button class="app-primary-tab" data-primary="prompt" onclick="switchDashTab('prompt')"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></span><span class="nav-label">Prompts</span></button>
+    <button class="app-primary-tab app-more-tab" id="app-more-btn" aria-expanded="false" aria-controls="app-more-sheet" onclick="toggleMoreNav()"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></span><span class="nav-label">More</span></button>
     <div class="nav-divider"></div>
     <div class="nav-caption">Workspace</div>
   </div>
@@ -2196,10 +2255,10 @@ body {
       <option value="default_project">Default Project</option>
     </select>
     <button class="nav-new-btn" type="button" onclick="openWorkspaceSources('upload')" title="Upload any document, export, or source">
-      <span>＋</span><span>Add</span>
+      <span>+</span><span>Add</span>
     </button>
-    <button class="nav-btn" id="theme-toggle-btn" type="button" title="Toggle light / dark mode" aria-label="Toggle light or dark mode" onclick="toggleDashboardTheme()">
-      <span id="theme-toggle-icon" aria-hidden="true">☀</span>
+    <button class="nav-btn" id="theme-toggle-btn" type="button" title="Switch to dark mode" aria-label="Toggle light or dark mode" onclick="toggleDashboardTheme()">
+      <span id="theme-toggle-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></span>
     </button>
     <div class="nav-account-wrap">
       <button class="nav-avatar-btn" id="nav-account-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="nav-account-menu" onclick="toggleAccountMenu()" title="Settings, Admin & Account">
@@ -2208,17 +2267,17 @@ body {
       </button>
       <div class="nav-account-menu" id="nav-account-menu" role="menu" aria-label="Account menu" hidden>
         <button class="nav-account-item" role="menuitem" type="button" data-primary="tools" onclick="closeAccountMenu(); openToolsManager()">
-          <span aria-hidden="true">⌘</span><span>Tools &amp; MCP</span>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg><span>Tools &amp; MCP</span>
         </button>
         <button class="nav-account-item" role="menuitem" type="button" data-primary="settings" onclick="closeAccountMenu(); switchDashTab('account')">
-          <span aria-hidden="true">⚙</span><span>Settings</span>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Settings</span>
         </button>
         <a class="nav-account-item" role="menuitem" href="/admin">
-          <span aria-hidden="true">⌂</span><span>Admin Portal</span>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>Admin Portal</span>
         </a>
         <div class="nav-account-sep"></div>
         <button class="nav-account-item danger" role="menuitem" type="button" onclick="closeAccountMenu(); handleSignOut()">
-          <span aria-hidden="true">⎋</span><span>Sign out</span>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg><span>Sign out</span>
         </button>
       </div>
     </div>
@@ -2266,7 +2325,7 @@ body {
   <button role="menuitem" onclick="moreNavGo(function(){openWorkspaceSources('folder')})"><span class="nav-glyph" aria-hidden="true">⇄</span>SeedBridge</button>
   <button role="menuitem" onclick="moreNavGo(function(){openToolsManager()})"><span class="nav-glyph" aria-hidden="true">⌘</span>Tools</button>
   <button role="menuitem" onclick="moreNavGo(function(){switchDashTab('prompt')})"><span class="nav-glyph" aria-hidden="true">#</span>Prompt Engine</button>
-  <button role="menuitem" onclick="moreNavGo(function(){switchDashTab('account')})"><span class="nav-glyph" aria-hidden="true">⚙</span>Settings</button>
+  <button role="menuitem" onclick="moreNavGo(function(){switchDashTab('account')})"><span class="nav-glyph" aria-hidden="true"></span>Settings</button>
   <a role="menuitem" href="/admin"><span class="nav-glyph" aria-hidden="true">⌂</span>Admin Portal</a>
   <button role="menuitem" onclick="moreNavGo(function(){handleSignOut()})"><span class="nav-glyph" aria-hidden="true">⎋</span>Sign out</button>
 </div>
@@ -2364,7 +2423,7 @@ body {
               <div style="font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--cyan);margin-bottom:6px">Browser-Only Import (No Install Needed)</div>
               <div style="font-size:12.5px;color:var(--text-muted);line-height:1.5;margin-bottom:12px">Prefer not to install anything? Pick any folder directly from your browser’s native dialog to import <code>.json</code>, <code>.jsonl</code>, <code>.zip</code>, <code>.md</code>, <code>.pdf</code>, and <code>.docx</code> conversation files.</div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-                <button type="button" id="browser-folder-pick-btn" class="btn btn-ghost btn-sm" onclick="pickLocalFolderInBrowser()">📂 Choose files or folder</button>
+                <button type="button" id="browser-folder-pick-btn" class="btn btn-ghost btn-sm" onclick="pickLocalFolderInBrowser()">Choose files or folder</button>
                 <input type="file" id="browser-folder-fallback" webkitdirectory directory multiple style="display:none" onchange="handleFallbackFolderFiles(this.files)">
               </div>
               <div id="browser-folder-status" style="margin-top:10px;font-size:12px;color:var(--text-muted)"></div>
@@ -2614,7 +2673,7 @@ body {
         </div>
         <div class="chat-input-row">
           <button class="btn btn-ghost btn-attach" title="Import conversation archive" onclick="document.getElementById('ws-file-input').click()">
-            📎
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
           </button>
           <input type="file" id="ws-file-input" accept=".json,.jsonl,application/json,.pdf,.docx,.xlsx,.xlsm,.html,.htm,.txt,.md,.rtf,.csv,.tsv,.zip,.xml,.log" style="display:none" onchange="handleFileUpload(event)" aria-label="Attach a file">
           <textarea class="chat-input" id="chat-input" rows="1" placeholder="Ask a question, paste a transcript, or upload a JSON export..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChatInput()}" aria-label="Message"></textarea>
@@ -2778,9 +2837,9 @@ body {
     <div class="section-action" style="display:flex;align-items:center;gap:12px;">
       <span id="browser-count" style="font-size:12px;color:var(--text-muted)"></span>
       <div style="display:flex;gap:6px;">
-        <button class="btn btn-ghost btn-sm" onclick="openCreationModal('create-project-modal')" style="font-size:12px;padding:4px 8px;border:1px solid var(--border);">📂 + Project</button>
-        <button class="btn btn-ghost btn-sm" onclick="openCreationModal('create-decision-modal')" style="font-size:12px;padding:4px 8px;border:1px solid var(--border);">⚖️ + Decision</button>
-        <button class="btn btn-ghost btn-sm" onclick="openCreationModal('create-conflict-modal')" style="font-size:12px;padding:4px 8px;border:1px solid var(--border);">⚠️ + Conflict</button>
+        <button class="btn btn-ghost btn-sm" onclick="openCreationModal('create-project-modal')" style="font-size:12px;padding:4px 8px;border:1px solid var(--border);">+ Project</button>
+        <button class="btn btn-ghost btn-sm" onclick="openCreationModal('create-decision-modal')" style="font-size:12px;padding:4px 8px;border:1px solid var(--border);">+ Decision</button>
+        <button class="btn btn-ghost btn-sm" onclick="openCreationModal('create-conflict-modal')" style="font-size:12px;padding:4px 8px;border:1px solid var(--border);">+ Conflict</button>
       </div>
     </div>
   </div>
@@ -2929,7 +2988,7 @@ body {
         <div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="btn btn-primary btn-sm" onclick="saveAccLLMConfig()">Save AI Configuration</button></div>
 
         <div id="platform-ai-note" style="display:none;align-items:center;gap:12px;padding:14px 16px;background:var(--bg-elevated);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:8px;margin-top:12px;">
-          <span style="font-size:22px;">🤖</span>
+          <span aria-hidden="true" style="display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:9px;background:var(--pg-green-dim);color:var(--pg-green);"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/></svg></span>
           <div>
             <div id="platform-ai-title" style="font-size:13px;font-weight:600;color:var(--text);">AI status</div>
             <div id="platform-ai-detail" style="font-size:12px;color:var(--text-muted);margin-top:3px;">Checking…</div>
@@ -3051,7 +3110,7 @@ body {
 
 <div class="modal-overlay" id="settings-modal" onclick="closeModalOnOverlay(event, 'settings-modal')">
   <div class="modal">
-    <h2>⚙️ Platform Settings</h2>
+    <h2>Platform Settings</h2>
     <div class="modal-section" style="margin-top:0;padding-top:0;border:none">
       <h3>AI Engine</h3>
       <p style="font-size:12px;color:var(--text-muted)">AI settings and their status are in Settings.</p>
@@ -3060,12 +3119,12 @@ body {
       <h3>Data Portability</h3>
       <p style="font-size:12px;color:var(--text-muted);margin-bottom:10px">Back up all your discovered idea seeds, trust signatures, and settings in a single portable JSON file.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn btn-ghost btn-sm" onclick="exportAllSeeds()">💾 Backup JSON</button>
-        <button class="btn btn-ghost btn-sm" onclick="downloadArchiveBackup()">🗄️ Download Complete Archive</button>
+        <button class="btn btn-ghost btn-sm" onclick="exportAllSeeds()">Backup JSON</button>
+        <button class="btn btn-ghost btn-sm" onclick="downloadArchiveBackup()">Download Complete Archive</button>
         <button class="btn btn-ghost btn-sm" onclick="document.getElementById('archive-restore-input').click()">↩ Restore Complete Archive</button>
         <input type="file" id="archive-restore-input" accept=".zip,application/zip" style="display:none" onchange="restoreArchiveBackup(event)" aria-label="Restore complete archive file">
-        <button class="btn btn-primary btn-sm" onclick="openExportPackageModal()">📦 Export Package v2</button>
-        <button class="btn btn-primary btn-sm" onclick="openImportPackageModal()">📥 Import Package v2</button>
+        <button class="btn btn-primary btn-sm" onclick="openExportPackageModal()">Export Package v2</button>
+        <button class="btn btn-primary btn-sm" onclick="openImportPackageModal()">Import Package v2</button>
       </div>
     </div>
     <div class="modal-actions">
@@ -3078,15 +3137,15 @@ body {
 <!-- ── Context Package Export Modal ────────────────────────────────── -->
 <div class="modal-overlay" id="context-package-export-modal" onclick="closeModalOnOverlay(event, 'context-package-export-modal')">
   <div class="modal" style="max-width: 700px;">
-    <h2>📦 Portable Context Package Export</h2>
+    <h2>Portable Context Package Export</h2>
     <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px">Copy the Markdown context envelope to paste into a new chat, or download the full JSON provenance archive.</p>
     
     <label for="export-pkg-md">Markdown Context Envelope (Pasted into new AI chats)</label>
     <textarea id="export-pkg-md" rows="12" style="font-family:monospace;font-size:12px;resize:none;width:100%" readonly></textarea>
     
     <div class="modal-actions" style="margin-top: 16px;">
-      <button class="btn btn-ghost" onclick="copyExportPkgMarkdown()">📋 Copy Markdown</button>
-      <button class="btn btn-primary" onclick="downloadExportPkgJson()">💾 Download JSON Package</button>
+      <button class="btn btn-ghost" onclick="copyExportPkgMarkdown()">Copy Markdown</button>
+      <button class="btn btn-primary" onclick="downloadExportPkgJson()">Download JSON Package</button>
       <button class="btn btn-ghost" style="margin-left:auto" onclick="closeModal('context-package-export-modal')">Close</button>
     </div>
   </div>
@@ -3095,7 +3154,7 @@ body {
 <!-- ── Context Package Import Modal ────────────────────────────────── -->
 <div class="modal-overlay" id="context-package-import-modal" onclick="closeModalOnOverlay(event, 'context-package-import-modal')">
   <div class="modal" style="max-width: 500px;">
-    <h2>📥 Import Context Package</h2>
+    <h2>Import Context Package</h2>
     <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:16px">Ingest a portable JSON Context Package to restore project seeds, decisions, and relationships.</p>
     
     <label for="import-pkg-file">Select JSON Package File</label>
@@ -3114,7 +3173,7 @@ body {
 <!-- ── Handoff Modal ───────────────────────────────────────────────── -->
 <div class="modal-overlay" id="handoff-modal" onclick="closeModalOnOverlay(event, 'handoff-modal')">
   <div class="modal">
-    <h2>🚀 Export Handoff Payload</h2>
+    <h2>Export Handoff Payload</h2>
     <input type="hidden" id="handoff-seed-id">
     <input type="hidden" id="handoff-seed-title">
     <label for="handoff-target">Target IDE / System</label>
@@ -3128,8 +3187,8 @@ body {
     <label for="handoff-payload">Handoff Instructions Envelope</label>
     <textarea id="handoff-payload" rows="12" style="font-family:monospace;font-size:12px;resize:none" readonly></textarea>
     <div class="modal-actions">
-      <button class="btn btn-ghost" onclick="copyHandoff()">📋 Copy Code</button>
-      <button class="btn btn-primary" onclick="downloadHandoff()">💾 Download .md</button>
+      <button class="btn btn-ghost" onclick="copyHandoff()">Copy Code</button>
+      <button class="btn btn-primary" onclick="downloadHandoff()">Download .md</button>
       <button class="btn btn-ghost" style="margin-left:auto" onclick="closeModal('handoff-modal')">Close</button>
     </div>
   </div>
@@ -3661,7 +3720,7 @@ async function loadSeedBridgeDevices(silent) {
       }
       return '<div style="border:1px solid var(--border);border-radius:12px;padding:14px;background:var(--bg-elevated);margin-bottom:10px">'
         + '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">'
-        + '<div><strong style="font-size:14px">💻 ' + escHtml(dev.name || 'My Computer') + '</strong> ' + statusPill
+        + '<div><strong style="font-size:14px">' + escHtml(dev.name || 'My Computer') + '</strong> ' + statusPill
         + '<div style="font-size:12px;color:var(--text-muted);margin-top:3px">Last sync: ' + escHtml(lastSyncTxt) + ' · ' + Number(dev.total_delivered || 0).toLocaleString() + ' delivered</div></div>'
         + '<div style="display:flex;gap:6px;flex-wrap:wrap">'
         + '<button type="button" class="btn btn-ghost btn-sm" onclick="controlSeedBridgeDevice(\'' + escHtml(dev.device_id) + '\',\'sync_now\')">Sync Now</button>'
@@ -4241,7 +4300,7 @@ async function loadDriveFolders(parent) {
     document.getElementById('drive-path').textContent = 'Folder: ' + DRIVE.trail.map(function(t){ return t.name; }).join(' / ');
     var list = document.getElementById('drive-folders');
     list.innerHTML = (DRIVE.trail.length > 1 ? '<button class="btn btn-ghost btn-sm" style="justify-content:flex-start" onclick="driveUp()">↑ Up one level</button>' : '') +
-      (data.folders.length ? data.folders.map(function(f){ return '<button class="btn btn-ghost btn-sm" style="justify-content:flex-start" data-id="' + escHtml(f.id) + '" data-name="' + escHtml(f.name) + '" onclick="driveOpen(this)">📁 ' + escHtml(f.name) + '</button>'; }).join('') : '<div style="font-size:12.5px;color:var(--text-muted)">No folders here.</div>');
+      (data.folders.length ? data.folders.map(function(f){ return '<button class="btn btn-ghost btn-sm" style="justify-content:flex-start" data-id="' + escHtml(f.id) + '" data-name="' + escHtml(f.name) + '" onclick="driveOpen(this)">' + escHtml(f.name) + '</button>'; }).join('') : '<div style="font-size:12.5px;color:var(--text-muted)">No folders here.</div>');
   } catch (e) { err.textContent = e.message; }
 }
 function driveOpen(button) { DRIVE.trail.push({id: button.dataset.id, name: button.dataset.name}); loadDriveFolders(button.dataset.id); }
@@ -4273,7 +4332,7 @@ async function confirmDriveImport() {
 }
 function renderDriveSources(sources) {
   document.getElementById('drive-sources').innerHTML = (sources || []).map(function(s){
-    return '<div style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--border);font-size:12.5px"><span>📁 ' + escHtml(s.folder_name) + ' · ' + escHtml(s.status) + (s.last_sync_at ? ' · ' + escHtml(s.last_sync_at.slice(0,16).replace('T',' ')) : '') + '</span><button class="btn btn-ghost btn-sm" onclick="syncDriveSource(\'' + escHtml(s.id) + '\')">Sync now</button></div>';
+    return '<div style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--border);font-size:12.5px"><span>' + escHtml(s.folder_name) + ' · ' + escHtml(s.status) + (s.last_sync_at ? ' · ' + escHtml(s.last_sync_at.slice(0,16).replace('T',' ')) : '') + '</span><button class="btn btn-ghost btn-sm" onclick="syncDriveSource(\'' + escHtml(s.id) + '\')">Sync now</button></div>';
   }).join('');
 }
 async function syncDriveSource(id) {
@@ -4457,9 +4516,9 @@ function renderGarden() {
   // Render pipeline
   var pipeline = document.getElementById('lifecycle-pipeline');
   var html = '<div class="lc-row">';
-  html += '<div class="lc-node"><div class="lc-count">' + disc + '</div><div class="lc-dot" style="border-color:var(--purple);color:var(--status-other)">💡</div><div class="lc-label">Discovered</div></div>';
+  html += '<div class="lc-node"><div class="lc-count">' + disc + '</div><div class="lc-dot" style="border-color:var(--purple);color:var(--status-other)">1</div><div class="lc-label">Discovered</div></div>';
   html += '<div class="lc-connector"></div>';
-  html += '<div class="lc-node"><div class="lc-count">' + act + '</div><div class="lc-dot" style="border-color:var(--cyan);color:var(--status-active)">⚡</div><div class="lc-label">Active</div></div>';
+  html += '<div class="lc-node"><div class="lc-count">' + act + '</div><div class="lc-dot" style="border-color:var(--cyan);color:var(--status-active)">2</div><div class="lc-label">Active</div></div>';
   html += '<div class="lc-connector"></div>';
   html += '<div class="lc-node"><div class="lc-count">' + comp + '</div><div class="lc-dot" style="border-color:var(--green);color:var(--green)">✓</div><div class="lc-label">Completed</div></div>';
   html += '</div>';
@@ -4942,7 +5001,7 @@ function inspectNodeProvenance(seedId) {
     html += '<div style="font-size:12px; color:var(--text-muted); margin-top:2px;">Signature Authority verified. Click below to view certificate:</div>';
     html += '<a href="/seeds/verify/' + seed.trust_state.signature + '" target="_blank" class="btn btn-ghost" style="font-size:12px; padding:3px 8px; margin-top:6px; display:inline-block; border-color:var(--green); color:var(--green);">Provenance Certificate</a>';
   } else {
-    html += '<div style="color:var(--text-muted); font-weight:700; display:flex; align-items:center; gap:6px; margin-top:4px;">⚠ Unsigned (Draft Mode)</div>';
+    html += '<div style="color:var(--text-muted); font-weight:700; display:flex; align-items:center; gap:6px; margin-top:4px;">Unsigned (Draft Mode)</div>';
     html += '<div style="font-size:12px; color:var(--text-dim); margin-top:2px;">Click detail drawer inside Idea Browser to seal key signature.</div>';
   }
   html += '</div>';
@@ -5234,7 +5293,7 @@ function renderShelfSeeds(seeds) {
     html += '<span class="shelf-seed-title" title="' + escHtml(s.content) + '">' + escHtml(title) + '</span>';
     html += '</div>';
     if (s.is_cryptographically_signed) {
-      html += '<span style="font-size:12px;" title="Signed">🔐</span>';
+      html += '<span style="font-size:12px;" title="Signed">Signed</span>';
     }
     html += '</div>';
     
@@ -5563,7 +5622,7 @@ function renderActiveCardInChat(seed) {
   var html = '';
   html += '<div class="chat-active-head">';
   html += '<div>';
-  html += '<div style="font-size:12px; font-weight:700; color:var(--purple); text-transform:uppercase; letter-spacing:0.5px; margin-bottom:2px;">🎯 Active Working Idea</div>';
+  html += '<div style="font-size:12px; font-weight:700; color:var(--purple); text-transform:uppercase; letter-spacing:0.5px; margin-bottom:2px;">Active Working Idea</div>';
   html += '<div class="chat-active-title">' + escHtml(seed.content) + '</div>';
   html += '</div>';
   html += '<button class="btn btn-ghost btn-sm" style="font-size:12px; padding:2px 6px;" onclick="clearActiveSeedFocus()">✕ Clear</button>';
@@ -5572,7 +5631,7 @@ function renderActiveCardInChat(seed) {
   html += '<div class="chat-active-meta">';
   html += '<span class="seed-badge" style="background:' + statusBg(seed.status) + ';color:' + statusColor(seed.status) + '">' + seed.status + '</span>';
   html += '<span class="seed-badge" style="background:' + platformGlow(seed.platform) + ';color:' + platformColor(seed.platform) + '">' + platformEmoji(seed.platform) + ' ' + platformLabel(seed.platform) + '</span>';
-  if (isSigned) html += '<span class="seed-badge" style="background:var(--green-glow);color:var(--green)">🔐 Signed</span>';
+  if (isSigned) html += '<span class="seed-badge" style="background:var(--green-glow);color:var(--green)">Signed</span>';
   html += '<span style="font-size:12px; color:var(--text-muted);">' + formatDate(seed.date) + '</span>';
   html += '<span style="font-size:12px; color:var(--accent); font-weight:700;">' + confPct + '% confidence</span>';
   html += '</div>';
@@ -5584,9 +5643,9 @@ function renderActiveCardInChat(seed) {
   }
 
   html += '<div class="chat-active-actions">';
-  html += '<button class="btn btn-primary btn-sm" onclick="setChatPrompt(\'Help me outline next steps and implementation plan for this idea.\')">⚡ Plan Next Steps</button>';
-  html += '<button class="btn btn-ghost btn-sm" onclick="setChatPrompt(\'What are the key technical challenges or dependencies for this idea?\')">🔍 Analyze Risks</button>';
-  html += '<button class="btn btn-ghost btn-sm" onclick="openHandoff(\'' + sid + '\',\'' + escHtml(seed.content).replace(/'/g, "\\'") + '\')">🚀 Export Handoff</button>';
+  html += '<button class="btn btn-primary btn-sm" onclick="setChatPrompt(\'Help me outline next steps and implementation plan for this idea.\')">Plan Next Steps</button>';
+  html += '<button class="btn btn-ghost btn-sm" onclick="setChatPrompt(\'What are the key technical challenges or dependencies for this idea?\')">Analyze Risks</button>';
+  html += '<button class="btn btn-ghost btn-sm" onclick="openHandoff(\'' + sid + '\',\'' + escHtml(seed.content).replace(/'/g, "\\'") + '\')">Export Handoff</button>';
   html += '</div>';
 
   cardDiv.innerHTML = html;
@@ -5654,7 +5713,7 @@ function renderSeedList(seeds) {
   var list = document.getElementById('seed-list');
 
   if (seeds.length === 0) {
-    list.innerHTML = '<div class="empty-state"><div class="empty-icon">🌱</div><div class="empty-title">No ideas found</div><div class="empty-sub">Upload a conversation export or type/paste text in Workspace Chat to discover your seeds.</div></div>';
+    list.innerHTML = '<div class="empty-state"><div class="empty-icon" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg></div><div class="empty-title">No ideas found</div><div class="empty-sub">Upload a conversation export or type/paste text in Workspace Chat to discover your seeds.</div></div>';
     return;
   }
 
@@ -5672,7 +5731,7 @@ function renderSeedList(seeds) {
     html += '<div class="seed-badges">';
     html += '<span class="seed-badge" style="background:' + statusBg(s.status) + ';color:' + statusColor(s.status) + '">' + s.status + '</span>';
     html += '<span class="seed-badge" style="background:' + platformGlow(s.platform) + ';color:' + platformColor(s.platform) + '">' + platformEmoji(s.platform) + ' ' + platformLabel(s.platform) + '</span>';
-    if (isSigned) html += '<span class="seed-badge" style="background:var(--green-glow);color:var(--green)">🔐 Signed</span>';
+    if (isSigned) html += '<span class="seed-badge" style="background:var(--green-glow);color:var(--green)">Signed</span>';
     html += '<span class="seed-date">' + formatDate(s.date) + '</span>';
     html += '<div class="conf-bar"><div class="conf-bar-track"><div class="conf-bar-fill" style="width:' + confPct + '%"></div></div>' + confPct + '%</div>';
     html += '</div>';
@@ -5817,19 +5876,19 @@ function renderSeedList(seeds) {
     }
 
     if (s.recovery_suggestion) {
-      html += '<div class="seed-recovery">💡 ' + escHtml(s.recovery_suggestion) + '</div>';
+      html += '<div class="seed-recovery">' + escHtml(s.recovery_suggestion) + '</div>';
     }
     html += '<div class="seed-actions">';
     html += '<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();discussSeed(\'' + sid + '\')">Continue</button>';
-    html += '<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();copySeed(\'' + sid + '\')">📋 Copy</button>';
-    html += '<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();downloadSeed(\'' + sid + '\')">💾 Download</button>';
-    html += '<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();exportSeed(\'' + sid + '\', \'md\')">💾 Export MD</button>';
-    html += '<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();exportSeed(\'' + sid + '\', \'json\')">💾 Export JSON</button>';
-    html += '<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();openHandoff(\'' + sid + '\',\'' + escHtml(s.content).replace(/'/g, "\\'") + '\')">🚀 Handoff</button>';
+    html += '<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();copySeed(\'' + sid + '\')">Copy</button>';
+    html += '<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();downloadSeed(\'' + sid + '\')">Download</button>';
+    html += '<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();exportSeed(\'' + sid + '\', \'md\')">Export MD</button>';
+    html += '<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();exportSeed(\'' + sid + '\', \'json\')">Export JSON</button>';
+    html += '<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();openHandoff(\'' + sid + '\',\'' + escHtml(s.content).replace(/'/g, "\\'") + '\')">Handoff</button>';
     if (isSigned) {
-      html += '<span class="btn btn-sm" style="background:var(--green-glow);color:var(--green);cursor:default">🔐 Signed</span>';
+      html += '<span class="btn btn-sm" style="background:var(--green-glow);color:var(--green);cursor:default">Signed</span>';
     } else {
-      html += '<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();signSeed(\'' + sid + '\')">✍️ Sign Seed</button>';
+      html += '<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();signSeed(\'' + sid + '\')">Sign Seed</button>';
     }
     html += '<button class="btn btn-ghost btn-sm" style="color:var(--red);border-color:rgba(248,81,73,0.3)" onclick="event.stopPropagation();deleteSeed(\'' + sid + '\')">🗑️ Delete</button>';
     html += '</div></div>';
@@ -5975,7 +6034,7 @@ function discussSeed(seedId) {
   div.style.gap = '8px';
 
   var infoSpan = document.createElement('span');
-  infoSpan.innerHTML = '🎯 Currently Discussing: <strong>' + escHtml(seed.content) + '</strong>';
+  infoSpan.innerHTML = 'Currently Discussing: <strong>' + escHtml(seed.content) + '</strong>';
   infoSpan.style.flex = '1';
 
   var clearBtn = document.createElement('button');
@@ -6144,9 +6203,9 @@ async function openArchiveConversation(conversationId, focusMessageId) {
     });
     html += '</div><div class="archive-detail-actions">';
     html += '<button class="btn btn-primary" onclick="activateArchiveWork(\'continue\')">▶ Continue</button>';
-    html += '<button class="btn btn-ghost" onclick="activateArchiveWork(\'plan\')">🧭 Plan</button>';
-    html += '<button class="btn btn-ghost" onclick="activateArchiveWork(\'explore\')">✦ Explore</button>';
-    html += '<button class="btn btn-ghost" onclick="analyzeArchiveConversation(\'' + escHtml(conversationId) + '\')">🌱 Map Ideas</button>';
+    html += '<button class="btn btn-ghost" onclick="activateArchiveWork(\'plan\')">Plan</button>';
+    html += '<button class="btn btn-ghost" onclick="activateArchiveWork(\'explore\')">Explore</button>';
+    html += '<button class="btn btn-ghost" onclick="analyzeArchiveConversation(\'' + escHtml(conversationId) + '\')">Map Ideas</button>';
     html += '<button class="btn btn-ghost" onclick="downloadReadableConversation(\'' + escHtml(conversationId) + '\', \'html\')" title="Download a clean offline HTML page you can read or Print to PDF">Download HTML / PDF</button>';
     html += '<button class="btn btn-ghost" onclick="downloadReadableConversation(\'' + escHtml(conversationId) + '\', \'md\')" title="Download plain-text Markdown">Download Markdown</button></div>';
     if (panel) panel.innerHTML = html;
@@ -6304,10 +6363,10 @@ function renderShelfThreads() {
 
   if (uploadedConversations.length === 0) {
     threadList.innerHTML = '<div class="empty-state" style="padding:28px 12px; text-align:center;">' +
-      '<div style="font-size:24px; margin-bottom:8px;">📥</div>' +
+      '<div style="margin-bottom:8px;color:var(--pg-green);" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></div>' +
       '<div style="font-weight:700; font-size:12.5px; color:var(--text); margin-bottom:4px;">No Imported Threads</div>' +
       '<div style="font-size:12px; color:var(--text-dim); margin-bottom:14px; line-height:1.4;">Upload a ChatGPT, Claude, or custom JSON export to stage and work on threads here.</div>' +
-      '<button class="btn btn-primary btn-sm" onclick="document.getElementById(\'ws-file-input\').click()">📂 Upload JSON Export</button>' +
+      '<button class="btn btn-primary btn-sm" onclick="document.getElementById(\'ws-file-input\').click()">Upload JSON Export</button>' +
       '</div>';
     return;
   }
@@ -6335,7 +6394,7 @@ function renderShelfThreads() {
 
     html += '<div class="shelf-thread-sub">';
     html += '<span>' + (dateStr || 'Recent thread') + '</span>';
-    html += '<button class="btn btn-primary shelf-btn" onclick="event.stopPropagation();analyzeArchiveConversation(\'' + escHtml(cid) + '\')">🌱 Map</button>';
+    html += '<button class="btn btn-primary shelf-btn" onclick="event.stopPropagation();analyzeArchiveConversation(\'' + escHtml(cid) + '\')">Map</button>';
     html += '</div>';
 
     html += '</div>';
@@ -6410,7 +6469,7 @@ function renderActiveThreadCardInChat(conv, detail) {
   var html = '';
   html += '<div class="chat-active-head">';
   html += '<div>';
-  html += '<div style="font-size:12px; font-weight:700; color:var(--purple); text-transform:uppercase; letter-spacing:0.5px; margin-bottom:2px;">📂 Active Working Thread</div>';
+  html += '<div style="font-size:12px; font-weight:700; color:var(--purple); text-transform:uppercase; letter-spacing:0.5px; margin-bottom:2px;">Active Working Thread</div>';
   html += '<div class="chat-active-title">' + escHtml(conv.title) + '</div>';
   html += '</div>';
   html += '<button class="btn btn-ghost btn-sm" style="font-size:12px; padding:2px 6px;" onclick="clearActiveThreadFocus()">✕ Clear</button>';
@@ -6442,9 +6501,9 @@ function renderActiveThreadCardInChat(conv, detail) {
 
   html += '<div class="chat-active-actions">';
   html += '<button class="btn btn-primary btn-sm" onclick="prepareThreadWork(\'continue\')">▶ Continue</button>';
-  html += '<button class="btn btn-ghost btn-sm" onclick="prepareThreadWork(\'plan\')">🧭 Plan</button>';
-  html += '<button class="btn btn-ghost btn-sm" onclick="prepareThreadWork(\'explore\')">✦ Explore</button>';
-  html += '<button class="btn btn-ghost btn-sm" onclick="analyzeArchiveConversation(\'' + escHtml(conv.id) + '\')">🌱 Map Ideas</button>';
+  html += '<button class="btn btn-ghost btn-sm" onclick="prepareThreadWork(\'plan\')">Plan</button>';
+  html += '<button class="btn btn-ghost btn-sm" onclick="prepareThreadWork(\'explore\')">Explore</button>';
+  html += '<button class="btn btn-ghost btn-sm" onclick="analyzeArchiveConversation(\'' + escHtml(conv.id) + '\')">Map Ideas</button>';
   html += '</div>';
 
   cardDiv.innerHTML = html;
@@ -6496,7 +6555,7 @@ function plantSeedsFromThread(convId) {
 async function runReflectionOnSelectedThreads() {
   var selectedIds = Array.from(selectedShelfThreadIds);
   if (selectedIds.length === 0) return;
-  var thinkingBubble = appendChat('🌱 Mapping explicit idea evidence from ' + selectedIds.length + ' selected thread(s)...', 'assistant');
+  var thinkingBubble = appendChat('Mapping explicit idea evidence from ' + selectedIds.length + ' selected thread(s)...', 'assistant');
   try {
     var created = 0, existing = 0, abstained = 0;
     for (var i = 0; i < selectedIds.length; i++) {
@@ -6515,11 +6574,11 @@ async function runReflectionOnSelectedThreads() {
     await loadCandidateQueue();
     await loadCandidateLinkQueue();
     switchDashTab('review');
-    appendChat('### 🌱 Evidence Mapping Complete\n\n**' + created + ' candidates** are ready for review. ' + existing + ' existing candidates were preserved and ' + abstained + ' thread(s) produced no explicit evidence. Nothing was added to your ideas without confirmation.', 'assistant');
+    appendChat('### Evidence Mapping Complete\n\n**' + created + ' candidates** are ready for review. ' + existing + ' existing candidates were preserved and ' + abstained + ' thread(s) produced no explicit evidence. Nothing was added to your ideas without confirmation.', 'assistant');
     showToast(created + ' candidate(s) ready for review.');
   } catch (error) {
     thinkingBubble.remove();
-    appendChat('❌ Evidence mapping failed: ' + escHtml(error.message || 'Unknown error'), 'assistant');
+    appendChat('Evidence mapping failed: ' + escHtml(error.message || 'Unknown error'), 'assistant');
   }
 }
 
@@ -6532,7 +6591,7 @@ async function handleFileUpload(eventOrFile) {
     return;
   }
 
-  appendChat('📂 Uploaded file: **' + escHtml(file.name) + '**', 'user');
+  appendChat('Uploaded file: **' + escHtml(file.name) + '**', 'user');
 
   var thinkingBubble = appendChat('Parsing transcript archive...', 'assistant');
 
@@ -6552,7 +6611,7 @@ async function handleFileUpload(eventOrFile) {
     await waitForImportJob(data.job_id, thinkingBubble);
   } catch (error) {
     thinkingBubble.remove();
-    appendChat('❌ Import failed: ' + escHtml(error.message || 'The file could not be processed.'), 'assistant');
+    appendChat('Import failed: ' + escHtml(error.message || 'The file could not be processed.'), 'assistant');
     showToast(error.message || 'Could not process file.');
   } finally {
     if (!isFile && eventOrFile && eventOrFile.target) eventOrFile.target.value = '';
@@ -6566,11 +6625,11 @@ function onUploadParsed(fileName, coverage, reconciliation) {
   renderArchiveMap();
 
   if (uploadedConversations.length === 0) {
-    appendChat('❌ No conversations could be parsed from `' + escHtml(fileName) + '`.', 'assistant');
+    appendChat('No conversations could be parsed from `' + escHtml(fileName) + '`.', 'assistant');
     return;
   }
 
-  appendChat('📥 **' + uploadedConversations.length + ' conversation thread(s)** loaded from `' + escHtml(fileName) + '` into your **Threads Rail** on the left.\n\nClick any conversation on the left rail to inspect and work on it, or select threads and click **🌱 Map Selected**. Candidates remain in review until you confirm them.', 'assistant');
+  appendChat('**' + uploadedConversations.length + ' conversation thread(s)** loaded from `' + escHtml(fileName) + '` into your **Threads Rail** on the left.\n\nClick any conversation on the left rail to inspect and work on it, or select threads and click **Map Selected**. Candidates remain in review until you confirm them.', 'assistant');
   switchDashTab('map');
   var intakeStatus = document.getElementById('intake-import-status');
   if (intakeStatus) {
@@ -6743,7 +6802,7 @@ async function sendChatInput() {
     displayMsg += '</div>';
     
     appendChat(displayMsg, 'user');
-    var thinkingBubble = appendChat('🔍 Running reflection ingestion engine on pasted transcript...', 'assistant');
+    var thinkingBubble = appendChat('Running reflection ingestion engine on pasted transcript...', 'assistant');
 
     try {
       var reflectPayload = { transcript: msg, ingestion_method: 'paste' };
@@ -6759,13 +6818,13 @@ async function sendChatInput() {
       var data = await resp.json();
       thinkingBubble.remove();
       
-      var reportHtml = '### 🌱 Reflection Report\n\n';
+      var reportHtml = '### Reflection Report\n\n';
       reportHtml += data.answer || 'Seeds have been successfully extracted!';
       appendChat(reportHtml, 'assistant');
       await loadAllSeeds();
     } catch (e) {
       thinkingBubble.remove();
-      appendChat('❌ Reflection failed. Verify backend connectivity.', 'assistant');
+      appendChat('Reflection failed. Verify backend connectivity.', 'assistant');
     }
   } else {
     // Normal chat prompt
@@ -7269,15 +7328,15 @@ function detectPlatform(title) {
 }
 
 function platformEmoji(p) {
-  if (p === 'chatgpt') return '🤖';
-  if (p === 'claude') return '🍁';
-  if (p === 'gemini') return '♊';
+  if (p === 'chatgpt') return '◎';
+  if (p === 'claude') return '◇';
+  if (p === 'gemini') return '△';
   if (p === 'codex') return '⌘';
   if (p === 'deepseek') return '◈';
   if (p === 'cursor') return '↗';
   if (p === 'claude_code') return '⌁';
   if (p === 'claude_cowork') return '◉';
-  return '📁';
+  return '□';
 }
 
 function platformLabel(p) {
@@ -7651,7 +7710,7 @@ async function loadWorkspaceTools() {
     // 3. Curated MCP Tools Catalog
     var catalogHtml = '<div class="tools-grid">' + MCP_TOOLS_CATALOG.map(function(p){
       return '<article class="tool-card" data-preset="' + escHtml(p.id) + '">'
-        + '<div class="tool-mark" style="font-size:16px">' + escHtml(p.icon || '⚙') + '</div>'
+        + '<div class="tool-mark" style="font-size:16px">' + escHtml(p.icon || '◈') + '</div>'
         + '<div class="tool-info">'
         + '<b>' + escHtml(p.name) + ' <span style="font-weight:500;color:var(--text-muted);font-size:11px">· ' + escHtml(p.category) + '</span></b>'
         + '<p>' + escHtml(p.description) + '</p>'
@@ -8746,18 +8805,22 @@ function renderCompanionJob(job, events) {
       target.replaceChildren(); document.getElementById('companion-prompt').focus(); });
 }
 function applyDashboardTheme(theme) {
-  var next = theme === 'light' ? 'light' : 'dark';
+  var next = theme === 'dark' ? 'dark' : 'light';
   document.documentElement.setAttribute('data-theme', next);
-  try { localStorage.setItem('seed_dashboard_theme', next); } catch (e) {}
+  try { localStorage.setItem('seed_dashboard_theme_v2', next); } catch (e) {}
   var icon = document.getElementById('theme-toggle-icon');
-  if (icon) icon.textContent = next === 'light' ? '☾' : '☀';
+  if (icon) {
+    icon.innerHTML = next === 'light'
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
+  }
   var btn = document.getElementById('theme-toggle-btn');
   if (btn) btn.title = next === 'light' ? 'Switch to dark mode' : 'Switch to light mode';
 }
 
 function toggleDashboardTheme() {
-  var current = document.documentElement.getAttribute('data-theme') || 'dark';
-  applyDashboardTheme(current === 'light' ? 'dark' : 'light');
+  var current = document.documentElement.getAttribute('data-theme') || 'light';
+  applyDashboardTheme(current === 'dark' ? 'light' : 'dark');
 }
 
 function toggleAccountMenu(force) {
@@ -8833,13 +8896,13 @@ async function mountAgentWorkspaceIfAvailable() {
       var link = document.createElement('link');
       link.id = 'seed-agent-workspace-css';
       link.rel = 'stylesheet';
-      link.href = '/assets/agent-workspace.css?v=20261208-02';
+      link.href = '/assets/agent-workspace.css?v=20261209-01';
       document.head.appendChild(link);
     }
     await new Promise(function(resolve, reject) {
       if (window.SeedAgentWorkspace) { resolve(); return; }
       var script = document.createElement('script');
-      script.src = '/assets/agent-workspace.js?v=20261208-02';
+      script.src = '/assets/agent-workspace.js?v=20261209-01';
       script.onload = resolve;
       script.onerror = reject;
       document.body.appendChild(script);
@@ -8926,7 +8989,7 @@ async function ensureHostedSession() {
 
 /* ── Init ──────────────────────────────────────────────────────────── */
 document.addEventListener('DOMContentLoaded', async function() {
-  try { applyDashboardTheme(localStorage.getItem('seed_dashboard_theme') || 'dark'); } catch (e) { applyDashboardTheme('dark'); }
+  try { applyDashboardTheme(localStorage.getItem('seed_dashboard_theme_v2') || 'light'); } catch (e) { applyDashboardTheme('light'); }
   var sessionOk = await ensureHostedSession();
   if (!sessionOk) return;
   var journeyVersion = localStorage.getItem('seed_reflections_journey_version');
@@ -8945,7 +9008,7 @@ document.addEventListener('DOMContentLoaded', async function() {
   acceptPendingTeamInvitation();
 });
 </script>
-<script src="assets/prompt-engine.js"></script>
+<script src="assets/prompt-engine.js?v=20261209-01"></script>
 <script src="assets/a11y.js"></script>
 <script src="assets/dialogs.js"></script>
 </body>

@@ -11,23 +11,24 @@
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500&display=swap');
     *{margin:0;padding:0;box-sizing:border-box}
     :root{
-      --bg:#06080f;--bg-card:#0d1117;--bg-surface:#161b22;--bg-raised:#1c2128;
-      --border:#21262d;--border-light:#30363d;
-      --text:#f0f6fc;--text2:#c9d1d9;--text3:#8b949e;
-      --blue:#58a6ff;--cyan:#39d0d8;--teal:#2dd4bf;
-      --green:#3fb950;--green-dim:rgba(63,185,80,.1);
-      --amber:#d29922;--red:#f85149;--purple:#bc8cff;
+      --bg:#fbfcfd;--bg-card:#ffffff;--bg-surface:#f4f5f9;--bg-raised:#eceef5;
+      --border:#e4e6ef;--border-light:#cdd1e0;
+      --text:#28253b;--text2:#554e7b;--text3:#70707d;
+      --blue:#5266eb;--cyan:#3d52d5;--teal:#0f766e;
+      --green:#5266eb;--green-dim:#edecfb;
+      --amber:#b45309;--red:#c23030;--purple:#6d5ce7;
       --font-head:'Inter',sans-serif;
     }
-    body{font-family:'Inter',sans-serif;background:var(--bg);color:var(--text);line-height:1.6;overflow-x:hidden}
+    body{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:var(--bg);color:var(--text);line-height:1.6;overflow-x:hidden}
+    ::selection{background:rgba(82,102,235,.16);color:var(--text)}
     a{color:var(--blue);text-decoration:none}
     a:hover{text-decoration:underline}
 
     /* ── NAV ── */
-    nav{position:sticky;top:0;z-index:100;background:rgba(6,8,15,.92);backdrop-filter:blur(20px);
+    nav{position:sticky;top:0;z-index:100;background:rgba(251,252,253,.94);backdrop-filter:blur(16px);
         border-bottom:1px solid var(--border);padding:0 5%;height:58px;
         display:flex;align-items:center;justify-content:space-between;gap:20px}
-    .nav-logo{font-weight:900;font-size:17px;color:var(--green);letter-spacing:-.5px;white-space:nowrap;display:inline-flex;align-items:center}
+    .nav-logo{font-weight:700;font-size:17px;color:var(--green);letter-spacing:-.025em;white-space:nowrap;display:inline-flex;align-items:center}
     .nav-logo em{color:inherit;font-style:normal}
     .nav-links{display:flex;gap:24px;font-size:13px}
     .nav-links a{color:var(--text3);font-weight:500}
@@ -35,23 +36,24 @@
     .nav-links a.hi{color:var(--green);font-weight:600}
     .nav-right{display:flex;align-items:center;gap:10px;flex-shrink:0}
     .btn-nav-ghost{border:1px solid var(--border-light);color:var(--text2);padding:6px 14px;
-                   border-radius:6px;font-weight:600;font-size:13px;display:inline-block}
+                   border-radius:999px;font-weight:600;font-size:13px;display:inline-block}
     .btn-nav-ghost:hover{border-color:var(--blue);color:var(--blue);text-decoration:none}
-    .btn-nav-cta{background:var(--green);color:#000;padding:7px 16px;border-radius:6px;font-weight:700;font-size:13px;display:inline-block}
-    .btn-nav-cta:hover{background:#4ade80;text-decoration:none}
+    .btn-nav-cta{background:var(--green);color:#ffffff;padding:7px 16px;border-radius:999px;font-weight:600;font-size:13px;display:inline-block}
+    .btn-nav-cta:hover{background:#4054d6;text-decoration:none}
     @media(max-width:640px){.nav-links{display:none}}
 
     /* ── BUTTONS ── */
-    .btn{display:inline-flex;align-items:center;gap:7px;padding:13px 24px;border-radius:9px;
-         font-weight:700;font-size:15px;cursor:pointer;border:none;font-family:inherit;
-         text-decoration:none;transition:filter .15s,background .15s,border-color .15s;white-space:nowrap}
-    .btn:hover{text-decoration:none;filter:brightness(1.1)}
-    .btn-green{background:var(--green);color:#000}
-    .btn-blue{background:var(--blue);color:#000}
-    .btn-outline{border:1px solid var(--border-light);background:transparent;color:var(--text2)}
-    .btn-outline:hover{border-color:var(--green);color:var(--green);filter:none}
-    .btn-outline-blue{border:1px solid var(--border-light);background:transparent;color:var(--text2)}
-    .btn-outline-blue:hover{border-color:var(--blue);color:var(--blue);filter:none}
+    .btn{display:inline-flex;align-items:center;gap:7px;padding:11px 22px;border-radius:999px;
+         font-weight:600;font-size:14.5px;cursor:pointer;border:none;font-family:inherit;
+         text-decoration:none;transition:background .15s,border-color .15s,color .15s;white-space:nowrap}
+    .btn:hover{text-decoration:none}
+    .btn-green{background:var(--green);color:#ffffff}
+    .btn-green:hover{background:#4054d6}
+    .btn-blue{background:var(--blue);color:#ffffff}
+    .btn-outline{border:1px solid var(--border-light);background:var(--bg-card);color:var(--text2)}
+    .btn-outline:hover{border-color:var(--green);color:var(--green)}
+    .btn-outline-blue{border:1px solid var(--border-light);background:var(--bg-card);color:var(--text2)}
+    .btn-outline-blue:hover{border-color:var(--blue);color:var(--blue)}
     .btn-sm{padding:8px 16px;font-size:13px}
     .btn-ghost-sm{background:transparent;border:1px solid var(--border);color:var(--text3);
                   padding:6px 12px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit}
@@ -324,9 +326,9 @@
   
 </style>
   <!-- PWA restricted to Developer + Enterprise tiers -->
-  <meta name="theme-color" content="#06080f">
+  <meta name="theme-color" content="#fbfcfd">
 <link rel="stylesheet" href="assets/shell.css">
-<link rel="stylesheet" href="assets/prompt-engine.css">
+<link rel="stylesheet" href="assets/prompt-engine.css?v=20261209-01">
 </head>
 <body>
 
@@ -343,15 +345,15 @@
   <div class="nav-bottom" role="navigation" aria-label="Primary">
     <a href="index.html">Home</a>
     <a href="/consumer">Go to Dashboard</a>
-    <a href="prompts.html" class="active" aria-current="page">📋 Prompt Engine</a>
-    <a href="comparison.html">⚔️ Compare</a>
-    <a href="auth.html?mode=admin">🛡️ Admin</a>
+    <a href="prompts.html" class="active" aria-current="page"><svg class="nav-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>Prompt Engine</a>
+    <a href="comparison.html"><svg class="nav-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>Compare</a>
+    <a href="auth.html?mode=admin"><svg class="nav-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Admin</a>
   </div>
 </header>
 
 
 <main id="main">
-<section class="section" id="section-generator" style="background:var(--bg-card);border-top:1px solid var(--border);border-bottom:1px solid var(--border)">
+<section class="section" id="section-generator" style="background:var(--bg);border-bottom:1px solid var(--border)">
   <div class="section-inner" style="max-width:1040px;">
     <div style="text-align:center;margin-bottom:28px">
       <div class="eyebrow">Portable Prompt Tools</div>
@@ -411,7 +413,7 @@
 </footer>
 
 <script src="js/platform.js"></script>
-<script src="assets/prompt-engine.js"></script>
+<script src="assets/prompt-engine.js?v=20261209-01"></script>
 <script>
 // Auth-reactive nav
 (function() {

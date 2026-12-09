@@ -1,6 +1,131 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MarkdownView } from "../components/MarkdownView";
 
+function OpIcon({ name, size = 14 }: { name?: string; size?: number }) {
+  const key = (name || "").trim().toLowerCase();
+  const base = {
+    width: size,
+    height: size,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.75,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    "aria-hidden": true as const,
+    style: { flexShrink: 0, display: "inline-block", verticalAlign: "-2px" },
+  };
+  if (key === "mic" || key === "audio") {
+    return (
+      <svg {...base}>
+        <rect x="9" y="2" width="6" height="11" rx="3" />
+        <path d="M5 10a7 7 0 0 0 14 0" />
+        <line x1="12" y1="17" x2="12" y2="22" />
+      </svg>
+    );
+  }
+  if (key === "paperclip" || key === "attach") {
+    return (
+      <svg {...base}>
+        <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+      </svg>
+    );
+  }
+  if (key === "layout" || key === "🎨") {
+    return (
+      <svg {...base}>
+        <rect x="3" y="3" width="18" height="18" rx="2" />
+        <line x1="3" y1="9" x2="21" y2="9" />
+        <line x1="9" y1="21" x2="9" y2="9" />
+      </svg>
+    );
+  }
+  if (key === "code" || key === "⚙️" || key === "⚙") {
+    return (
+      <svg {...base}>
+        <polyline points="16 18 22 12 16 6" />
+        <polyline points="8 6 2 12 8 18" />
+      </svg>
+    );
+  }
+  if (key === "compass" || key === "🧭") {
+    return (
+      <svg {...base}>
+        <circle cx="12" cy="12" r="9" />
+        <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
+      </svg>
+    );
+  }
+  if (key === "file-text" || key === "file" || key === "📑" || key === "📄") {
+    return (
+      <svg {...base}>
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+        <polyline points="14 2 14 8 20 8" />
+        <line x1="8" y1="13" x2="16" y2="13" />
+        <line x1="8" y1="17" x2="13" y2="17" />
+      </svg>
+    );
+  }
+  if (key === "pen" || key === "edit" || key === "✍️" || key === "✍") {
+    return (
+      <svg {...base}>
+        <path d="M12 20h9" />
+        <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+      </svg>
+    );
+  }
+  if (key === "layers" || key === "🌱") {
+    return (
+      <svg {...base}>
+        <polygon points="12 2 2 7 12 12 22 7 12 2" />
+        <polyline points="2 17 12 22 22 17" />
+        <polyline points="2 12 12 17 22 12" />
+      </svg>
+    );
+  }
+  if (key === "menu") {
+    return (
+      <svg {...base}>
+        <line x1="4" y1="6" x2="20" y2="6" />
+        <line x1="4" y1="12" x2="20" y2="12" />
+        <line x1="4" y1="18" x2="20" y2="18" />
+      </svg>
+    );
+  }
+  if (key === "scissors") {
+    return (
+      <svg {...base}>
+        <circle cx="6" cy="6" r="3" />
+        <circle cx="6" cy="18" r="3" />
+        <line x1="20" y1="4" x2="8.12" y2="15.88" />
+        <line x1="14.47" y1="14.48" x2="20" y2="20" />
+        <line x1="8.12" y1="8.12" x2="12" y2="12" />
+      </svg>
+    );
+  }
+  if (key === "pin-on") {
+    return (
+      <svg {...base} fill="currentColor">
+        <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+      </svg>
+    );
+  }
+  if (key === "pin-off") {
+    return (
+      <svg {...base}>
+        <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...base}>
+      <rect x="4" y="4" width="16" height="16" rx="2" />
+      <line x1="9" y1="9" x2="15" y2="9" />
+      <line x1="9" y1="13" x2="15" y2="13" />
+    </svg>
+  );
+}
+
 export interface WorkspaceHostCallbacks {
   onOpenSources?: (tab?: string) => void;
   onOpenReview?: () => void;
@@ -2037,7 +2162,7 @@ export const AgentWorkspace: React.FC<{
                   alt={f.filename}
                 />
               ) : (
-                <span aria-hidden="true">{f.kind === "audio" ? "🎙️" : "📎"}</span>
+                <OpIcon name={f.kind === "audio" ? "mic" : "paperclip"} size={13} />
               )}
               <span>
                 {f.filename}
@@ -2187,8 +2312,8 @@ export const AgentWorkspace: React.FC<{
               setOpenPopover((p) => (p === "skills" ? null : "skills"));
             }}
           >
-            <span>
-              ✦{" "}
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+              <OpIcon name="layers" size={13} />
               {activeSkillIds.length === 0
                 ? "Skills"
                 : activeSkillIds.length === 1
@@ -2266,8 +2391,8 @@ export const AgentWorkspace: React.FC<{
                           onClick={() => toggleSkillId(sk.id)}
                         >
                           <span className="aw-skill-head">
-                            <strong>
-                              {sk.icon || "✦"} {sk.name}
+                            <strong style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                              <OpIcon name={sk.icon} size={13} /> {sk.name}
                             </strong>
                             <span className="aw-skill-cat">{sk.category}</span>
                           </span>
@@ -2726,7 +2851,7 @@ export const AgentWorkspace: React.FC<{
               className="aw-pill-btn aw-subtle"
               onClick={() => callbacks.onToggleMemory?.()}
             >
-              <span>☰</span>
+              <OpIcon name="menu" size={14} />
               <span>Project memory</span>
             </button>
           )}
@@ -2865,7 +2990,7 @@ export const AgentWorkspace: React.FC<{
                       setClipperModalOpen(true);
                     }}
                   >
-                    <span className="aw-pill-dot aw-dot-purple">✂</span>
+                    <span className="aw-pill-dot aw-dot-purple"><OpIcon name="scissors" size={12} /></span>
                     <span>Clipper</span>
                   </button>
                   <button
@@ -3001,7 +3126,7 @@ export const AgentWorkspace: React.FC<{
                             <article key={sess.id} className={`aw-active-card ${sess.pinned ? "pinned" : ""}`}>
                               <div className="aw-lib-card-top">
                                 <span className={`aw-lib-chip ${sess.pinned ? "aw-dot-green" : "aw-dot-cyan"}`}>
-                                  {sess.pinned ? "★ Pinned Thread" : "Active Thread"}
+                                  {sess.pinned ? "Pinned Thread" : "Active Thread"}
                                 </span>
                                 <span className="aw-lib-date">
                                   {formatRelativeTime(sess.updated_at) || "Saved"}
@@ -3044,7 +3169,7 @@ export const AgentWorkspace: React.FC<{
                                     aria-label={sess.pinned ? "Unpin thread" : "Pin thread"}
                                     onClick={() => void togglePinSession(sess)}
                                   >
-                                    {sess.pinned ? "★" : "☆"}
+                                    <OpIcon name={sess.pinned ? "pin-on" : "pin-off"} size={13} />
                                   </button>
                                   <button
                                     type="button"
@@ -3056,7 +3181,7 @@ export const AgentWorkspace: React.FC<{
                                       setRenameDraft(sess.title || "");
                                     }}
                                   >
-                                    ✎
+                                    <OpIcon name="pen" size={13} />
                                   </button>
                                   <button
                                     type="button"
@@ -3360,7 +3485,7 @@ export const AgentWorkspace: React.FC<{
                                   alt={f.filename}
                                 />
                               ) : (
-                                <span aria-hidden="true">📎</span>
+                                <OpIcon name="paperclip" size={13} />
                               )}
                               <span>
                 {f.filename}
@@ -3648,7 +3773,7 @@ export const AgentWorkspace: React.FC<{
                               title={`Inspect source: ${src.title}`}
                               onClick={() => void openSourceInCanvas(src)}
                             >
-                              <span>📄</span>
+                              <OpIcon name="file" size={13} />
                               <span>{src.title}</span>
                               {src.messages?.length ? <span>· #{src.messages[0]}</span> : null}
                             </button>
@@ -3770,7 +3895,7 @@ export const AgentWorkspace: React.FC<{
                   if (!effectiveHtml) {
                     return (
                       <div style={{ color: "var(--aw-text-muted)", fontSize: 13, lineHeight: 1.55 }}>
-                        No interactive HTML design loaded yet. Activate the <strong>🎨 UI &amp; Web Design</strong> skill in the composer and ask SeedReflections to design a landing page, dashboard, or interactive tool—it will render live right here inside a secure sandbox.
+                        No interactive HTML design loaded yet. Activate the <strong>UI &amp; Web Design</strong> skill in the composer and ask SeedReflections to design a landing page, dashboard, or interactive tool—it will render live right here inside a secure sandbox.
                       </div>
                     );
                   }

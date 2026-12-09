@@ -1,46 +1,47 @@
-/* Seed Reflection — Shared Styles */
-@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+/* Seed Reflections — Mercury Operational Shared Styles */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 
 *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
 
 :root {
-  --bg:        #060a0f;
-  --bg-card:   #0b1018;
-  --bg-raised: #101820;
-  --border:    #1e2a38;
-  --border-hi: #2a3d52;
-  --text:      #e8edf4;
-  --text2:     #a0aec0;
-  --text3:     #6b7a8d;
-  --green:     #22c55e;
-  --green-dim: rgba(34,197,94,.12);
-  --cyan:      #06b6d4;
-  --cyan-dim:  rgba(6,182,212,.12);
-  --purple:    #a78bfa;
-  --purple-dim:rgba(167,139,250,.12);
-  --amber:     #f59e0b;
-  --red:       #ef4444;
-  --radius:    10px;
-  --font-body: 'DM Sans', system-ui, sans-serif;
-  --font-head: 'Instrument Serif', Georgia, serif;
-  --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+  --bg:        #fbfcfd;
+  --bg-card:   #ffffff;
+  --bg-raised: #f4f5f9;
+  --border:    #e4e6ef;
+  --border-hi: #cdd1e0;
+  --text:      #28253b;
+  --text2:     #554e7b;
+  --text3:     #70707d;
+  --green:     #5266eb;
+  --green-dim: rgba(82,102,235,.10);
+  --cyan:      #3d52d5;
+  --cyan-dim:  rgba(61,82,213,.10);
+  --purple:    #6d5ce7;
+  --purple-dim:rgba(109,92,231,.10);
+  --amber:     #b45309;
+  --red:       #c23030;
+  --radius:    12px;
+  --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-head: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 
 html { scroll-behavior: smooth; }
 body { font-family: var(--font-body); background: var(--bg); color: var(--text); line-height: 1.6; min-height: 100vh; }
-a { color: var(--cyan); text-decoration: none; }
+::selection { background: rgba(82,102,235,.16); color: var(--text); }
+a { color: var(--green); text-decoration: none; }
 a:hover { text-decoration: underline; }
 img { max-width: 100%; }
 
 /* ── SCROLLBAR ─────────────────────────── */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-track { background: var(--bg-card); }
+::-webkit-scrollbar-track { background: var(--bg); }
 ::-webkit-scrollbar-thumb { background: var(--border-hi); border-radius: 3px; }
 
 /* ── NAV ───────────────────────────────── */
 .nav {
   position: sticky; top: 0; z-index: 200;
-  background: rgba(6,10,15,.92); backdrop-filter: blur(20px);
+  background: rgba(251,252,253,.94); backdrop-filter: blur(16px);
   border-bottom: 1px solid var(--border);
   padding: 0 5%; height: 60px;
   display: flex; align-items: center; justify-content: space-between;
@@ -82,8 +83,8 @@ img { max-width: 100%; }
   transition: all .15s; text-decoration: none; white-space: nowrap;
 }
 .btn:hover { text-decoration: none; }
-.btn-primary { background: var(--green); color: #000; }
-.btn-primary:hover { background: #16a34a; }
+.btn-primary { background: var(--green); color: #ffffff; border-radius: 999px; }
+.btn-primary:hover { background: #4054d6; }
 .btn-secondary { background: var(--bg-raised); border: 1px solid var(--border); color: var(--text2); }
 .btn-secondary:hover { border-color: var(--border-hi); color: var(--text); }
 .btn-ghost { background: transparent; border: 1px solid var(--border); color: var(--text3); }
@@ -137,10 +138,10 @@ img { max-width: 100%; }
   font-size: 11px; font-weight: 600; padding: 3px 9px;
   border-radius: 20px; letter-spacing: .3px;
 }
-.badge-green  { background: var(--green-dim);  color: var(--green);  border: 1px solid rgba(34,197,94,.25); }
-.badge-cyan   { background: var(--cyan-dim);   color: var(--cyan);   border: 1px solid rgba(6,182,212,.25); }
-.badge-purple { background: var(--purple-dim); color: var(--purple); border: 1px solid rgba(167,139,250,.25); }
-.badge-amber  { background: rgba(245,158,11,.12); color: var(--amber); border: 1px solid rgba(245,158,11,.25); }
+.badge-green  { background: var(--green-dim);  color: var(--green);  border: 1px solid rgba(82,102,235,.22); }
+.badge-cyan   { background: var(--cyan-dim);   color: var(--cyan);   border: 1px solid rgba(61,82,213,.22); }
+.badge-purple { background: var(--purple-dim); color: var(--purple); border: 1px solid rgba(109,92,231,.22); }
+.badge-amber  { background: rgba(180,83,9,.08); color: var(--amber); border: 1px solid rgba(180,83,9,.22); }
 
 /* ── FORM ELEMENTS ─────────────────────── */
 input, textarea, select {
@@ -211,8 +212,8 @@ label { font-size: 13px; font-weight: 600; color: var(--text2); margin-bottom: 6
 
 /* ── MODAL ─────────────────────────────── */
 .modal-overlay {
-  position: fixed; inset: 0; background: rgba(0,0,0,.7);
-  backdrop-filter: blur(8px); z-index: 500;
+  position: fixed; inset: 0; background: rgba(40,37,59,.42);
+  backdrop-filter: blur(6px); z-index: 500;
   display: flex; align-items: center; justify-content: center;
   padding: 20px;
 }

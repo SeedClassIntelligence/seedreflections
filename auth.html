@@ -5,63 +5,64 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Sign In — Seed Reflections</title>
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
     *{margin:0;padding:0;box-sizing:border-box}
     :root{
-      --bg:#06080f;--bg-card:#0d1117;--bg-surface:#161b22;
-      --border:#21262d;--border-light:#30363d;
-      --text:#f0f6fc;--text2:#c9d1d9;--text3:#8b949e;
-      --blue:#58a6ff;--cyan:#39d0d8;--green:#3fb950;--red:#f85149;
+      --bg:#fbfcfd;--bg-card:#ffffff;--bg-surface:#f4f5f9;
+      --border:#e4e6ef;--border-light:#cdd1e0;
+      --text:#28253b;--text2:#554e7b;--text3:#70707d;
+      --blue:#5266eb;--cyan:#3d52d5;--green:#5266eb;--red:#c23030;--success:#16794b;
     }
-    body{font-family:'Inter',sans-serif;background:var(--bg);color:var(--text);
+    body{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:var(--bg);color:var(--text);
          min-height:100vh;display:flex;flex-direction:column}
+    ::selection{background:rgba(82,102,235,.16);color:var(--text)}
     a{color:var(--blue);text-decoration:none}
     a:hover{text-decoration:underline}
 
     nav{padding:0 5%;height:56px;display:flex;align-items:center;justify-content:space-between;
         border-bottom:1px solid var(--border)}
-    .nav-logo{font-weight:900;font-size:18px;letter-spacing:-.5px;display:inline-flex;align-items:center;color:var(--green)}
+    .nav-logo{font-weight:700;font-size:17px;letter-spacing:-.025em;display:inline-flex;align-items:center;color:var(--green)}
     .nav-logo span{color:inherit}
 
-    .auth-wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:40px 16px}
-    .auth-card{width:100%;max-width:420px;background:var(--bg-card);border:1px solid var(--border);
-               border-radius:16px;padding:40px}
-    .auth-logo{text-align:center;font-size:28px;font-weight:900;margin-bottom:8px}
-    .auth-logo{color:var(--green);margin-top:0}
+    .auth-wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:44px 16px}
+    .auth-card{width:100%;max-width:430px;background:var(--bg-card);border:1px solid var(--border);
+               border-radius:16px;padding:38px 36px;box-shadow:0 4px 20px rgba(40,37,59,.05)}
+    .auth-logo{text-align:center;font-size:26px;font-weight:700;letter-spacing:-.03em;margin-bottom:6px;color:var(--green);margin-top:0}
     .auth-logo span{color:var(--text)}
-    .auth-tagline{text-align:center;color:var(--text3);font-size:14px;margin-bottom:32px}
-    .tab-row{display:flex;gap:0;border-bottom:1px solid var(--border);margin-bottom:28px}
-    .tab-btn{flex:1;background:none;border:none;padding:10px 0;font-size:14px;font-weight:600;
-             color:var(--text3);cursor:pointer;border-bottom:2px solid transparent;
-             transition:color .15s,border-color .15s;font-family:inherit}
-    .tab-btn.active{color:var(--green);border-bottom-color:var(--green)}
+    .auth-tagline{text-align:center;color:var(--text3);font-size:14px;margin-bottom:28px}
+    .tab-row{display:flex;gap:4px;background:var(--bg-surface);border:1px solid var(--border);border-radius:10px;padding:4px;margin-bottom:26px}
+    .tab-btn{flex:1;background:transparent;border:none;padding:9px 0;font-size:13.5px;font-weight:500;
+             color:var(--text2);cursor:pointer;border-radius:7px;
+             transition:color .15s,background .15s,box-shadow .15s;font-family:inherit}
+    .tab-btn:hover{color:var(--text)}
+    .tab-btn.active{color:var(--text);background:var(--bg-card);font-weight:600;box-shadow:0 1px 3px rgba(40,37,59,.08)}
 
     .field{margin-bottom:18px}
     .field label{display:block;font-size:13px;font-weight:500;color:var(--text2);margin-bottom:6px}
-    .field input{width:100%;background:var(--bg-surface);border:1px solid var(--border-light);
-                 border-radius:8px;padding:11px 14px;font-size:14px;color:var(--text);
-                 font-family:inherit;outline:none;transition:border-color .15s}
-    .field input:focus{border-color:var(--green)}
+    .field input{width:100%;background:var(--bg-card);border:1px solid var(--border-light);
+                 border-radius:9px;padding:11px 14px;font-size:14px;color:var(--text);
+                 font-family:inherit;outline:none;transition:border-color .15s,box-shadow .15s}
+    .field input:focus{border-color:var(--green);box-shadow:0 0 0 3px rgba(82,102,235,.12)}
     .field input.error-field{border-color:var(--red)}
 
-    .btn-submit{width:100%;padding:13px;border:none;border-radius:8px;
-                background:var(--green);color:#000;font-size:15px;font-weight:700;
+    .btn-submit{width:100%;padding:12px 18px;border:none;border-radius:999px;
+                background:var(--green);color:#ffffff;font-size:14.5px;font-weight:600;
                 cursor:pointer;font-family:inherit;transition:background .15s;margin-top:4px}
-    .btn-submit:hover:not(:disabled){background:#4ade80}
+    .btn-submit:hover:not(:disabled){background:#4054d6}
     .btn-submit:disabled{opacity:.6;cursor:not-allowed}
 
-    .error-msg{background:rgba(248,81,73,.1);border:1px solid rgba(248,81,73,.3);
-               color:var(--red);padding:10px 14px;border-radius:8px;font-size:13px;
+    .error-msg{background:#fef2f2;border:1px solid #f7c4c4;
+               color:var(--red);padding:10px 14px;border-radius:9px;font-size:13px;
                margin-bottom:16px;display:none}
-    .success-msg{background:rgba(63,185,80,.1);border:1px solid rgba(63,185,80,.3);
-                 color:var(--green);padding:10px 14px;border-radius:8px;font-size:13px;
+    .success-msg{background:#ecfdf3;border:1px solid #bbe5cd;
+                 color:var(--success);padding:10px 14px;border-radius:9px;font-size:13px;
                  margin-bottom:16px;display:none}
     .divider{text-align:center;font-size:12px;color:var(--text3);margin:20px 0}
     .footer-link{text-align:center;font-size:13px;color:var(--text3);margin-top:20px}
-    .pw-hint{font-size:11px;color:var(--text3);margin-top:4px}
+    .pw-hint{font-size:11.5px;color:var(--text3);margin-top:5px}
 
-    .plan-badge{display:inline-block;background:rgba(88,166,255,.1);border:1px solid rgba(88,166,255,.2);
-                color:var(--blue);padding:3px 10px;border-radius:12px;font-size:11px;font-weight:600;
+    .plan-badge{display:inline-block;background:#edecfb;border:1px solid rgba(82,102,235,.22);
+                color:var(--blue);padding:3px 10px;border-radius:999px;font-size:11px;font-weight:600;
                 margin-left:8px;vertical-align:middle}
 
     .forgot-link{font-size:12px;color:var(--text3)}
@@ -72,20 +73,21 @@
     .plan-select{margin-bottom:24px;background:var(--bg-surface);border:1px solid var(--border);
                  border-radius:12px;padding:16px;display:none}
     .plan-select.show{display:block}
-    .plan-select-title{font-size:12px;color:var(--text3);font-weight:600;letter-spacing:.05em;
+    .plan-select-title{font-size:11.5px;color:var(--text3);font-weight:600;letter-spacing:.05em;
                        text-transform:uppercase;margin-bottom:12px}
-    .plan-opt{display:flex;align-items:center;gap:10px;padding:10px;border-radius:8px;cursor:pointer;
+    .plan-opt{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:9px;cursor:pointer;
               border:1px solid var(--border);background:var(--bg-card);margin-bottom:8px;
-              transition:border-color .15s}
+              transition:border-color .15s,background .15s}
     .plan-opt:last-child{margin-bottom:0}
     .plan-opt.selected,.plan-opt:hover{border-color:var(--green)}
-    .plan-opt-radio{width:14px;height:14px;border-radius:50%;border:2px solid var(--border-light);
+    .plan-opt.selected{background:#edecfb}
+    .plan-opt-radio{width:15px;height:15px;border-radius:50%;border:2px solid var(--border-light);
                     flex-shrink:0;display:flex;align-items:center;justify-content:center}
     .plan-opt.selected .plan-opt-radio{border-color:var(--green);background:var(--green)}
-    .plan-opt.selected .plan-opt-radio::after{content:'';width:5px;height:5px;border-radius:50%;background:#000}
-    .plan-opt-info h4{font-size:13px;font-weight:700;margin-bottom:1px}
-    .plan-opt-info p{font-size:11px;color:var(--text3)}
-    .plan-opt-price{margin-left:auto;font-size:13px;font-weight:700;color:var(--green)}
+    .plan-opt.selected .plan-opt-radio::after{content:'';width:5px;height:5px;border-radius:50%;background:#ffffff}
+    .plan-opt-info h4{font-size:13px;font-weight:600;color:var(--text);margin-bottom:1px}
+    .plan-opt-info p{font-size:11.5px;color:var(--text3)}
+    .plan-opt-price{margin-left:auto;font-size:13px;font-weight:600;color:var(--green);font-variant-numeric:tabular-nums}
   </style>
 <link rel="stylesheet" href="assets/shell.css">
 </head>
@@ -104,9 +106,9 @@
   <div class="nav-bottom" role="navigation" aria-label="Primary">
     <a href="index.html">Home</a>
     <a href="/consumer">Go to Dashboard</a>
-    <a href="prompts.html">📋 Prompt Engine</a>
-    <a href="comparison.html">⚔️ Compare</a>
-    <a href="auth.html?mode=admin">🛡️ Admin</a>
+    <a href="prompts.html"><svg class="nav-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>Prompt Engine</a>
+    <a href="comparison.html"><svg class="nav-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>Compare</a>
+    <a href="auth.html?mode=admin"><svg class="nav-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Admin</a>
   </div>
 </header>
 
@@ -144,8 +146,9 @@
 
     <!-- ── ADMIN LOGIN FORM ── -->
     <form id="form-admin" role="tabpanel" aria-labelledby="tab-admin" onsubmit="doAdminLogin(event)" style="display:none">
-      <div style="background:rgba(88,166,255,0.08);border:1px solid rgba(88,166,255,0.25);border-radius:8px;padding:12px;margin-bottom:18px;font-size:12.5px;color:var(--text2);line-height:1.5;">
-        🛡️ <strong>Platform Master Control</strong><br>Enter the master admin password configured for this deployment to open the Admin Dashboard.
+      <div style="background:#edecfb;border:1px solid rgba(82,102,235,0.22);border-radius:10px;padding:12px 14px;margin-bottom:18px;font-size:12.5px;color:var(--text2);line-height:1.5;display:flex;gap:10px;align-items:flex-start;">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--blue)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;margin-top:2px"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <div><strong style="color:var(--text)">Platform Master Control</strong><br>Enter the master admin password configured for this deployment to open the Admin Dashboard.</div>
       </div>
       <div class="field">
         <label for="admin-pass">Master Admin Password</label>
@@ -530,7 +533,7 @@
   // After login/signup, check if we landed in demo mode and show a notice
   window.addEventListener('seed reflections:auth', function(e) {
     if (e.detail.type === 'login' && SeedReflectionsPlatform.isDemoMode()) {
-      showSuccess('⚡ Local mode — backend not connected. You\'ll see realistic sample data as you explore.');
+      showSuccess('Local mode — backend not connected. You\'ll see realistic sample data as you explore.');
       setTimeout(() => { routeUser(); }, 1800);
     }
   });

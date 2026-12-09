@@ -1,30 +1,30 @@
-/* SeedReflections Clean AI Playground — Dark Console Default + Light Toggle (0 priority overrides) */
+/* SeedReflections Clean AI Workspace — Mercury Daylight Operational Default + Mercury Night Toggle (0 priority overrides) */
 
 .aw-root {
-  --aw-bg: #090c12;
-  --aw-card: #111620;
-  --aw-surface: #171d29;
-  --aw-surface-hover: #1e2636;
-  --aw-preview-bg: #0d121b;
-  --aw-preview-sheet: #151c28;
-  --aw-border: rgba(255, 255, 255, 0.09);
-  --aw-border-strong: rgba(255, 255, 255, 0.16);
-  --aw-border-subtle: rgba(255, 255, 255, 0.06);
-  --aw-text: #f3f6fc;
-  --aw-text-secondary: #9aa4b2;
-  --aw-text-muted: #6b7687;
-  --aw-green: #3fb950;
-  --aw-green-hover: #4cc95e;
-  --aw-green-ink: #041108;
-  --aw-green-dim: rgba(63, 185, 80, 0.13);
-  --aw-cyan: #39d0d8;
-  --aw-cyan-dim: rgba(57, 208, 216, 0.13);
-  --aw-amber: #e3a94a;
-  --aw-amber-dim: rgba(227, 169, 74, 0.14);
-  --aw-red: #f85149;
-  --aw-red-dim: rgba(248, 81, 73, 0.14);
-  --aw-shadow-card: 0 2px 12px rgba(0, 0, 0, 0.22);
-  --aw-shadow-pop: 0 18px 44px rgba(0, 0, 0, 0.55);
+  --aw-bg: #fbfcfd;
+  --aw-card: #ffffff;
+  --aw-surface: #f4f5f9;
+  --aw-surface-hover: #eceef5;
+  --aw-preview-bg: #f4f5f9;
+  --aw-preview-sheet: #ffffff;
+  --aw-border: #e4e6ef;
+  --aw-border-strong: #cdd1e0;
+  --aw-border-subtle: #eceef5;
+  --aw-text: #28253b;
+  --aw-text-secondary: #554e7b;
+  --aw-text-muted: #70707d;
+  --aw-green: #5266eb;
+  --aw-green-hover: #4054d6;
+  --aw-green-ink: #ffffff;
+  --aw-green-dim: #edecfb;
+  --aw-cyan: #3d52d5;
+  --aw-cyan-dim: rgba(61, 82, 213, 0.1);
+  --aw-amber: #b45309;
+  --aw-amber-dim: #fef6e7;
+  --aw-red: #c23030;
+  --aw-red-dim: #fef2f2;
+  --aw-shadow-card: 0 2px 10px rgba(40, 37, 59, 0.05);
+  --aw-shadow-pop: 0 16px 36px rgba(40, 37, 59, 0.12);
   --aw-font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --aw-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
 
@@ -42,33 +42,33 @@
   border-radius: 14px;
 }
 
-/* Crisp Light Mode (toggled via html[data-theme="light"]) */
-:root[data-theme="light"] .aw-root,
-.aw-root[data-theme="light"] {
-  --aw-bg: #ffffff;
-  --aw-card: #ffffff;
-  --aw-surface: #f5f7fa;
-  --aw-surface-hover: #edf0f5;
-  --aw-preview-bg: #f4f6f9;
-  --aw-preview-sheet: #ffffff;
-  --aw-border: rgba(15, 23, 42, 0.1);
-  --aw-border-strong: rgba(15, 23, 42, 0.18);
-  --aw-border-subtle: rgba(15, 23, 42, 0.06);
-  --aw-text: #0f172a;
-  --aw-text-secondary: #475569;
-  --aw-text-muted: #64748b;
-  --aw-green: #2da44e;
-  --aw-green-hover: #248f42;
+/* Mercury Night Mode (optional toggle via html[data-theme="dark"]) */
+:root[data-theme="dark"] .aw-root,
+.aw-root[data-theme="dark"] {
+  --aw-bg: #171721;
+  --aw-card: #1e1e2a;
+  --aw-surface: #252534;
+  --aw-surface-hover: #2d2d3f;
+  --aw-preview-bg: #14141d;
+  --aw-preview-sheet: #1e1e2a;
+  --aw-border: rgba(237, 237, 243, 0.1);
+  --aw-border-strong: rgba(237, 237, 243, 0.18);
+  --aw-border-subtle: rgba(237, 237, 243, 0.06);
+  --aw-text: #ededf3;
+  --aw-text-secondary: #b8b8cc;
+  --aw-text-muted: #8b8ba1;
+  --aw-green: #6375f2;
+  --aw-green-hover: #7686f5;
   --aw-green-ink: #ffffff;
-  --aw-green-dim: rgba(45, 164, 78, 0.11);
-  --aw-cyan: #0891b2;
-  --aw-cyan-dim: rgba(8, 145, 178, 0.11);
-  --aw-amber: #b45309;
-  --aw-amber-dim: rgba(180, 83, 9, 0.1);
-  --aw-red: #dc2626;
-  --aw-red-dim: rgba(220, 38, 38, 0.1);
-  --aw-shadow-card: 0 2px 14px rgba(15, 23, 42, 0.06);
-  --aw-shadow-pop: 0 18px 40px rgba(15, 23, 42, 0.14);
+  --aw-green-dim: rgba(99, 117, 242, 0.16);
+  --aw-cyan: #9cb4e8;
+  --aw-cyan-dim: rgba(156, 180, 232, 0.15);
+  --aw-amber: #f0b44c;
+  --aw-amber-dim: rgba(240, 180, 76, 0.14);
+  --aw-red: #f87171;
+  --aw-red-dim: rgba(248, 113, 113, 0.14);
+  --aw-shadow-card: 0 2px 12px rgba(0, 0, 0, 0.24);
+  --aw-shadow-pop: 0 18px 44px rgba(0, 0, 0, 0.48);
 }
 
 .aw-root *,

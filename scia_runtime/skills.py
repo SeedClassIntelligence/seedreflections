@@ -27,7 +27,7 @@ BUILTIN_SKILLS: list[dict[str, Any]] = [
         "id": "ui_web_design",
         "name": "UI & Web Design",
         "category": "Design",
-        "icon": "🎨",
+        "icon": "layout",
         "description": "Design and build complete, responsive HTML/CSS/JS pages, dashboards, and interactive prototypes that render live in Canvas.",
         "builtin": True,
         "instructions": (
@@ -45,7 +45,7 @@ BUILTIN_SKILLS: list[dict[str, Any]] = [
         "id": "code_architect",
         "name": "Code & Software Architect",
         "category": "Engineering",
-        "icon": "⚙️",
+        "icon": "code",
         "description": "Architect clean systems, write production code with error handling and tests, and design concrete implementation plans.",
         "builtin": True,
         "instructions": (
@@ -60,7 +60,7 @@ BUILTIN_SKILLS: list[dict[str, Any]] = [
         "id": "product_strategy",
         "name": "Product & Business Strategy",
         "category": "Strategy",
-        "icon": "🧭",
+        "icon": "compass",
         "description": "Turn scattered ideas into PRDs, positioning, pricing models, GTM roadmaps, and milestone execution plans.",
         "builtin": True,
         "instructions": (
@@ -75,7 +75,7 @@ BUILTIN_SKILLS: list[dict[str, Any]] = [
         "id": "research_legal_brief",
         "name": "Research, Evidence & Briefs",
         "category": "Research",
-        "icon": "📑",
+        "icon": "file-text",
         "description": "Synthesize multi-conversation archives into source-cited briefs, timelines, contradiction audits, and memos.",
         "builtin": True,
         "instructions": (
@@ -90,7 +90,7 @@ BUILTIN_SKILLS: list[dict[str, Any]] = [
         "id": "content_marketing",
         "name": "Content, Copy & Campaigns",
         "category": "Creative",
-        "icon": "✍️",
+        "icon": "pen",
         "description": "Turn rough notes and voice transcripts into sharp landing copy, pitch scripts, newsletters, and launch campaigns.",
         "builtin": True,
         "instructions": (
@@ -104,7 +104,7 @@ BUILTIN_SKILLS: list[dict[str, Any]] = [
         "id": "seed_recovery",
         "name": "Deep Seed Recovery",
         "category": "Memory",
-        "icon": "🌱",
+        "icon": "layers",
         "description": "Mine your archive for forgotten high-value ideas, unfinished threads, recurring themes, and concrete next steps.",
         "builtin": True,
         "instructions": (

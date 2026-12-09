@@ -249,8 +249,8 @@
 .btn-primary {
   background: var(--green);
   border-color: var(--green);
-  color: #000000;
-  font-weight: 700;
+  color: #ffffff;
+  font-weight: 600;
 }
 
 .btn-primary:hover:not(:disabled) {

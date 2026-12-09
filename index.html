@@ -11,12 +11,12 @@
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500&display=swap');
     *{margin:0;padding:0;box-sizing:border-box}
     :root{
-      --bg:#06080f;--bg-card:#0d1117;--bg-surface:#161b22;--bg-raised:#1c2128;
-      --border:#21262d;--border-light:#30363d;
-      --text:#f0f6fc;--text2:#c9d1d9;--text3:#8b949e;
-      --blue:#58a6ff;--cyan:#39d0d8;--teal:#2dd4bf;
-      --green:#3fb950;--green-dim:rgba(63,185,80,.1);
-      --amber:#d29922;--red:#f85149;--purple:#bc8cff;
+      --bg:#fbfcfd;--bg-card:#ffffff;--bg-surface:#f4f5f9;--bg-raised:#eceef5;
+      --border:#e4e6ef;--border-light:#cdd1e0;
+      --text:#28253b;--text2:#554e7b;--text3:#70707d;
+      --blue:#5266eb;--cyan:#3d52d5;--teal:#0f766e;
+      --green:#5266eb;--green-dim:#edecfb;
+      --amber:#b45309;--red:#c23030;--purple:#6d5ce7;
       --font-head:'Inter',sans-serif;
     }
     body{font-family:'Inter',sans-serif;background:var(--bg);color:var(--text);line-height:1.6;overflow-x:hidden}
@@ -24,7 +24,7 @@
     a:hover{text-decoration:underline}
 
     /* ── NAV ── */
-    nav{position:sticky;top:0;z-index:100;background:rgba(6,8,15,.92);backdrop-filter:blur(20px);
+    nav{position:sticky;top:0;z-index:100;background:rgba(251,252,253,.94);backdrop-filter:blur(20px);
         border-bottom:1px solid var(--border);padding:0 5%;height:58px;
         display:flex;align-items:center;justify-content:space-between;gap:20px}
     .nav-logo{font-weight:900;font-size:17px;color:var(--green);letter-spacing:-.5px;white-space:nowrap;display:inline-flex;align-items:center}
@@ -37,8 +37,8 @@
     .btn-nav-ghost{border:1px solid var(--border-light);color:var(--text2);padding:6px 14px;
                    border-radius:6px;font-weight:600;font-size:13px;display:inline-block}
     .btn-nav-ghost:hover{border-color:var(--blue);color:var(--blue);text-decoration:none}
-    .btn-nav-cta{background:var(--green);color:#000;padding:7px 16px;border-radius:6px;font-weight:700;font-size:13px;display:inline-block}
-    .btn-nav-cta:hover{background:#4ade80;text-decoration:none}
+    .btn-nav-cta{background:var(--green);color:#ffffff;padding:7px 16px;border-radius:6px;font-weight:700;font-size:13px;display:inline-block}
+    .btn-nav-cta:hover{background:#4054d6;text-decoration:none}
     @media(max-width:640px){.nav-links{display:none}}
 
     /* ── BUTTONS ── */
@@ -46,8 +46,8 @@
          font-weight:700;font-size:15px;cursor:pointer;border:none;font-family:inherit;
          text-decoration:none;transition:filter .15s,background .15s,border-color .15s;white-space:nowrap}
     .btn:hover{text-decoration:none;filter:brightness(1.1)}
-    .btn-green{background:var(--green);color:#000}
-    .btn-blue{background:var(--blue);color:#000}
+    .btn-green{background:var(--green);color:#ffffff}
+    .btn-blue{background:var(--blue);color:#ffffff}
     .btn-outline{border:1px solid var(--border-light);background:transparent;color:var(--text2)}
     .btn-outline:hover{border-color:var(--green);color:var(--green);filter:none}
     .btn-outline-blue{border:1px solid var(--border-light);background:transparent;color:var(--text2)}
@@ -59,18 +59,17 @@
 
     /* ── HERO ── */
     .hero{padding:96px 5% 80px;text-align:center;
-          background:radial-gradient(ellipse at 50% -10%,rgba(63,185,80,.10) 0%,transparent 55%),
+          background:radial-gradient(ellipse at 50% -10%,rgba(82,102,235,.08) 0%,transparent 55%),
                       radial-gradient(ellipse at 80% 60%,rgba(88,166,255,.05) 0%,transparent 40%)}
     .hero-badge{display:inline-flex;align-items:center;gap:7px;background:var(--green-dim);
-                border:1px solid rgba(63,185,80,.3);color:var(--green);padding:5px 14px;
+                border:1px solid rgba(82,102,235,.24);color:var(--green);padding:5px 14px;
                 border-radius:20px;font-size:12px;font-weight:700;letter-spacing:.3px;margin-bottom:28px}
     .hero-badge-dot{width:6px;height:6px;border-radius:50%;background:var(--green);
                     animation:pulse 2s ease-in-out infinite}
     @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.5;transform:scale(.85)}}
     .hero h1{font-size:clamp(38px,6.5vw,76px);font-weight:900;line-height:1.08;
              letter-spacing:-2.5px;margin-bottom:24px;max-width:900px;margin-left:auto;margin-right:auto}
-    .hero h1 .hl{background:linear-gradient(135deg,var(--green) 0%,var(--cyan) 100%);
-                 -webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
+    .hero h1 .hl{color:var(--green)}
     .hero-sub{font-size:clamp(16px,2vw,20px);color:var(--text2);max-width:640px;
               margin:0 auto 44px;line-height:1.65;font-weight:400}
     .hero-btns{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-bottom:20px}
@@ -117,7 +116,7 @@
     .fcard{background:var(--bg-card);border:1px solid var(--border);border-radius:14px;padding:28px;
            transition:border-color .2s,transform .2s}
     .fcard:hover{border-color:var(--border-light);transform:translateY(-2px)}
-    .fcard-icon{font-size:28px;margin-bottom:16px}
+    .fcard-icon{width:40px;height:40px;border-radius:10px;background:#edecfb;display:inline-flex;align-items:center;justify-content:center;margin-bottom:16px}
     .fcard h3{font-size:15px;font-weight:700;margin-bottom:8px;line-height:1.3}
     .fcard p{font-size:13px;color:var(--text3);line-height:1.65}
     .fcard-accent-green{border-top:2px solid var(--green)}
@@ -128,7 +127,7 @@
     /* ── DEMO SCREEN ── */
     .demo-wrap{position:relative}
     .demo-screen{background:var(--bg-card);border:1px solid var(--border-light);border-radius:14px;
-                 overflow:hidden;box-shadow:0 32px 80px rgba(0,0,0,.5)}
+                 overflow:hidden;box-shadow:0 18px 44px rgba(40,37,59,.10)}
     .demo-bar{background:var(--bg-surface);border-bottom:1px solid var(--border);padding:10px 16px;
               display:flex;align-items:center;gap:8px}
     .demo-dot{width:10px;height:10px;border-radius:50%}
@@ -140,7 +139,7 @@
     .conv-msg{background:var(--bg-surface);border:1px solid var(--border);border-radius:10px;padding:12px 14px}
     .conv-role{font-size:10px;font-weight:700;color:var(--text3);letter-spacing:.08em;text-transform:uppercase;margin-bottom:5px}
     .conv-text{font-size:12px;color:var(--text2);line-height:1.55}
-    .seed-found{background:rgba(63,185,80,.08);border:1px solid rgba(63,185,80,.25);border-radius:10px;
+    .seed-found{background:rgba(82,102,235,.07);border:1px solid rgba(82,102,235,.22);border-radius:10px;
                 padding:12px 14px;display:flex;align-items:flex-start;gap:10px}
     .seed-found .seed-icon{font-size:16px;flex-shrink:0}
     .seed-title{font-size:12px;font-weight:700;color:var(--green);margin-bottom:2px}
@@ -160,7 +159,7 @@
     .phone-mock{background:var(--bg-card);border:2px solid var(--border-light);border-radius:20px;
                 padding:16px;max-width:240px;margin:0 auto}
     .phone-time{font-size:11px;color:var(--text3);text-align:center;margin-bottom:14px;font-family:'JetBrains Mono',monospace}
-    .phone-rec{background:rgba(63,185,80,.1);border:1px solid rgba(63,185,80,.3);border-radius:12px;
+    .phone-rec{background:rgba(82,102,235,.09);border:1px solid rgba(82,102,235,.24);border-radius:12px;
                padding:16px;text-align:center;margin-bottom:12px}
     .phone-rec-icon{font-size:24px;margin-bottom:6px}
     .phone-rec-label{font-size:11px;color:var(--green);font-weight:700}
@@ -189,9 +188,9 @@
                   padding:14px 18px;display:flex;align-items:center;gap:16px;cursor:pointer;
                   transition:border-color .15s}
     .snippet-card:hover{border-color:var(--border-light)}
-    .snippet-card.active{border-color:var(--green);background:rgba(63,185,80,.05)}
-    .snippet-num{width:26px;height:26px;border-radius:50%;background:rgba(63,185,80,.1);
-                 border:1px solid rgba(63,185,80,.3);color:var(--green);font-size:11px;font-weight:700;
+    .snippet-card.active{border-color:var(--green);background:rgba(82,102,235,.05)}
+    .snippet-num{width:26px;height:26px;border-radius:50%;background:rgba(82,102,235,.09);
+                 border:1px solid rgba(82,102,235,.24);color:var(--green);font-size:11px;font-weight:700;
                  display:flex;align-items:center;justify-content:center;flex-shrink:0}
     .snippet-info{flex:1}
     .snippet-name{font-size:14px;font-weight:600;color:var(--text);margin-bottom:2px}
@@ -217,7 +216,7 @@
     .dev-compare{display:grid;grid-template-columns:1fr 1fr 1fr;gap:20px;align-items:start;margin-bottom:40px}
     @media(max-width:768px){.dev-compare{grid-template-columns:1fr;gap:12px}}
     .dev-col-without{background:rgba(248,81,73,.05);border:1px solid rgba(248,81,73,.2);border-radius:14px;padding:24px}
-    .dev-col-with{background:rgba(63,185,80,.05);border:1px solid rgba(63,185,80,.2);border-radius:14px;padding:24px}
+    .dev-col-with{background:rgba(82,102,235,.05);border:1px solid rgba(82,102,235,.18);border-radius:14px;padding:24px}
     .dev-col-mid{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:16px 8px}
     @media(max-width:768px){.dev-col-mid{flex-direction:row;padding:0 0 4px}}
     .dev-col-title{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;margin-bottom:16px}
@@ -252,18 +251,18 @@
 
     /* ── CONSUMER PRICING ── */
     .pricing-section{padding:96px 5%;text-align:center;
-                     background:radial-gradient(ellipse at 50% 100%,rgba(63,185,80,.05) 0%,transparent 60%)}
+                     background:radial-gradient(ellipse at 50% 100%,rgba(82,102,235,.05) 0%,transparent 60%)}
     .pricing-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));
                   gap:20px;margin-top:56px;max-width:900px;margin-left:auto;margin-right:auto}
     .pcard{background:var(--bg-card);border:1px solid var(--border);border-radius:16px;
            padding:36px 28px;text-align:left;position:relative}
     .pcard.featured{border-color:var(--green);
-                    background:linear-gradient(180deg,rgba(63,185,80,.07) 0%,var(--bg-card) 100%)}
+                    background:linear-gradient(180deg,rgba(82,102,235,.06) 0%,var(--bg-card) 100%)}
     .pcard-label{font-size:11px;font-weight:700;letter-spacing:.15em;text-transform:uppercase;
                  color:var(--text3);margin-bottom:14px}
     .pcard.featured .pcard-label{color:var(--green)}
     .pcard-popular{position:absolute;top:-12px;left:50%;transform:translateX(-50%);
-                   background:var(--green);color:#000;font-size:11px;font-weight:700;
+                   background:var(--green);color:#ffffff;font-size:11px;font-weight:700;
                    padding:4px 12px;border-radius:20px;white-space:nowrap}
     .pcard-price{font-size:44px;font-weight:900;letter-spacing:-2px;line-height:1;margin-bottom:4px}
     .pcard-price sub{font-size:16px;font-weight:400;color:var(--text3);letter-spacing:0;vertical-align:middle}
@@ -279,8 +278,8 @@
                font-size:14px;border:1px solid var(--border-light);color:var(--text2);
                cursor:pointer;background:none;font-family:inherit;width:100%;transition:all .15s}
     .pcard-btn:hover{border-color:var(--green);color:var(--green)}
-    .pcard-btn.primary{background:var(--green);color:#000;border-color:var(--green)}
-    .pcard-btn.primary:hover{background:#4ade80;filter:none}
+    .pcard-btn.primary{background:var(--green);color:#ffffff;border-color:var(--green)}
+    .pcard-btn.primary:hover{background:#4054d6;filter:none}
     .pcard-btn[aria-disabled="true"]{cursor:default;opacity:.65}
     .pricing-note{margin-top:24px;font-size:13px;color:var(--text3)}
     .pricing-note a{color:var(--text3);text-decoration:underline}
@@ -299,8 +298,8 @@
     /* ── HOW IT WORKS ── */
     .how-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:24px;margin-top:56px}
     .how-step{text-align:center;padding:8px}
-    .how-num{width:48px;height:48px;border-radius:50%;background:rgba(63,185,80,.1);
-             border:2px solid rgba(63,185,80,.3);display:flex;align-items:center;justify-content:center;
+    .how-num{width:48px;height:48px;border-radius:50%;background:rgba(82,102,235,.09);
+             border:2px solid rgba(82,102,235,.24);display:flex;align-items:center;justify-content:center;
              font-weight:900;font-size:15px;color:var(--green);margin:0 auto 16px}
     .how-step h3{font-size:14px;font-weight:700;margin-bottom:6px}
     .how-step p{font-size:13px;color:var(--text3);line-height:1.6}
@@ -355,8 +354,8 @@
     .wiz-footer { display: flex; justify-content: space-between; margin-top: 24px; padding-top: 16px; border-top: 1.5px solid var(--border); }
     
     /* Output Console styling */
-    .output-console { background: #03070b; border: 1px solid var(--border); border-radius: 8px; font-family: var(--font-mono); font-size: 12.5px; color: var(--text2); line-height: 1.7; overflow: hidden; margin-top: 14px; }
-    .output-console-header { background: #070d14; border-bottom: 1px solid var(--border); padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; }
+    .output-console { background: #171721; color: #ededf3; border: 1px solid var(--border); border-radius: 8px; font-family: var(--font-mono); font-size: 12.5px; color: var(--text2); line-height: 1.7; overflow: hidden; margin-top: 14px; }
+    .output-console-header { background: #1e1e2a; color: #ededf3; border-bottom: 1px solid var(--border); padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; }
     .output-console-body { padding: 16px; max-height: 400px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; }
 
     /* ── PROMPT GENERATOR INCORPORATION ── */
@@ -420,7 +419,7 @@
     .console-panel.active { display: block; }
 
     /* ── SEED SIGNATURE RECEIPT VISUAL ── */
-    .sig-receipt-card { background: #070d14; border: 1.5px solid var(--border); border-radius: 12px; font-family: var(--font-mono); padding: 24px; box-shadow: 0 16px 40px rgba(0,0,0,.5); border-left: 3px solid var(--green); position: relative; overflow: hidden; }
+    .sig-receipt-card { background: #1e1e2a; color: #ededf3; border: 1.5px solid var(--border); border-radius: 12px; font-family: var(--font-mono); padding: 24px; box-shadow: 0 16px 40px rgba(0,0,0,.5); border-left: 3px solid var(--green); position: relative; overflow: hidden; }
     .sig-receipt-card::before { content: ''; position: absolute; top: 0; right: 0; width: 80px; height: 80px; background: radial-gradient(circle, rgba(63,185,80,0.08) 0%, transparent 70%); pointer-events: none; }
     .sig-receipt-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,.05); padding-bottom: 12px; margin-bottom: 16px; font-size: 11px; letter-spacing: .5px; }
     .sig-receipt-title { color: var(--green); font-weight: 700; display: flex; align-items: center; gap: 8px; }
@@ -432,13 +431,13 @@
     .sig-receipt-val { color: var(--text2); text-align: right; }
     .sig-receipt-footer { margin-top: 16px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.05); font-size: 11px; display: flex; align-items: center; gap: 8px; color: var(--green); }
     /* Accessibility: skip link, reduced motion, comfortable tap targets on public nav and footer */
-    .skip-link{position:absolute;left:12px;top:-60px;z-index:1000;background:var(--green);color:#000;font-weight:700;padding:10px 16px;border-radius:8px}
+    .skip-link{position:absolute;left:12px;top:-60px;z-index:1000;background:var(--green);color:#ffffff;font-weight:700;padding:10px 16px;border-radius:8px}
     .skip-link:focus{top:12px;text-decoration:none}
     @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}}
     .site-header a,.nav-links a,footer a{display:inline-flex;align-items:center;min-height:44px}
 </style>
   <!-- PWA restricted to Developer + Enterprise tiers -->
-  <meta name="theme-color" content="#06080f">
+  <meta name="theme-color" content="#fbfcfd">
 <link rel="stylesheet" href="assets/shell.css">
 </head>
 <body>
@@ -508,7 +507,7 @@
     .console-panel.active { display: block; }
 
     /* ── SEED SIGNATURE RECEIPT VISUAL ── */
-    .sig-receipt-card { background: #070d14; border: 1.5px solid var(--border); border-radius: 12px; font-family: var(--font-mono); padding: 24px; box-shadow: 0 16px 40px rgba(0,0,0,.5); border-left: 3px solid var(--green); position: relative; overflow: hidden; }
+    .sig-receipt-card { background: #1e1e2a; color: #ededf3; border: 1.5px solid var(--border); border-radius: 12px; font-family: var(--font-mono); padding: 24px; box-shadow: 0 16px 40px rgba(0,0,0,.5); border-left: 3px solid var(--green); position: relative; overflow: hidden; }
     .sig-receipt-card::before { content: ''; position: absolute; top: 0; right: 0; width: 80px; height: 80px; background: radial-gradient(circle, rgba(63,185,80,0.08) 0%, transparent 70%); pointer-events: none; }
     .sig-receipt-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,.05); padding-bottom: 12px; margin-bottom: 16px; font-size: 11px; letter-spacing: .5px; }
     .sig-receipt-title { color: var(--green); font-weight: 700; display: flex; align-items: center; gap: 8px; }
@@ -531,10 +530,10 @@
   <div class="nav-bottom" role="navigation" aria-label="Primary">
     <a href="index.html" class="active" aria-current="page">Home</a>
     <a href="/consumer">Go to Dashboard</a>
-    <a href="#browser-clipper">🧩 Browser Clipper</a>
-    <a href="prompts.html">📋 Prompt Engine</a>
-    <a href="comparison.html">⚔️ Compare</a>
-    <a href="auth.html?mode=admin">🛡️ Admin</a>
+    <a href="#browser-clipper"><svg class="nav-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/></svg>Browser Clipper</a>
+    <a href="prompts.html"><svg class="nav-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>Prompt Engine</a>
+    <a href="comparison.html"><svg class="nav-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>Compare</a>
+    <a href="auth.html?mode=admin"><svg class="nav-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Admin</a>
   </div>
 </header>
 <main id="main">
@@ -549,7 +548,7 @@
   <p class="hero-sub">Import AI conversations, documents, screenshots, and voice notes into one workspace. Find buried ideas and decisions, verify them against the original source, and continue the work without starting over.</p>
   <div class="hero-btns">
     <a href="auth.html?mode=signup" class="btn btn-green">Bring in my AI history</a>
-    <a href="#browser-clipper" class="btn btn-outline">🧩 Get Browser Clipper</a>
+    <a href="#browser-clipper" class="btn btn-outline">Get Browser Clipper</a>
     <a href="#demo-video" class="btn btn-outline" style="border-color:var(--cyan);color:var(--cyan);">See how it works →</a>
   </div>
   <p class="hero-footnote">Browser Clipper (ChatGPT, Claude, Gemini, DeepSeek, Perplexity, Grok), full exports, PDFs/DOCX, screenshots, voice notes, SeedBridge local sync, and MCP / CLI</p>
@@ -590,8 +589,8 @@
         <div class="demo-scene" data-scene="1">
           <div class="ds-label">STEP 2 — BUILD ONE SEARCHABLE LIBRARY</div>
           <div class="ds-results">
-            <div class="ds-seed ds-seed-pop" style="animation-delay:0s;"><div class="ds-seed-icon">💬</div><div class="ds-seed-body"><div class="ds-seed-title">Product research conversations</div><div class="ds-seed-meta">ChatGPT &amp; Claude exports · 47 conversations · source preserved</div><div class="ds-seed-action">Full-text search across title, message, platform, and project</div></div></div>
-            <div class="ds-seed ds-seed-pop" style="animation-delay:.15s;"><div class="ds-seed-icon">📄</div><div class="ds-seed-body"><div class="ds-seed-title">Documents, screenshots &amp; voice transcripts</div><div class="ds-seed-meta">PDF, DOCX, images, and Voice-to-Seed transcripts · normalized beside chats</div><div class="ds-seed-action">Transcript text, file metadata, and SHA-256 digest preserved</div></div></div>
+            <div class="ds-seed ds-seed-pop" style="animation-delay:0s;"><div class="ds-seed-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--green)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div><div class="ds-seed-body"><div class="ds-seed-title">Product research conversations</div><div class="ds-seed-meta">ChatGPT &amp; Claude exports · 47 conversations · source preserved</div><div class="ds-seed-action">Full-text search across title, message, platform, and project</div></div></div>
+            <div class="ds-seed ds-seed-pop" style="animation-delay:.15s;"><div class="ds-seed-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--green)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div><div class="ds-seed-body"><div class="ds-seed-title">Documents, screenshots &amp; voice transcripts</div><div class="ds-seed-meta">PDF, DOCX, images, and Voice-to-Seed transcripts · normalized beside chats</div><div class="ds-seed-action">Transcript text, file metadata, and SHA-256 digest preserved</div></div></div>
             <div class="ds-seed ds-seed-pop" style="animation-delay:.3s;"><div class="ds-seed-icon">↻</div><div class="ds-seed-body"><div class="ds-seed-title">Selected local AI history</div><div class="ds-seed-meta">SeedBridge Anywhere · read-only · user-authorized folder scope</div><div class="ds-seed-action">Incremental SHA-256 sync pushes only changed eligible sessions</div></div></div>
           </div>
         </div>
@@ -629,7 +628,7 @@
 </section>
 <style>
 /* ── DEMO PLAYER ── */
-.demo-player{background:var(--bg-card);border:1px solid var(--border-light);border-radius:16px;overflow:hidden;box-shadow:0 40px 100px rgba(0,0,0,.55),0 0 0 1px rgba(63,185,80,.08);position:relative;}
+.demo-player{background:var(--bg-card);border:1px solid var(--border-light);border-radius:16px;overflow:hidden;box-shadow:0 40px 100px rgba(0,0,0,.55),0 0 0 1px rgba(82,102,235,.07);position:relative;}
 .demo-progress{height:3px;background:var(--border);position:relative;overflow:hidden;}
 .demo-progress-bar{height:100%;background:linear-gradient(90deg,var(--green),var(--cyan));width:0%;transition:width .1s linear;}
 .demo-player .demo-bar{background:var(--bg-surface);border-bottom:1px solid var(--border);padding:10px 16px;display:flex;align-items:center;gap:8px;}
@@ -646,7 +645,7 @@
 .demo-step:hover{background:rgba(255,255,255,.03);color:var(--text);}
 .demo-step.active{color:var(--green);background:rgba(63,185,80,.06);}
 .demo-step span{width:20px;height:20px;border-radius:50%;background:var(--border);display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:var(--text3);transition:all .2s;}
-.demo-step.active span{background:var(--green);color:#000;}
+.demo-step.active span{background:var(--green);color:#ffffff;}
 
 /* Scene styling */
 .ds-label{font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--green);margin-bottom:18px;}
@@ -655,12 +654,12 @@
 .ds-cursor{display:inline;color:var(--green);animation:blink 1s step-end infinite;font-weight:100;}
 @keyframes blink{0%,100%{opacity:1}50%{opacity:0}}
 .ds-btn-row{margin-top:16px;display:flex;gap:10px;}
-.ds-action-btn{background:var(--green);color:#000;font-weight:700;font-size:13px;padding:10px 20px;border-radius:8px;display:inline-flex;align-items:center;gap:6px;animation:btnPulse 2s ease-in-out infinite;}
-@keyframes btnPulse{0%,100%{box-shadow:0 0 0 0 rgba(63,185,80,.3)}50%{box-shadow:0 0 0 8px rgba(63,185,80,0)}}
+.ds-action-btn{background:var(--green);color:#ffffff;font-weight:700;font-size:13px;padding:10px 20px;border-radius:8px;display:inline-flex;align-items:center;gap:6px;animation:btnPulse 2s ease-in-out infinite;}
+@keyframes btnPulse{0%,100%{box-shadow:0 0 0 0 rgba(82,102,235,.24)}50%{box-shadow:0 0 0 8px rgba(63,185,80,0)}}
 
 /* Seeds */
 .ds-results{display:flex;flex-direction:column;gap:10px;}
-.ds-seed{background:rgba(63,185,80,.06);border:1px solid rgba(63,185,80,.2);border-radius:10px;padding:14px 16px;display:flex;gap:12px;align-items:flex-start;}
+.ds-seed{background:rgba(63,185,80,.06);border:1px solid rgba(82,102,235,.18);border-radius:10px;padding:14px 16px;display:flex;gap:12px;align-items:flex-start;}
 .ds-seed-icon{font-size:18px;flex-shrink:0;margin-top:2px;}
 .ds-seed-title{font-size:14px;font-weight:700;color:var(--text);margin-bottom:3px;}
 .ds-seed-meta{font-size:11px;color:var(--text3);margin-bottom:4px;}
@@ -689,7 +688,7 @@
 .ds-stamp-row:last-of-type{border-bottom:none;}
 .ds-stamp-k{color:var(--text3);}
 .ds-stamp-v{color:var(--text);}
-.ds-stamp-footer{margin-top:14px;padding-top:12px;border-top:1px solid rgba(63,185,80,.2);font-size:11px;color:var(--green);font-weight:600;text-align:center;}
+.ds-stamp-footer{margin-top:14px;padding-top:12px;border-top:1px solid rgba(82,102,235,.18);font-size:11px;color:var(--green);font-weight:600;text-align:center;}
 
 @media(max-width:640px){
   .demo-scene{padding:18px 16px;}
@@ -758,7 +757,7 @@
     .console-panel.active { display: block; }
 
     /* ── SEED SIGNATURE RECEIPT VISUAL ── */
-    .sig-receipt-card { background: #070d14; border: 1.5px solid var(--border); border-radius: 12px; font-family: var(--font-mono); padding: 24px; box-shadow: 0 16px 40px rgba(0,0,0,.5); border-left: 3px solid var(--green); position: relative; overflow: hidden; }
+    .sig-receipt-card { background: #1e1e2a; color: #ededf3; border: 1.5px solid var(--border); border-radius: 12px; font-family: var(--font-mono); padding: 24px; box-shadow: 0 16px 40px rgba(0,0,0,.5); border-left: 3px solid var(--green); position: relative; overflow: hidden; }
     .sig-receipt-card::before { content: ''; position: absolute; top: 0; right: 0; width: 80px; height: 80px; background: radial-gradient(circle, rgba(63,185,80,0.08) 0%, transparent 70%); pointer-events: none; }
     .sig-receipt-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,.05); padding-bottom: 12px; margin-bottom: 16px; font-size: 11px; letter-spacing: .5px; }
     .sig-receipt-title { color: var(--green); font-weight: 700; display: flex; align-items: center; gap: 8px; }
@@ -860,13 +859,13 @@
 <div class="platforms">
   <div class="platforms-label">Bring work in from the AI systems and tools you already use</div>
   <div class="platforms-row">
-    <div class="platform-item"><span class="platform-icon">💬</span> ChatGPT</div>
-    <div class="platform-item"><span class="platform-icon">🤖</span> Claude</div>
-    <div class="platform-item"><span class="platform-icon">✨</span> Gemini</div>
+    <div class="platform-item"><span class="platform-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span> ChatGPT</div>
+    <div class="platform-item"><span class="platform-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15 9 22 12 15 15 12 22 9 15 2 12 9 9 12 2"/></svg></span> Claude</div>
+    <div class="platform-item"><span class="platform-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c.5 5 4 8.5 9 9-5 .5-8.5 4-9 9-.5-5-4-8.5-9-9 5-.5 8.5-4 9-9z"/></svg></span> Gemini</div>
     <div class="platform-item"><span class="platform-icon">⌘</span> Codex</div>
     <div class="platform-item"><span class="platform-icon">↻</span> Cursor</div>
-    <div class="platform-item"><span class="platform-icon">📄</span> Documents</div>
-    <div class="platform-item"><span class="platform-icon">🎙️</span> Voice &amp; Images</div>
+    <div class="platform-item"><span class="platform-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></span> Documents</div>
+    <div class="platform-item"><span class="platform-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="22"/></svg></span> Voice &amp; Images</div>
     <div class="platform-item"><span class="platform-icon">⌨️</span> MCP &amp; CLI</div>
   </div>
 </div>
@@ -1007,22 +1006,22 @@
     </div>
     <div class="cards-grid">
       <div class="fcard fcard-accent-green">
-        <div class="fcard-icon">🗂️</div>
+        <div class="fcard-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--green)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></div>
         <h3>Readable Library</h3>
         <p>Raw exports become searchable conversations and source records without discarding where the material came from.</p>
       </div>
       <div class="fcard fcard-accent-blue">
-        <div class="fcard-icon">🔄</div>
+        <div class="fcard-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--green)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg></div>
         <h3>Evidence-Linked Findings</h3>
         <p>Candidate ideas, decisions, tasks, constraints, and drift remain linked to the original message or document evidence.</p>
       </div>
       <div class="fcard fcard-accent-purple">
-        <div class="fcard-icon">📈</div>
+        <div class="fcard-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--green)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg></div>
         <h3>Human Review</h3>
         <p>Accept, defer, reject, or inspect a finding. Machine interpretation never silently becomes user authority.</p>
       </div>
       <div class="fcard fcard-accent-amber">
-        <div class="fcard-icon">🔍</div>
+        <div class="fcard-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--green)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg></div>
         <h3>Focused Continuity</h3>
         <p>Build a focused context package or export a work artifact without moving the entire archive into another AI session.</p>
       </div>
@@ -1031,7 +1030,7 @@
       <div style="font-size:12px;font-weight:700;color:var(--text3);letter-spacing:.06em;text-transform:uppercase;margin-bottom:16px">Library source coverage — based on what you actually imported</div>
       <div style="display:flex;flex-direction:column;gap:10px">
         <div class="platform-row">
-          <div class="platform-avatar" style="background:rgba(16,163,127,.15)">💬</div>
+          <div class="platform-avatar" style="background:#edecfb;color:var(--green)" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
           <div class="plat-info">
             <div class="plat-name">ChatGPT</div>
             <div class="plat-meta">Export imported · conversations and messages indexed</div>
@@ -1039,7 +1038,7 @@
           <div class="plat-seeds">Source preserved</div>
         </div>
         <div class="platform-row">
-          <div class="platform-avatar" style="background:rgba(188,140,255,.15)">🤖</div>
+          <div class="platform-avatar" style="background:#edecfb;color:var(--green)" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15 9 22 12 15 15 12 22 9 15 2 12 9 9 12 2"/></svg></div>
           <div class="plat-info">
             <div class="plat-name">Claude</div>
             <div class="plat-meta">Document and conversation evidence available</div>
@@ -1047,7 +1046,7 @@
           <div class="plat-seeds">Reviewable</div>
         </div>
         <div class="platform-row">
-          <div class="platform-avatar" style="background:rgba(66,133,244,.15)">✨</div>
+          <div class="platform-avatar" style="background:#edecfb;color:var(--green)" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c.5 5 4 8.5 9 9-5 .5-8.5 4-9 9-.5-5-4-8.5-9-9 5-.5 8.5-4 9-9z"/></svg></div>
           <div class="plat-info">
             <div class="plat-name">Gemini</div>
             <div class="plat-meta">Represented only when this workspace contains Gemini material</div>
@@ -1347,13 +1346,13 @@ function selectSnippet(card) {
 
 // Snippets handled in Prompt Engine
 const SNIPPET_PREVIEWS = [
-  `🌱 SEED PLANT — SCIA v4.0\n\nMy intent for this conversation:\n[YOUR GOAL HERE]\n\nKey constraints: [any limits]\nSuccess looks like: [what done means]\n\nPlease confirm you've received this seed and repeat it back before we begin.`,
-  `🔍 SEED RECOVERY — SCIA v4.0\n\nReview this conversation and identify:\n1. Every idea I mentioned but didn't complete\n2. Every project I started but abandoned\n3. Every question I raised but never answered\n\nFor each, give me: what it was, why it matters, and the single next action to pick it up.`,
-  `📊 COHERENCE CHECK — SCIA v4.0\n\nOriginal goal: [paste your opening message]\n\nAre we still working toward that goal?\nWhat have we drifted from?\nWhat should we do next to get back on track?`,
-  `📋 SESSION HANDOFF — SCIA v4.0\n\nGenerate a handoff summary I can paste into a new conversation:\n1. My original goal\n2. What we accomplished\n3. What's still unfinished\n4. The exact next step\n5. Any important context a new session needs`,
-  `🎯 PRIORITY RECOVERY — SCIA v4.0\n\nFrom this conversation, list every abandoned idea.\nScore each on:\n- Impact (1-10): how much does completing this matter?\n- Effort (1-10): how hard is it?\n- Urgency (high/medium/low)\n\nSort by Impact/Effort ratio. Tell me what to do first.`,
-  `✍️ PROVENANCE STAMP REQUEST — SCIA v4.0\n\nPlease end your response with a Provenance Stamp block:\n\n[SEED-SIG]\nContent-Hash: {first 8 chars of SHA-256 of response}\nIntent-Preserved: {yes/partial/no}\nDrift-Score: {0-100, where 0 = perfect alignment}\nNext-Seed: {the logical next question or action}\n[/SEED-SIG]`,
-  `🚀 PROJECT BOOTSTRAP — SCIA v4.0\n\nIdea: [YOUR IDEA]\n\nHelp me structure this as an Seed Reflections project:\n1. Core intent (one sentence)\n2. Top 5 seeds (specific, actionable tasks)\n3. Dependencies between seeds\n4. What to build first and why\n5. Success criteria for the whole project`,
+  `SEED PLANT — SCIA v4.0\n\nMy intent for this conversation:\n[YOUR GOAL HERE]\n\nKey constraints: [any limits]\nSuccess looks like: [what done means]\n\nPlease confirm you've received this seed and repeat it back before we begin.`,
+  `SEED RECOVERY — SCIA v4.0\n\nReview this conversation and identify:\n1. Every idea I mentioned but didn't complete\n2. Every project I started but abandoned\n3. Every question I raised but never answered\n\nFor each, give me: what it was, why it matters, and the single next action to pick it up.`,
+  `COHERENCE CHECK — SCIA v4.0\n\nOriginal goal: [paste your opening message]\n\nAre we still working toward that goal?\nWhat have we drifted from?\nWhat should we do next to get back on track?`,
+  `SESSION HANDOFF — SCIA v4.0\n\nGenerate a handoff summary I can paste into a new conversation:\n1. My original goal\n2. What we accomplished\n3. What's still unfinished\n4. The exact next step\n5. Any important context a new session needs`,
+  `PRIORITY RECOVERY — SCIA v4.0\n\nFrom this conversation, list every abandoned idea.\nScore each on:\n- Impact (1-10): how much does completing this matter?\n- Effort (1-10): how hard is it?\n- Urgency (high/medium/low)\n\nSort by Impact/Effort ratio. Tell me what to do first.`,
+  `PROVENANCE STAMP REQUEST — SCIA v4.0\n\nPlease end your response with a Provenance Stamp block:\n\n[SEED-SIG]\nContent-Hash: {first 8 chars of SHA-256 of response}\nIntent-Preserved: {yes/partial/no}\nDrift-Score: {0-100, where 0 = perfect alignment}\nNext-Seed: {the logical next question or action}\n[/SEED-SIG]`,
+  `PROJECT BOOTSTRAP — SCIA v4.0\n\nIdea: [YOUR IDEA]\n\nHelp me structure this as an Seed Reflections project:\n1. Core intent (one sentence)\n2. Top 5 seeds (specific, actionable tasks)\n3. Dependencies between seeds\n4. What to build first and why\n5. Success criteria for the whole project`,
 ];
 
 function copySnippet(num) {
@@ -1366,8 +1365,8 @@ function copySnippet(num) {
       count++;
       if (count === num) {
         const orig = btn.textContent;
-        btn.textContent = '✓ Copied!';
-        btn.style.background = 'rgba(63,185,80,.2)';
+        btn.textContent = 'Copied';
+        btn.style.background = 'rgba(82,102,235,.18)';
         btn.style.borderColor = 'rgba(63,185,80,.4)';
         btn.style.color = 'var(--green)';
         setTimeout(() => {
