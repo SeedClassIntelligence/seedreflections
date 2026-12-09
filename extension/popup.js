@@ -5,15 +5,161 @@
   var captured = null;
   var isPaired = false;
   var pollTimer = null;
+  var capturePollTimer = null;
+  var activeCaptureTabId = null;
 
   function setStatus(msg) { $('status').textContent = msg || ''; }
   function setError(msg) { $('error').textContent = msg || ''; }
-  function show(id, on) { $(id).hidden = !on; }
+  function show(id, on) { var el = $(id); if (el) el.hidden = !on; }
   function originPattern(server) { var u = new URL(server); return u.protocol + '//' + u.hostname + '/*'; }
   function store() { return chrome.storage.local; }
 
   function stopPolling() {
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  }
+
+  function stopCapturePolling() {
+    if (capturePollTimer) { clearInterval(capturePollTimer); capturePollTimer = null; }
+  }
+
+  function countRoles(messages) {
+    var user = 0, assistant = 0;
+    for (var i = 0; i < (messages || []).length; i++) {
+      if (messages[i].role === 'user') user++; else assistant++;
+    }
+    return { user: user, assistant: assistant };
+  }
+
+  function renderCaptured(result, extraNotice) {
+    captured = result;
+    var roles = countRoles(result.messages);
+    var label = result.platformLabel || result.platform;
+    var words = result.wordCount != null ? ' · ' + result.wordCount.toLocaleString() + ' words' : '';
+    var roleText = ' (' + roles.user + ' you · ' + roles.assistant + ' ' + label + ')';
+    $('p-title').textContent = result.title;
+    $('p-meta').textContent = result.messages.length + ' messages' + roleText + words;
+    var covEl = $('p-coverage');
+    if (result.captureMode === 'full_thread') {
+      var badge = (result.reachedTop && result.reachedBottom ? '✓ 100% top-to-bottom sweep' : (result.cancelled ? 'Stopped early' : '⚠ Partial sweep'));
+      if (result.extraLoaded > 0) badge += ' (+' + result.extraLoaded + ' recovered)';
+      covEl.textContent = badge;
+      show('p-coverage', true);
+    } else {
+      show('p-coverage', false);
+    }
+    $('p-first').textContent = result.messages[0].text.slice(0, 220);
+    $('p-notice').textContent = extraNotice ? (extraNotice + ' · ' + result.notice) : result.notice;
+    show('send', isPaired);
+    show('preview', true);
+    show('sweep-banner', false);
+    setReadingBusy(false);
+    setStatus(result.captureMode === 'full_thread' ? 'Full thread ready (' + result.messages.length + ' messages).' : 'Snapshot ready.');
+  }
+
+  async function saveLastCapture(result) {
+    try {
+      await store().set({ lastCapture: { result: result, savedAt: Date.now() } });
+    } catch (e) {}
+  }
+
+  async function syncTabCaptureState() {
+    var tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    var tab = tabs && tabs[0];
+    var tabUrl = (tab && tab.url) ? tab.url.split('#')[0].split('?')[0] : '';
+
+    if (tab && tab.id && tab.url && /^https?:\/\//i.test(tab.url)) {
+      try {
+        var check = await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: function () {
+            if (!globalThis.__seedExtract || !globalThis.__seedExtract.getTabCapture) return null;
+            return globalThis.__seedExtract.getTabCapture(window);
+          }
+        });
+        var job = check && check[0] && check[0].result;
+        if (job && job.status === 'running') {
+          activeCaptureTabId = tab.id;
+          setReadingBusy(true);
+          show('preview', false);
+          show('sweep-banner', true);
+          $('sweep-title').textContent = 'Sweeping full thread… (' + (job.count || 0) + ' messages · ' + Number(job.words || 0).toLocaleString() + ' words)';
+          $('sweep-detail').textContent = 'Stay on this tab until capture completes. Progress keeps running even if this popup closes.';
+          startCapturePolling(tab.id);
+          return true;
+        }
+        if (job && job.status === 'done' && job.result && job.result.ok) {
+          await saveLastCapture(job.result);
+          renderCaptured(job.result);
+          try {
+            await chrome.scripting.executeScript({
+              target: { tabId: tab.id },
+              func: function () { if (globalThis.__seedExtract && globalThis.__seedExtract.removeTabBanner) globalThis.__seedExtract.removeTabBanner(document); }
+            });
+          } catch (e) {}
+          return true;
+        }
+      } catch (e) {}
+    }
+
+    // Restore last captured thread from extension storage so clicking off the popup never loses work
+    var saved = await store().get(['lastCapture']);
+    if (saved.lastCapture && saved.lastCapture.result && saved.lastCapture.result.ok) {
+      var ageMs = Date.now() - Number(saved.lastCapture.savedAt || 0);
+      if (ageMs < 6 * 60 * 60 * 1000) {
+        var sameTab = tabUrl && saved.lastCapture.result.url && tabUrl.indexOf(saved.lastCapture.result.url) === 0;
+        renderCaptured(saved.lastCapture.result, sameTab ? '' : 'Restored from your last captured tab');
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function startCapturePolling(tabId) {
+    stopCapturePolling();
+    capturePollTimer = setInterval(async function () {
+      try {
+        var check = await chrome.scripting.executeScript({
+          target: { tabId: tabId },
+          func: function () {
+            if (!globalThis.__seedExtract || !globalThis.__seedExtract.getTabCapture) return null;
+            return globalThis.__seedExtract.getTabCapture(window);
+          }
+        });
+        var job = check && check[0] && check[0].result;
+        if (!job) {
+          stopCapturePolling();
+          show('sweep-banner', false);
+          setReadingBusy(false);
+          return;
+        }
+        if (job.status === 'running') {
+          $('sweep-title').textContent = 'Sweeping full thread… (' + (job.count || 0) + ' messages · ' + Number(job.words || 0).toLocaleString() + ' words)';
+          return;
+        }
+        stopCapturePolling();
+        show('sweep-banner', false);
+        setReadingBusy(false);
+        if (job.status === 'done' && job.result && job.result.ok) {
+          await saveLastCapture(job.result);
+          renderCaptured(job.result);
+          try {
+            await chrome.scripting.executeScript({
+              target: { tabId: tabId },
+              func: function () { if (globalThis.__seedExtract && globalThis.__seedExtract.removeTabBanner) globalThis.__seedExtract.removeTabBanner(document); }
+            });
+          } catch (e) {}
+        } else {
+          setStatus('');
+          setError((job.result && job.result.message) || job.error || 'This page could not be read.');
+          if (job.result && job.result.platform) show('diag-box', true);
+        }
+      } catch (e) {
+        stopCapturePolling();
+        show('sweep-banner', false);
+        setReadingBusy(false);
+        setError('Capture stopped because the tab changed or closed. Stay on the conversation tab until capture finishes.');
+      }
+    }, 450);
   }
 
   async function checkPendingPair(pending) {
@@ -55,6 +201,7 @@
       stopPolling();
       show('pending-pair', false);
       $('paired-to').textContent = 'Connected to ' + saved.server;
+      await syncTabCaptureState();
       return;
     }
     if (saved.pendingPair) {
@@ -68,6 +215,7 @@
     } else {
       show('pending-pair', false);
     }
+    await syncTabCaptureState();
   }
 
   function setReadingBusy(busy) {
@@ -79,7 +227,7 @@
 
   async function readCurrentTab(fullSweep) {
     setError('');
-    setStatus(fullSweep ? 'Walking full thread top-to-bottom to capture lazy-loaded & virtualized messages… keep this popup open.' : 'Reading loaded messages…');
+    setStatus(fullSweep ? 'Walking full thread top-to-bottom… Stay on this tab until capture completes.' : 'Reading loaded messages…');
     show('preview', false);
     show('diag-box', false);
     captured = null;
@@ -87,49 +235,40 @@
     try {
       var tabs = await chrome.tabs.query({ active: true, currentWindow: true });
       var tab = tabs[0]; if (!tab) throw new Error('No active tab.');
+      activeCaptureTabId = tab.id;
       await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['lib/extract.js'] });
-      var run;
       if (fullSweep) {
-        run = await chrome.scripting.executeScript({
+        var started = await chrome.scripting.executeScript({
           target: { tabId: tab.id },
-          func: function () { return globalThis.__seedExtract.collectFullThread(document, location, window); }
+          func: function () { return globalThis.__seedExtract.startTabCapture(document, location, window, true); }
         });
-      } else {
-        run = await chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          func: function () { return globalThis.__seedExtract.extract(document, location); }
-        });
+        var job = started && started[0] && started[0].result;
+        if (!job) throw new Error('Could not start capture on this tab.');
+        show('sweep-banner', true);
+        $('sweep-title').textContent = 'Sweeping full thread… (' + (job.count || 0) + ' messages)';
+        $('sweep-detail').textContent = 'Stay on this tab until capture completes. Progress keeps running even if this popup closes.';
+        startCapturePolling(tab.id);
+        return;
       }
+      var run = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: function () { return globalThis.__seedExtract.extract(document, location); }
+      });
       var result = run && run[0] && run[0].result;
       if (!result || !result.ok) {
         setStatus('');
         setError((result && result.message) || 'This page could not be read.');
         if (result && result.platform) show('diag-box', true);
+        setReadingBusy(false);
         return;
       }
-      captured = result;
-      var words = result.wordCount != null ? ' · ' + result.wordCount.toLocaleString() + ' words' : '';
-      $('p-title').textContent = result.title;
-      $('p-meta').textContent = result.messages.length + ' messages' + words + ' · ' + (result.platformLabel || result.platform);
-      var covEl = $('p-coverage');
-      if (result.captureMode === 'full_thread') {
-        var badge = (result.reachedTop && result.reachedBottom ? '✓ 100% top-to-bottom sweep' : '⚠ Partial sweep');
-        if (result.extraLoaded > 0) badge += ' (+' + result.extraLoaded + ' recovered)';
-        covEl.textContent = badge;
-        show('p-coverage', true);
-      } else {
-        show('p-coverage', false);
-      }
-      $('p-first').textContent = result.messages[0].text.slice(0, 220);
-      $('p-notice').textContent = result.notice;
-      show('send', isPaired);
-      show('preview', true);
-      setStatus(result.captureMode === 'full_thread' ? 'Full thread ready (' + result.messages.length + ' messages).' : 'Snapshot ready.');
+      await saveLastCapture(result);
+      renderCaptured(result);
     } catch (e) {
       setStatus('');
-      setError('This page could not be read. Open a supported conversation (ChatGPT, Claude, Gemini, DeepSeek, Perplexity, or Grok) and try again.');
-    } finally {
       setReadingBusy(false);
+      show('sweep-banner', false);
+      setError('This page could not be read. Open a supported conversation (ChatGPT, Claude, Gemini, DeepSeek, Perplexity, or Grok) and try again.');
     }
   }
 
@@ -246,13 +385,14 @@
     }
   });
 
-  $('diag').addEventListener('click', async function () {
+  async function copyLayoutReport() {
     setError('');
     try {
       var tabs = await chrome.tabs.query({ active: true, currentWindow: true });
       await chrome.scripting.executeScript({ target: { tabId: tabs[0].id }, files: ['lib/extract.js'] });
       var run = await chrome.scripting.executeScript({ target: { tabId: tabs[0].id }, func: function () { return globalThis.__seedExtract.diagnose(document, location); } });
       var reportText = run && run[0] && run[0].result ? String(run[0].result) : '';
+      show('diag-box', true);
       var out = $('diag-output');
       if (out && reportText) {
         out.value = reportText;
@@ -266,7 +406,28 @@
         setStatus('Layout report ready below — press Ctrl+C to copy.');
       }
     } catch (e) { setError('Could not read the page layout. Make sure your AI chat tab is active.'); }
-  });
+  }
+
+  $('diag').addEventListener('click', copyLayoutReport);
+  if ($('preview-diag')) $('preview-diag').addEventListener('click', copyLayoutReport);
+  if ($('stop-sweep')) {
+    $('stop-sweep').addEventListener('click', async function () {
+      try {
+        var tabId = activeCaptureTabId;
+        if (!tabId) {
+          var tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+          tabId = tabs[0] && tabs[0].id;
+        }
+        if (tabId) {
+          await chrome.scripting.executeScript({
+            target: { tabId: tabId },
+            func: function () { if (globalThis.__seedExtract && globalThis.__seedExtract.stopTabCapture) globalThis.__seedExtract.stopTabCapture(window); }
+          });
+          $('sweep-title').textContent = 'Stopping sweep and keeping collected messages…';
+        }
+      } catch (e) {}
+    });
+  }
 
   $('send').addEventListener('click', async function () {
     if (!captured) return;
@@ -274,6 +435,16 @@
     try {
       var saved = await store().get(['server', 'token']);
       var result = await S.send(saved.server, saved.token, captured);
+      await store().remove(['lastCapture']);
+      try {
+        var tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (tabs && tabs[0] && tabs[0].id) {
+          await chrome.scripting.executeScript({
+            target: { tabId: tabs[0].id },
+            func: function () { globalThis.__seedCaptureJob = null; if (globalThis.__seedExtract && globalThis.__seedExtract.removeTabBanner) globalThis.__seedExtract.removeTabBanner(document); }
+          });
+        }
+      } catch (e) {}
       setStatus('Saved ' + (result.message_count || captured.messages.length) + ' messages. Open SeedReflections to review them.');
     } catch (e) { setStatus(''); setError(e.message || 'Could not save.'); }
     button.disabled = false;
@@ -281,7 +452,7 @@
 
   $('disconnect').addEventListener('click', async function () {
     var saved = await store().get(['server']);
-    await store().remove(['server', 'token']);
+    await store().remove(['server', 'token', 'lastCapture']);
     try { if (saved.server) await chrome.permissions.remove({ origins: [originPattern(saved.server)] }); } catch (e) {}
     captured = null; show('preview', false); setStatus('Disconnected.'); await load();
   });

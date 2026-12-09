@@ -36,6 +36,7 @@
     var tag = el.tagName.toUpperCase();
     if (CHROME_TAGS[tag]) return true;
     if (el.getAttribute) {
+      if (el.getAttribute('id') === 'seedreflections-capture-banner') return true;
       if (el.getAttribute('aria-hidden') === 'true') return true;
       var role = (el.getAttribute('role') || '').toLowerCase();
       if (role === 'toolbar' || role === 'menubar' || role === 'tooltip') return true;
@@ -264,7 +265,7 @@
         var tid = (cur.getAttribute('data-testid') || '').toLowerCase();
         if (tid.indexOf('sidebar') !== -1 || tid.indexOf('composer') !== -1 || tid.indexOf('prompt-textarea') !== -1) return true;
         var id = (cur.getAttribute('id') || '').toLowerCase();
-        if (id === 'prompt-textarea' || id.indexOf('composer') !== -1 || id.indexOf('sidebar') !== -1) return true;
+        if (id === 'seedreflections-capture-banner' || id === 'prompt-textarea' || id.indexOf('composer') !== -1 || id.indexOf('sidebar') !== -1) return true;
       }
       cur = cur.parentElement || (cur.getRootNode && cur.getRootNode().host) || null;
     }
@@ -491,13 +492,23 @@
   }
 
   function extractChatGptTurnBody(el) {
-    if (!el || !el.querySelector) return markdownOf(el);
-    var preferred = el.querySelector('[data-message-author-role]')
-      || el.querySelector('.markdown, .prose, [class*="markdown"], [data-message-content]')
-      || el.querySelector('[data-testid="user-message"], [class*="user-message"], .whitespace-pre-wrap');
-    var md = preferred ? markdownOf(preferred) : '';
-    if (md) return md;
-    return markdownOf(el);
+    if (!el || !el.querySelectorAll) return markdownOf(el);
+    // Capture ALL non-nested content blocks inside a turn so multi-part responses
+    // (reasoning summary + main answer + tables/code) are never truncated to the first match.
+    var partNodes = queryAllDeep(el, '[data-message-author-role], .markdown, .prose, [class*="markdown"], [data-message-content], [data-testid="user-message"], [class*="user-message"], .whitespace-pre-wrap');
+    var topParts = [];
+    for (var i = 0; i < partNodes.length; i++) {
+      if (!hasAncestorIn(partNodes[i], partNodes)) topParts.push(partNodes[i]);
+    }
+    var joined = [];
+    for (var j = 0; j < topParts.length; j++) {
+      var pText = markdownOf(topParts[j]);
+      if (pText && joined.indexOf(pText) === -1) joined.push(pText);
+    }
+    var partsMd = clean(joined.join('\n\n'));
+    var fullMd = markdownOf(el).replace(/^(?:#{1,6}\s*)?(?:you|chatgpt|assistant)\s+said:?\s*\n+/i, '').trim();
+    if (fullMd && fullMd.length >= partsMd.length) return fullMd;
+    return partsMd || fullMd;
   }
 
   function findChatGptHeadingTurns(doc) {
@@ -718,6 +729,7 @@
 
   function findScrollContainer(doc, win, firstMsgEl) {
     var cur = firstMsgEl && firstMsgEl.parentElement ? firstMsgEl.parentElement : null;
+    var candidates = [];
     while (cur && cur !== doc.body && cur !== doc.documentElement) {
       var sh = Number(cur.scrollHeight || 0);
       var ch = Number(cur.clientHeight || 0);
@@ -727,10 +739,18 @@
           try { overflowY = (win.getComputedStyle(cur).overflowY || '').toLowerCase(); } catch (e) {}
         }
         if (!overflowY || overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
-          return cur;
+          candidates.push({ el: cur, sh: sh, ch: ch });
         }
       }
       cur = cur.parentElement;
+    }
+    if (candidates.length) {
+      // Prefer viewport-sized outer thread containers over small inner code/card scrollers
+      var minViewportH = Math.min(240, Math.floor(Number((win && win.innerHeight) || 700) * 0.35));
+      var big = candidates.filter(function (c) { return c.ch >= minViewportH; });
+      var pool = big.length ? big : candidates;
+      pool.sort(function (a, b) { return b.sh - a.sh; });
+      return pool[0].el;
     }
     return doc.scrollingElement || doc.documentElement || doc.body;
   }
@@ -785,8 +805,10 @@
     var startedAt = Date.now();
     var quietMs = options.quietMs != null ? options.quietMs : 150;
     var maxWaitMs = options.maxWaitMs != null ? options.maxWaitMs : 700;
-    var maxUpSteps = options.maxUpSteps != null ? options.maxUpSteps : 45;
-    var maxDownSteps = options.maxDownSteps != null ? options.maxDownSteps : 220;
+    var maxUpSteps = options.maxUpSteps != null ? options.maxUpSteps : 60;
+    var maxDownSteps = options.maxDownSteps != null ? options.maxDownSteps : 900;
+    var onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
+    var shouldCancel = typeof options.shouldCancel === 'function' ? options.shouldCancel : function () { return false; };
 
     var initialRaw = READERS[site.platform](doc).filter(function (m) { return m.text; });
     if (!initialRaw.length) {
@@ -799,6 +821,8 @@
     var startScrollTop = Number(container.scrollTop || 0);
     var initialCount = initialRaw.length;
     var collected = snapshotItems(site, doc);
+    var cancelled = false;
+    if (onProgress) onProgress({ phase: 'climbing', count: collected.length, words: wordCountOf(collected), step: 0 });
 
     // Phase 1: Climb UP to the very top so lazy-loaded threads (e.g. Gemini) prepend all older turns.
     var upSteps = 0;
@@ -806,8 +830,10 @@
     var reachedTop = false;
     var prevHeight = Number(container.scrollHeight || 0);
     var prevTopSig = collected.length ? collected[0].sig : '';
+    var prevUpCount = collected.length;
 
     while (upSteps < maxUpSteps) {
+      if (shouldCancel()) { cancelled = true; break; }
       scrollToPos(container, 0, win);
       await waitForSettle(container, win, quietMs, maxWaitMs);
       upSteps++;
@@ -815,8 +841,9 @@
       if (snapUp.length) collected = mergeOrderedSnapshots(collected, snapUp, 'up');
       var newHeight = Number(container.scrollHeight || 0);
       var newTopSig = snapUp.length ? snapUp[0].sig : prevTopSig;
-      var atZero = Number(container.scrollTop || 0) <= 2;
-      if (atZero && newHeight === prevHeight && newTopSig === prevTopSig) {
+      var atZero = Number(container.scrollTop || 0) <= 6;
+      if (onProgress) onProgress({ phase: 'climbing', count: collected.length, words: wordCountOf(collected), step: upSteps });
+      if (atZero && Math.abs(newHeight - prevHeight) <= 24 && newTopSig === prevTopSig && collected.length === prevUpCount) {
         stableTopChecks++;
         if (stableTopChecks >= 2) { reachedTop = true; break; }
       } else {
@@ -824,11 +851,14 @@
       }
       prevHeight = newHeight;
       prevTopSig = newTopSig;
+      prevUpCount = collected.length;
     }
 
     // Phase 2: Sweep TOP -> BOTTOM in overlapping viewport windows so virtualized turns are captured before unmounting.
-    scrollToPos(container, 0, win);
-    await waitForSettle(container, win, quietMs, maxWaitMs);
+    if (!cancelled) {
+      scrollToPos(container, 0, win);
+      await waitForSettle(container, win, quietMs, maxWaitMs);
+    }
     var ordered = snapshotItems(site, doc);
     if (collected.length && ordered.length) {
       ordered = mergeOrderedSnapshots(ordered, collected, 'down');
@@ -839,11 +869,16 @@
     var downSteps = 0;
     var reachedBottom = false;
     var stableBottomChecks = 0;
+    var stallChecks = 0;
     var clientH = Math.max(200, Number(container.clientHeight || (win && win.innerHeight) || 700));
-    var stepPx = Math.max(240, Math.floor(clientH * 0.65));
+    var stepPx = Math.max(240, Math.floor(clientH * 0.72));
     var pos = 0;
+    var prevActualTop = -1;
+    var prevOrderedCount = ordered.length;
+    var prevBottomSig = ordered.length ? ordered[ordered.length - 1].sig : '';
 
-    while (downSteps < maxDownSteps) {
+    while (!cancelled && downSteps < maxDownSteps) {
+      if (shouldCancel()) { cancelled = true; break; }
       var maxScroll = Math.max(0, Number(container.scrollHeight || 0) - clientH);
       if (maxScroll <= 4) { reachedBottom = true; break; }
       pos = Math.min(maxScroll, pos + stepPx);
@@ -852,14 +887,29 @@
       downSteps++;
       var snapDown = snapshotItems(site, doc);
       if (snapDown.length) ordered = mergeOrderedSnapshots(ordered, snapDown, 'down');
+      if (onProgress) onProgress({ phase: 'sweeping', count: ordered.length, words: wordCountOf(ordered), step: downSteps });
 
       var updatedMax = Math.max(0, Number(container.scrollHeight || 0) - clientH);
-      if (pos >= updatedMax - 2) {
+      var actualTop = Number(container.scrollTop || 0);
+      var curBottomSig = ordered.length ? ordered[ordered.length - 1].sig : prevBottomSig;
+      if (pos >= updatedMax - 12 || actualTop >= updatedMax - 12) {
         stableBottomChecks++;
         if (stableBottomChecks >= 2) { reachedBottom = true; break; }
       } else {
         stableBottomChecks = 0;
       }
+      if (Math.abs(actualTop - prevActualTop) <= 2 && ordered.length === prevOrderedCount && curBottomSig === prevBottomSig && downSteps >= 4) {
+        stallChecks++;
+        if (stallChecks >= 4) {
+          if (actualTop >= updatedMax - Math.max(80, clientH * 0.25)) reachedBottom = true;
+          break;
+        }
+      } else {
+        stallChecks = 0;
+      }
+      prevActualTop = actualTop;
+      prevOrderedCount = ordered.length;
+      prevBottomSig = curBottomSig;
     }
 
     // Restore the user's original scroll position cleanly
@@ -867,9 +917,11 @@
 
     var extraLoaded = Math.max(0, ordered.length - initialCount);
     var durationMs = Date.now() - startedAt;
-    var coverageLabel = (reachedTop && reachedBottom)
-      ? 'Full-thread coverage verified (top to bottom)'
-      : 'Partial scroll sweep reached step limit — re-run from the remaining section if needed';
+    var coverageLabel = cancelled
+      ? 'Stopped early by user — ' + ordered.length + ' messages collected so far'
+      : (reachedTop && reachedBottom)
+        ? 'Full-thread coverage verified (top to bottom)'
+        : 'Partial scroll sweep reached step limit — re-run from the remaining section if needed';
     if (extraLoaded > 0) {
       coverageLabel += ' · +' + extraLoaded + ' lazy/virtualized message' + (extraLoaded === 1 ? '' : 's') + ' recovered';
     }
@@ -880,8 +932,11 @@
       extraLoaded: extraLoaded,
       reachedTop: reachedTop,
       reachedBottom: reachedBottom,
+      cancelled: cancelled,
       upSteps: upSteps,
       downSteps: downSteps,
+      scrollHeight: Number(container.scrollHeight || 0),
+      clientHeight: clientH,
       durationMs: durationMs,
       notice: coverageLabel
     });
@@ -971,7 +1026,7 @@
     }
     var pathShape = String((loc && loc.pathname) || '').replace(/[0-9a-f]{8,}|[0-9a-zA-Z_-]{16,}/g, '<id>');
     var report = {
-      version: '0.5.1',
+      version: '0.5.2',
       host: loc.hostname,
       pathShape: pathShape,
       supported: !!siteFor(loc.hostname),
@@ -990,7 +1045,179 @@
     return JSON.stringify(report, null, 2);
   }
 
-  var api = { extract: extract, collectFullThread: collectFullThread, mergeOrderedSnapshots: mergeOrderedSnapshots, toMarkdown: toMarkdown, safeFilename: safeFilename, siteFor: siteFor, diagnose: diagnose };
+  function removeTabBanner(doc) {
+    try {
+      var el = doc && doc.getElementById && doc.getElementById('seedreflections-capture-banner');
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+    } catch (e) {}
+  }
+
+  function renderTabBanner(doc, win, state) {
+    if (!doc || !doc.body || typeof doc.createElement !== 'function') return;
+    var box = doc.getElementById('seedreflections-capture-banner');
+    if (!box) {
+      box = doc.createElement('div');
+      box.id = 'seedreflections-capture-banner';
+      box.setAttribute('role', 'status');
+      box.setAttribute('aria-live', 'polite');
+      box.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483647;max-width:350px;background:#0e141b;color:#f0f6fc;border:1.5px solid #16794b;border-radius:12px;padding:12px 14px;box-shadow:0 12px 32px rgba(0,0,0,.45);font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Inter,sans-serif;font-size:12.5px;line-height:1.45';
+      doc.body.appendChild(box);
+    }
+    while (box.firstChild) box.removeChild(box.firstChild);
+
+    var head = doc.createElement('div');
+    head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:700;margin-bottom:4px';
+    var title = doc.createElement('span');
+    title.style.color = state.status === 'error' ? '#f87171' : '#3fb950';
+    if (state.status === 'running') {
+      title.textContent = 'SeedReflections Capture · Sweeping thread…';
+    } else if (state.status === 'done') {
+      title.textContent = '✓ SeedReflections Capture ready';
+    } else {
+      title.textContent = 'SeedReflections Capture';
+    }
+    head.appendChild(title);
+
+    var closeBtn = doc.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.textContent = state.status === 'running' ? 'Stop' : '×';
+    closeBtn.style.cssText = 'background:#1c2530;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer';
+    closeBtn.onclick = function () {
+      if (state.status === 'running' && win && win.__seedCaptureJob) {
+        win.__seedCaptureJob.cancelled = true;
+        closeBtn.disabled = true;
+        closeBtn.textContent = 'Stopping…';
+      } else {
+        removeTabBanner(doc);
+      }
+    };
+    head.appendChild(closeBtn);
+    box.appendChild(head);
+
+    var line = doc.createElement('div');
+    line.style.color = '#d0d7de';
+    if (state.status === 'running') {
+      var stats = state.count > 0
+        ? state.count + ' messages · ' + Number(state.words || 0).toLocaleString() + ' words'
+        : 'Scanning conversation…';
+      line.textContent = stats + ' — Stay on this tab until capture completes.';
+    } else if (state.status === 'done' && state.result && state.result.ok) {
+      var r = state.result;
+      line.textContent = 'Captured ' + r.messages.length + ' messages (' + Number(r.wordCount || 0).toLocaleString() + ' words). Click the SeedReflections toolbar icon to Save or Download.';
+    } else {
+      line.textContent = state.error || (state.result && state.result.message) || 'Capture finished.';
+    }
+    box.appendChild(line);
+  }
+
+  function snapshotJob(job) {
+    if (!job) return null;
+    return {
+      status: job.status,
+      url: job.url,
+      phase: job.phase,
+      count: job.count,
+      words: job.words,
+      step: job.step,
+      result: job.status === 'done' ? job.result : null,
+      error: job.error || null,
+      startedAt: job.startedAt,
+      finishedAt: job.finishedAt || null
+    };
+  }
+
+  function startTabCapture(doc, loc, win, fullSweep) {
+    var curUrl = (loc && loc.origin ? loc.origin : '') + (loc && loc.pathname ? loc.pathname : '');
+    if (win && win.__seedCaptureJob && win.__seedCaptureJob.status === 'running' && win.__seedCaptureJob.url === curUrl) {
+      return snapshotJob(win.__seedCaptureJob);
+    }
+    var job = {
+      status: 'running',
+      url: curUrl,
+      fullSweep: !!fullSweep,
+      phase: 'starting',
+      count: 0,
+      words: 0,
+      step: 0,
+      cancelled: false,
+      result: null,
+      error: null,
+      startedAt: Date.now(),
+      finishedAt: null
+    };
+    if (win) win.__seedCaptureJob = job;
+    if (fullSweep) renderTabBanner(doc, win, job);
+
+    var runner = fullSweep
+      ? collectFullThread(doc, loc, win, {
+          shouldCancel: function () { return !!job.cancelled; },
+          onProgress: function (p) {
+            job.phase = p.phase || job.phase;
+            job.count = p.count || 0;
+            job.words = p.words || 0;
+            job.step = p.step || 0;
+            renderTabBanner(doc, win, job);
+          }
+        })
+      : Promise.resolve().then(function () { return extract(doc, loc); });
+
+    runner.then(function (res) {
+      job.result = res;
+      job.status = 'done';
+      job.finishedAt = Date.now();
+      if (res && res.ok) {
+        job.count = res.messages.length;
+        job.words = res.wordCount || 0;
+      }
+      if (fullSweep) {
+        renderTabBanner(doc, win, job);
+        if (win && win.setTimeout) {
+          win.setTimeout(function () {
+            if (win.__seedCaptureJob === job) removeTabBanner(doc);
+          }, 30000);
+        }
+      }
+    }).catch(function (err) {
+      job.status = 'error';
+      job.error = (err && err.message) || 'Capture failed.';
+      job.finishedAt = Date.now();
+      if (fullSweep) {
+        renderTabBanner(doc, win, job);
+        if (win && win.setTimeout) {
+          win.setTimeout(function () {
+            if (win.__seedCaptureJob === job) removeTabBanner(doc);
+          }, 10000);
+        }
+      }
+    });
+
+    return snapshotJob(job);
+  }
+
+  function getTabCapture(win) {
+    return snapshotJob(win && win.__seedCaptureJob);
+  }
+
+  function stopTabCapture(win) {
+    if (win && win.__seedCaptureJob && win.__seedCaptureJob.status === 'running') {
+      win.__seedCaptureJob.cancelled = true;
+    }
+    return snapshotJob(win && win.__seedCaptureJob);
+  }
+
+  var api = {
+    extract: extract,
+    collectFullThread: collectFullThread,
+    startTabCapture: startTabCapture,
+    getTabCapture: getTabCapture,
+    stopTabCapture: stopTabCapture,
+    removeTabBanner: removeTabBanner,
+    mergeOrderedSnapshots: mergeOrderedSnapshots,
+    toMarkdown: toMarkdown,
+    safeFilename: safeFilename,
+    siteFor: siteFor,
+    diagnose: diagnose
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof globalThis !== 'undefined') globalThis.__seedExtract = api;
 })();

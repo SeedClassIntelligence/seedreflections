@@ -196,7 +196,32 @@ if (!r2.ok || r2.messages.length !== 2 || !r2.messages[1].text.includes('Ontolog
   process.exit(1);
 }
 
-console.log('OK', r1.messages.length, r2.messages.length);
+// Case 3: Multi-part assistant turn (reasoning summary + main markdown body) MUST keep BOTH parts, not truncate to first .markdown
+const multiTurn = makeEl('article', { 'data-testid': 'conversation-turn-2', 'data-turn': 'assistant' }, [
+  makeEl('h6', { class: 'sr-only' }, [], 'ChatGPT said:'),
+  makeEl('div', { class: 'markdown' }, [makeEl('p', {}, [], 'Thought for 4 seconds about MIKH.')]),
+  makeEl('div', { class: 'markdown' }, [
+    makeEl('h3', {}, [], 'Foundational intellectual directive'),
+    makeEl('p', {}, [], 'Examine every intellectual resource beyond its surface presentation.')
+  ])
+]);
+const root3 = makeEl('div', {}, [multiTurn]);
+const doc3 = { title: 'MIKH - ChatGPT', querySelectorAll: sel => root3.querySelectorAll(sel) };
+const r3 = E.extract(doc3, { hostname: 'chatgpt.com', origin: 'https://chatgpt.com', pathname: '/c/6aaf4c35-9348-83e8-ad82-5c1c5b7265fe' });
+if (!r3.ok || r3.messages.length !== 1 || !r3.messages[0].text.includes('Foundational intellectual directive') || !r3.messages[0].text.includes('Examine every intellectual resource')) {
+  console.error('CASE 3 FAILED:', JSON.stringify(r3));
+  process.exit(1);
+}
+
+// Case 4: startTabCapture / getTabCapture exposes tab-persistent job state
+const fakeWin = { setTimeout: () => {} };
+const job = E.startTabCapture(doc3, { hostname: 'chatgpt.com', origin: 'https://chatgpt.com', pathname: '/c/6aaf4c35-9348-83e8-ad82-5c1c5b7265fe' }, fakeWin, false);
+if (!job || job.status !== 'running' || !E.getTabCapture(fakeWin)) {
+  console.error('CASE 4 FAILED:', JSON.stringify(job));
+  process.exit(1);
+}
+
+console.log('OK', r1.messages.length, r2.messages.length, r3.messages[0].text.length);
 """
         done = subprocess.run([node, "-e", script], cwd=str(ROOT), capture_output=True, text=True, timeout=30)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
