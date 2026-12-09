@@ -167,9 +167,17 @@ def create_app(
 
         # Strict CORS + security headers matching Caddy / S1 contract.
         origin = (request.headers.get("origin") or "").strip().rstrip("/")
+        ext_allowed_paths = {
+            "/api/v2/integrations/import",
+            "/api/v2/integrations/ping",
+            "/api/v2/integrations/clipper-pair/start",
+            "/api/v2/integrations/clipper-pair/poll",
+        }
         if runtime.mode == "local":
             if origin:
                 resp.headers["Access-Control-Allow-Origin"] = origin
+        elif origin.startswith(("chrome-extension://", "moz-extension://")) and request.url.path in ext_allowed_paths:
+            resp.headers["Access-Control-Allow-Origin"] = origin
         elif runtime.public_origin:
             resp.headers["Access-Control-Allow-Origin"] = runtime.public_origin
         resp.headers["Vary"] = "Origin"

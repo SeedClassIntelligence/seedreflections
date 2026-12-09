@@ -4,6 +4,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var captured = null;
   var isPaired = false;
+  var pollTimer = null;
 
   function setStatus(msg) { $('status').textContent = msg || ''; }
   function setError(msg) { $('error').textContent = msg || ''; }
@@ -11,13 +12,62 @@
   function originPattern(server) { var u = new URL(server); return u.protocol + '//' + u.hostname + '/*'; }
   function store() { return chrome.storage.local; }
 
+  function stopPolling() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  }
+
+  async function checkPendingPair(pending) {
+    if (!pending || !pending.code || !pending.poll_secret || !pending.server) return false;
+    if (pending.expires_at && Date.now() > pending.expires_at) {
+      await store().remove(['pendingPair']);
+      show('pending-pair', false);
+      stopPolling();
+      return false;
+    }
+    try {
+      var res = await S.pollPair(pending.server, pending.code, pending.poll_secret);
+      if (res && res.status === 'approved' && res.token) {
+        stopPolling();
+        await store().set({ server: pending.server, token: res.token });
+        await store().remove(['pendingPair']);
+        show('pending-pair', false);
+        setStatus('Connected to ' + pending.server + '!');
+        await load();
+        return true;
+      }
+    } catch (e) {
+      if (String(e.message || '').toLowerCase().indexOf('expired') !== -1 || String(e.message || '').toLowerCase().indexOf('invalid') !== -1) {
+        stopPolling();
+        await store().remove(['pendingPair']);
+        show('pending-pair', false);
+      }
+    }
+    return false;
+  }
+
   async function load() {
-    var saved = await store().get(['server', 'token']);
+    var saved = await store().get(['server', 'token', 'pendingPair']);
     isPaired = !!(saved.server && saved.token);
     show('pair', !isPaired);
     show('capture', isPaired);
     show('send', isPaired);
-    if (isPaired) $('paired-to').textContent = 'Connected to ' + saved.server;
+    if (isPaired) {
+      stopPolling();
+      show('pending-pair', false);
+      $('paired-to').textContent = 'Connected to ' + saved.server;
+      return;
+    }
+    if (saved.pendingPair) {
+      var done = await checkPendingPair(saved.pendingPair);
+      if (!done && saved.pendingPair.code) {
+        $('pair-code-display').textContent = saved.pendingPair.code;
+        show('pending-pair', true);
+        stopPolling();
+        pollTimer = setInterval(function () { checkPendingPair(saved.pendingPair); }, 2500);
+      }
+    } else {
+      show('pending-pair', false);
+    }
   }
 
   function setReadingBusy(busy) {
@@ -82,6 +132,55 @@
       setReadingBusy(false);
     }
   }
+
+  $('quick-connect').addEventListener('click', async function () {
+    setError(''); setStatus('Starting 1-click browser pairing…');
+    var server;
+    try { server = S.normalizeServer(($('server') && $('server').value) || 'https://seedreflections.com'); } catch (e) { setError(e.message); return; }
+    var host = new URL(server).hostname;
+    if (host !== 'seedreflections.com' && host !== 'localhost' && host !== '127.0.0.1') {
+      setError('Use https://seedreflections.com (hosted) or http://127.0.0.1:8476 (Private Local).');
+      return;
+    }
+    try {
+      var granted = await chrome.permissions.request({ origins: [originPattern(server)] });
+      if (!granted) { setStatus(''); setError('Chrome permission to reach ' + server + ' was not granted.'); return; }
+      var started = await S.startPair(server);
+      var pending = {
+        server: server,
+        code: started.code,
+        poll_secret: started.poll_secret,
+        approve_url: started.approve_url,
+        expires_at: Date.now() + ((started.expires_in || 600) * 1000)
+      };
+      await store().set({ pendingPair: pending });
+      $('pair-code-display').textContent = pending.code;
+      show('pending-pair', true);
+      setStatus('Approve code ' + pending.code + ' in the SeedReflections tab that just opened.');
+      stopPolling();
+      pollTimer = setInterval(function () { checkPendingPair(pending); }, 2500);
+      if (chrome.tabs && chrome.tabs.create) {
+        chrome.tabs.create({ url: pending.approve_url });
+      }
+    } catch (e) {
+      setStatus('');
+      setError(e.message || 'Could not start 1-click pairing.');
+    }
+  });
+
+  $('open-approve-tab').addEventListener('click', async function () {
+    var saved = await store().get(['pendingPair']);
+    if (saved.pendingPair && saved.pendingPair.approve_url && chrome.tabs && chrome.tabs.create) {
+      chrome.tabs.create({ url: saved.pendingPair.approve_url });
+    }
+  });
+
+  $('cancel-pair').addEventListener('click', async function () {
+    stopPolling();
+    await store().remove(['pendingPair']);
+    show('pending-pair', false);
+    setStatus('Pairing cancelled.');
+  });
 
   $('pair-form').addEventListener('submit', async function (event) {
     event.preventDefault(); setError(''); setStatus('');

@@ -9245,9 +9245,79 @@ document.addEventListener('DOMContentLoaded', async function() {
   loadAccountSettings();
   loadTeamSettings();
   acceptPendingTeamInvitation();
+  checkPendingClipperApproval();
 });
+
+function checkPendingClipperApproval() {
+  var params = new URLSearchParams(window.location.search || '');
+  var code = (params.get('approve_clipper') || '').trim().toUpperCase();
+  if (!code || !/^SEED-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code)) return;
+  var existing = document.getElementById('clipper-approve-overlay');
+  if (existing) existing.remove();
+  var overlay = document.createElement('div');
+  overlay.id = 'clipper-approve-overlay';
+  overlay.className = 'modal-overlay active';
+  overlay.style.zIndex = '9999';
+  overlay.innerHTML =
+    '<div class="modal" style="max-width:440px">' +
+      '<div style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#16794b;margin-bottom:6px">Browser Extension Approval</div>' +
+      '<h2 style="margin-bottom:8px">Connect SeedReflections Capture?</h2>' +
+      '<p style="font-size:13.5px;color:var(--text-muted);line-height:1.6;margin-bottom:14px">Approve this browser so you can save previewed AI conversations directly into your workspace with one click—no API key copy-paste needed. You can revoke access anytime under Tools.</p>' +
+      '<div style="padding:12px 14px;border-radius:10px;border:1px solid var(--border);background:var(--surface2,#f8fafc);text-align:center;margin-bottom:16px">' +
+        '<div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px">Pairing Code</div>' +
+        '<div style="font-family:JetBrains Mono,monospace;font-size:20px;font-weight:700;letter-spacing:.08em;color:var(--text)">' + escHtml(code) + '</div>' +
+      '</div>' +
+      '<div id="clipper-approve-msg" style="font-size:12.5px;margin-bottom:12px;display:none"></div>' +
+      '<div class="modal-actions">' +
+        '<button type="button" class="btn btn-ghost" id="clipper-approve-cancel">Cancel</button>' +
+        '<button type="button" class="btn btn-primary" id="clipper-approve-confirm">Approve Browser</button>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(overlay);
+  function cleanUrl() {
+    try {
+      var u = new URL(window.location.href);
+      u.searchParams.delete('approve_clipper');
+      window.history.replaceState({}, '', u.pathname + (u.search || '') + (u.hash || ''));
+    } catch (e) {}
+  }
+  document.getElementById('clipper-approve-cancel').onclick = function() {
+    cleanUrl();
+    overlay.remove();
+  };
+  document.getElementById('clipper-approve-confirm').onclick = async function() {
+    var btn = document.getElementById('clipper-approve-confirm');
+    var msg = document.getElementById('clipper-approve-msg');
+    btn.disabled = true;
+    btn.textContent = 'Approving…';
+    msg.style.display = 'none';
+    try {
+      var resp = await productFetch('/integrations/clipper-pair/approve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: code })
+      });
+      var data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || data.error || 'Could not approve pairing code.');
+      cleanUrl();
+      msg.style.display = 'block';
+      msg.style.color = '#16794b';
+      msg.textContent = 'Browser connected! Return to your AI chat tab and click SeedReflections Capture—no token paste needed.';
+      btn.textContent = 'Done';
+      btn.disabled = false;
+      btn.onclick = function() { overlay.remove(); };
+      if (typeof showToast === 'function') showToast('Browser extension approved and connected.');
+    } catch (err) {
+      msg.style.display = 'block';
+      msg.style.color = '#c23030';
+      msg.textContent = (err && err.message) || 'Approval failed.';
+      btn.disabled = false;
+      btn.textContent = 'Approve Browser';
+    }
+  };
+}
 </script>
-<script src="assets/prompt-engine.js?v=20261209-02"></script>
+<script src="assets/prompt-engine.js?v=20261209-03"></script>
 <script src="assets/a11y.js"></script>
 <script src="assets/dialogs.js"></script>
 </body>

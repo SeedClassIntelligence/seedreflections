@@ -113,6 +113,11 @@ def is_local_request_allowed(request: Request, mode: str) -> bool:
         "/api/v2/integrations/ping",
     } and bool(_extract_bearer(request)):
         return True
+    if origin.startswith(("chrome-extension://", "moz-extension://")) and request.url.path in {
+        "/api/v2/integrations/clipper-pair/start",
+        "/api/v2/integrations/clipper-pair/poll",
+    }:
+        return True
     return False
 
 

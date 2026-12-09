@@ -398,13 +398,77 @@
     return res.concat(incoming);
   }
 
+  function inferChatGptTurnRole(el, idx) {
+    if (!el || !el.getAttribute) return idx % 2 === 0 ? 'user' : 'assistant';
+    var explicit = (el.getAttribute('data-message-author-role') || el.getAttribute('data-turn') || '').toLowerCase();
+    if (explicit === 'user' || explicit === 'human') return 'user';
+    if (explicit === 'assistant' || explicit === 'model') return 'assistant';
+    if (el.querySelector) {
+      var roleChild = el.querySelector('[data-message-author-role]');
+      if (roleChild) {
+        var r = (roleChild.getAttribute('data-message-author-role') || '').toLowerCase();
+        if (r === 'user' || r === 'assistant') return r;
+      }
+      // ChatGPT renders accessible screen-reader headings ("You said:" / "ChatGPT said:") on each turn
+      var headings = el.querySelectorAll('h5, h6, [class*="sr-only"]');
+      for (var i = 0; i < headings.length; i++) {
+        var ht = clean(headings[i].textContent || '').toLowerCase();
+        if (/^you said\b/.test(ht)) return 'user';
+        if (/^(chatgpt|assistant) said\b/.test(ht)) return 'assistant';
+      }
+      if (el.querySelector('[data-testid="user-message"], .user-message-bubble-color')) return 'user';
+      if (el.querySelector('.markdown, .prose, .agent-turn, [data-testid*="assistant"]')) return 'assistant';
+    }
+    var cls = typeof el.className === 'string' ? el.className : '';
+    if (/user/i.test(cls)) return 'user';
+    if (/assistant|agent/i.test(cls)) return 'assistant';
+    return idx % 2 === 0 ? 'user' : 'assistant';
+  }
+
+  function extractChatGptTurnBody(el) {
+    if (!el || !el.querySelector) return markdownOf(el);
+    var preferred = el.querySelector('[data-message-author-role]')
+      || el.querySelector('.markdown, .prose')
+      || el.querySelector('[data-testid="user-message"], .whitespace-pre-wrap');
+    var md = preferred ? markdownOf(preferred) : '';
+    if (md) return md;
+    return markdownOf(el);
+  }
+
   // Each reader returns [{role, text, domId}] in page order.
   var READERS = {
     chatgpt: function (doc) {
       var out = [];
+      // Tier 1: Classic ChatGPT attribute selector
       doc.querySelectorAll('[data-message-author-role]').forEach(function (el) {
         var role = el.getAttribute('data-message-author-role');
         if (role === 'user' || role === 'assistant') out.push({ role: role, text: markdownOf(el), domId: readDomId(el), _el: el });
+      });
+      if (out.length) return out;
+
+      // Tier 2: Newer ChatGPT conversation-turn / data-turn containers
+      var turns = doc.querySelectorAll('article[data-testid^="conversation-turn-"], [data-testid^="conversation-turn-"], [data-turn="user"], [data-turn="assistant"]');
+      if (!turns.length) {
+        // Tier 3: Semantic <main> <article> turn blocks
+        turns = doc.querySelectorAll('main article');
+      }
+      if (turns.length) {
+        turns.forEach(function (el, idx) {
+          if (el.parentElement && el.parentElement.closest('article[data-testid^="conversation-turn-"], main article')) return;
+          var text = extractChatGptTurnBody(el);
+          if (!text) return;
+          out.push({ role: inferChatGptTurnRole(el, idx), text: text, domId: readDomId(el), _el: el });
+        });
+        if (out.length) return out;
+      }
+
+      // Tier 4: Resilient fallback for markdown/prose/message-id blocks inside <main>
+      var blocks = doc.querySelectorAll('main [data-message-id], main .markdown, main .prose, [data-testid="user-message"]');
+      blocks.forEach(function (el, idx) {
+        if (el.parentElement && el.parentElement.closest('main [data-message-id], main .markdown, main .prose')) return;
+        var text = markdownOf(el);
+        if (!text) return;
+        out.push({ role: inferChatGptTurnRole(el, idx), text: text, domId: readDomId(el), _el: el });
       });
       return out;
     },
@@ -705,7 +769,8 @@
         .map(function (k) { return k + ' x' + counts[k]; });
     }
     var all = Array.prototype.slice.call(doc.querySelectorAll('*'));
-    var probes = ['[data-message-author-role]', '[data-testid="user-message"]', '.font-claude-response', '.font-claude-message',
+    var probes = ['[data-message-author-role]', '[data-testid^="conversation-turn-"]', '[data-turn]', 'main article', 'main .markdown', 'main .prose',
+      '[data-testid="user-message"]', '.font-claude-response', '.font-claude-message',
       '[data-testid="assistant-message"]', 'user-query', 'model-response', 'message-content', '.ds-markdown', '[data-testid="answer-content"]'];
     var report = {
       host: loc.hostname, supported: !!siteFor(loc.hostname),

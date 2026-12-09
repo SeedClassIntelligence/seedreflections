@@ -15,12 +15,25 @@
         <p class="local-label">Capture this AI chat as clean Markdown right now (no account needed)</p>
         <button id="read-local" class="primary" type="button">Capture thread as Markdown</button>
       </div>
-      <p class="lead">Optional: connect your SeedReflections account to save threads directly to your archive. Open <strong>Tools → Browser Clipper</strong> in SeedReflections for a token.</p>
-      <form id="pair-form">
-        <label>SeedReflections address<input id="server" type="url" value="https://seedreflections.com" placeholder="https://seedreflections.com" autocomplete="off" required></label>
-        <label>Connection token<input id="token" type="password" placeholder="sr_live_…" autocomplete="off" required></label>
-        <button type="submit" class="secondary">Connect account</button>
-      </form>
+      <div style="margin-bottom:10px">
+        <p class="lead" style="margin-bottom:8px">Optional: connect your SeedReflections account in one click (no API token copy-paste).</p>
+        <button id="quick-connect" class="secondary" type="button" style="width:100%">Connect to SeedReflections (1 click)</button>
+        <div id="pending-pair" hidden style="margin-top:8px;padding:8px 10px;border:1px solid #2b3544;border-radius:8px;font-size:12px">
+          <div>Waiting for browser approval · Code: <strong id="pair-code-display"></strong></div>
+          <div style="display:flex;gap:8px;margin-top:6px">
+            <button id="open-approve-tab" class="link" type="button" style="margin:0">Open approval page</button>
+            <button id="cancel-pair" class="link" type="button" style="margin:0">Cancel</button>
+          </div>
+        </div>
+      </div>
+      <details id="manual-pair">
+        <summary style="cursor:pointer;font-size:12px;opacity:.8;margin-bottom:8px">Manual token or Private Local server</summary>
+        <form id="pair-form">
+          <label>SeedReflections address<input id="server" type="url" value="https://seedreflections.com" placeholder="https://seedreflections.com" autocomplete="off" required></label>
+          <label>Connection token<input id="token" type="password" placeholder="sr_live_…" autocomplete="off" required></label>
+          <button type="submit" class="secondary">Connect with token</button>
+        </form>
+      </details>
       <p class="fine">Requests permission only for seedreflections.com or your local 127.0.0.1 server. Your token stays in this browser.</p>
     </section>
 

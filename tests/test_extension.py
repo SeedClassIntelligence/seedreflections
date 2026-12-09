@@ -53,6 +53,122 @@ class ExtensionTests(unittest.TestCase):
             self.assertNotIn("eval(", src)
             self.assertNotIn("new Function(", src)
 
+    def test_readers_handle_late_2026_chatgpt_turn_dom_without_author_role_attr(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node.js not available")
+        script = r"""
+const E = require('./extension/lib/extract.js');
+function makeEl(tag, attrs, children, text) {
+  const el = {
+    nodeType: 1, tagName: tag.toUpperCase(),
+    className: attrs.class || '',
+    _attrs: attrs, childNodes: [], children: [], parentElement: null,
+    getAttribute(k) { return this._attrs[k] ?? null; },
+    matches(sel) {
+      return sel.split(',').map(s => s.trim()).some(s => {
+        if (s === 'main article') return this.tagName === 'ARTICLE' && this.parentElement && this.parentElement.tagName === 'MAIN';
+        if (s.startsWith('article[data-testid^="conversation-turn-"]')) return this.tagName === 'ARTICLE' && String(this._attrs['data-testid'] || '').startsWith('conversation-turn-');
+        if (s.startsWith('[data-testid^="conversation-turn-"]')) return String(this._attrs['data-testid'] || '').startsWith('conversation-turn-');
+        if (s === '[data-turn="user"]') return this._attrs['data-turn'] === 'user';
+        if (s === '[data-turn="assistant"]') return this._attrs['data-turn'] === 'assistant';
+        if (s === '.markdown') return this.className.includes('markdown');
+        if (s === '.prose') return this.className.includes('prose');
+        if (s === '[data-testid="user-message"]') return this._attrs['data-testid'] === 'user-message';
+        if (s === 'h5') return this.tagName === 'H5';
+        if (s === 'h6') return this.tagName === 'H6';
+        if (s.includes('sr-only')) return this.className.includes('sr-only');
+        return false;
+      });
+    },
+    closest(sel) { let c = this; while (c) { if (c.matches(sel)) return c; c = c.parentElement; } return null; },
+    querySelectorAll(sel) {
+      const out = [];
+      (function walk(n) {
+        for (const ch of n.children || []) { if (ch.matches && ch.matches(sel)) out.push(ch); walk(ch); }
+      })(this);
+      return out;
+    },
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+    get textContent() { return this.childNodes.map(c => c.nodeType === 3 ? c.nodeValue : c.textContent).join(''); }
+  };
+  if (text) el.childNodes.push({ nodeType: 3, nodeValue: text });
+  for (const ch of children || []) { ch.parentElement = el; el.children.push(ch); el.childNodes.push(ch); }
+  return el;
+}
+const turn1 = makeEl('article', { 'data-testid': 'conversation-turn-1', 'data-turn': 'user' }, [
+  makeEl('h5', { class: 'sr-only' }, [], 'You said:'),
+  makeEl('div', { class: 'whitespace-pre-wrap' }, [], 'Explain MIKH intellectual examination lenses.')
+]);
+const turn2 = makeEl('article', { 'data-testid': 'conversation-turn-2', 'data-turn': 'assistant' }, [
+  makeEl('h6', { class: 'sr-only' }, [], 'ChatGPT said:'),
+  makeEl('div', { class: 'markdown prose' }, [
+    makeEl('h2', {}, [], '08.2 Intellectual examination lenses'),
+    makeEl('p', {}, [], 'Each lens must contain an actual investigative operation.')
+  ])
+]);
+const main = makeEl('main', {}, [turn1, turn2]);
+const doc = { title: 'MIKH - ChatGPT', querySelectorAll: sel => main.querySelectorAll(sel) };
+const res = E.extract(doc, { hostname: 'chatgpt.com', origin: 'https://chatgpt.com', pathname: '/c/6aaf4c35-9348-83e8-ad82-5c1c5b7265fe' });
+if (!res.ok || res.messages.length !== 2 || res.messages[0].role !== 'user' || res.messages[1].role !== 'assistant' || !res.messages[1].text.includes('08.2 Intellectual examination lenses')) {
+  console.error('FAILED:', JSON.stringify(res));
+  process.exit(1);
+}
+console.log('OK', res.messages.length);
+"""
+        done = subprocess.run([node, "-e", script], cwd=str(ROOT), capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_one_click_clipper_pair_flow_is_single_use_and_auth_gated(self):
+        import tempfile
+        from unittest.mock import patch
+        from fastapi.testclient import TestClient
+        import clipper_pair_store
+        import archive_store
+        import auth_store
+        from scia_api.app import create_app
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            with (
+                patch.object(clipper_pair_store, "DB_PATH", root / "pair.db"),
+                patch.object(archive_store, "DB_PATH", root / "archive.db"),
+                patch.object(auth_store, "DB_PATH", root / "archive.db"),
+            ):
+                app = create_app(mode="local", data_dir=root / "data")
+                with TestClient(app) as client:
+                    started = client.post("/api/v2/integrations/clipper-pair/start", headers={"Origin": EXT})
+                    self.assertEqual(started.status_code, 200)
+                    data = started.json()
+                    self.assertTrue(data["code"].startswith("SEED-"))
+                    self.assertIn("approve_clipper=" + data["code"], data["approve_url"])
+
+                    # Still pending before user approves
+                    p1 = client.post("/api/v2/integrations/clipper-pair/poll", json={"code": data["code"], "poll_secret": data["poll_secret"]})
+                    self.assertEqual(p1.status_code, 200)
+                    self.assertEqual(p1.json()["status"], "pending")
+
+                    # Wrong poll_secret is rejected
+                    bad = client.post("/api/v2/integrations/clipper-pair/poll", json={"code": data["code"], "poll_secret": "cpoll_wrong_secret_123456"})
+                    self.assertEqual(bad.status_code, 400)
+
+                    # Approve inside authenticated session
+                    appr = client.post("/api/v2/integrations/clipper-pair/approve", json={"code": data["code"]})
+                    self.assertEqual(appr.status_code, 200)
+                    self.assertTrue(appr.json()["approved"])
+
+                    # First poll delivers token ONCE
+                    p2 = client.post("/api/v2/integrations/clipper-pair/poll", json={"code": data["code"], "poll_secret": data["poll_secret"]})
+                    self.assertEqual(p2.status_code, 200)
+                    self.assertEqual(p2.json()["status"], "approved")
+                    self.assertTrue(p2.json()["token"].startswith("sr_live_"))
+
+                    # Second poll NEVER returns token again
+                    p3 = client.post("/api/v2/integrations/clipper-pair/poll", json={"code": data["code"], "poll_secret": data["poll_secret"]})
+                    self.assertEqual(p3.status_code, 200)
+                    self.assertEqual(p3.json()["status"], "consumed")
+                    self.assertNotIn("token", p3.json())
+
     def test_local_server_lets_the_extension_deliver_with_a_token_and_nothing_else(self):
         runtime = UnifiedRuntime("local")
         try:

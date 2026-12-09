@@ -37,10 +37,21 @@
     return data;
   }
 
+  async function postPublic(server, path, body, fetchImpl) {
+    var response = await (fetchImpl || fetch)(normalizeServer(server) + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {})
+    });
+    var data = {}; try { data = await response.json(); } catch (e) {}
+    if (!response.ok) throw new Error(data.detail || data.error || 'The server answered with an error (' + response.status + ').');
+    return data;
+  }
+
   var api = {
     normalizeServer: normalizeServer, buildPayload: buildPayload,
     ping: function (s, t, f) { return post(s, t, '/api/v2/integrations/ping', {}, f); },
-    send: function (s, t, captured, f) { return post(s, t, '/api/v2/integrations/import', buildPayload(captured), f); }
+    send: function (s, t, captured, f) { return post(s, t, '/api/v2/integrations/import', buildPayload(captured), f); },
+    startPair: function (s, f) { return postPublic(s, '/api/v2/integrations/clipper-pair/start', {}, f); },
+    pollPair: function (s, code, pollSecret, f) { return postPublic(s, '/api/v2/integrations/clipper-pair/poll', { code: code, poll_secret: pollSecret }, f); }
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof globalThis !== 'undefined') globalThis.__seedSend = api;

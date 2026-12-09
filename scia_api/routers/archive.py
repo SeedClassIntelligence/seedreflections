@@ -11,10 +11,12 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
+from pydantic import BaseModel, Field
 
 import archive_store
+import clipper_pair_store
 import tenant_archive_store
 from scia_api import archive_bridge, readable_export
 from scia_api.deps import AppRuntime, SessionContext, get_runtime, require_authenticated, require_editor
@@ -474,3 +476,59 @@ def download_browser_clipper_extension():
             "Cache-Control": "no-cache",
         },
     )
+
+
+class ClipperPairApproveBody(BaseModel):
+    code: str = Field(..., min_length=6, max_length=32)
+    name: str = Field(default="SeedReflections Capture (Browser)", max_length=80)
+
+
+class ClipperPairPollBody(BaseModel):
+    code: str = Field(..., min_length=6, max_length=32)
+    poll_secret: str = Field(..., min_length=12, max_length=200)
+
+
+@router.post("/integrations/clipper-pair/start")
+def start_clipper_pair(request: Request, runtime: AppRuntime = Depends(get_runtime)):
+    """Start a 10-minute 1-click Browser Clipper pairing flow (zero manual token copy-paste)."""
+    if runtime.public_origin:
+        origin = runtime.public_origin.rstrip("/")
+    else:
+        scheme = request.url.scheme or "http"
+        host = request.headers.get("host") or "127.0.0.1:8476"
+        origin = f"{scheme}://{host}"
+    return clipper_pair_store.start_pair(origin)
+
+
+@router.post("/integrations/clipper-pair/approve")
+def approve_clipper_pair(
+    body: ClipperPairApproveBody,
+    session: SessionContext = Depends(require_editor),
+):
+    """Approve a pending Browser Clipper pairing code inside the user's signed-in SeedReflections session."""
+    import server as legacy_server
+
+    try:
+        created = legacy_server.create_api_integration(
+            session.workspace_id,
+            body.name,
+            "browser_extension",
+        )
+        res = clipper_pair_store.approve_pair(
+            body.code,
+            session.workspace_id,
+            created["token"],
+            integration_id=str(created.get("id") or ""),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return {"approved": True, "code": res["code"], "integration_id": res["integration_id"]}
+
+
+@router.post("/integrations/clipper-pair/poll")
+def poll_clipper_pair(body: ClipperPairPollBody):
+    """Single-use poll for the Browser Clipper extension to collect its approved token automatically."""
+    result = clipper_pair_store.poll_pair(body.code, body.poll_secret)
+    if result["status"] in {"invalid", "expired"}:
+        raise HTTPException(status_code=410 if result["status"] == "expired" else 400, detail="Pairing session is invalid or expired.")
+    return result
