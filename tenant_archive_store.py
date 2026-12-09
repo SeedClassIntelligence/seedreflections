@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from archive_store import DB_PATH, _messages, _now, _platform, _source_id, _timestamp, iter_json_array
+from scia_store.title_clean import clean_conversation_title
 from workspace_store import load_workspace, save_workspace, save_workspace_in_transaction
 
 
@@ -95,12 +96,13 @@ def import_json(workspace_id, content, filename="export.json"):
             if not isinstance(raw, dict):
                 continue
             source_id = _source_id(raw, index)
-            title = str(raw.get("title") or raw.get("name") or raw.get("subject") or f"Conversation {index+1}")
+            raw_title = str(raw.get("title") or raw.get("name") or raw.get("subject") or "")
             messages = _messages(raw, source_id)
             existing = db.execute("SELECT id FROM tenant_conversations WHERE workspace_id=? AND platform=? AND source_id=?",
                                   (workspace_id, platform, source_id)).fetchone()
             conversation_id = existing["id"] if existing else uuid.uuid4().hex
             snippet = " ".join(next((m["content"] for m in messages if m["role"].lower() in {"user","human","customer"}), "").split())[:240]
+            title = clean_conversation_title(raw_title, messages=messages, snippet=snippet, platform=platform, fallback_index=index + 1)
             values = (import_id, title, snippet, _timestamp(raw.get("create_time") or raw.get("created_at")),
                       _timestamp(raw.get("update_time") or raw.get("updated_at")), len(messages),
                       json.dumps(raw, ensure_ascii=False, sort_keys=True), conversation_id, workspace_id)
@@ -583,11 +585,12 @@ def import_json_path(workspace_id, path, filename="export.json"):
         for index,raw in enumerate(itertools.chain([first],iterator)):
             if not isinstance(raw,dict): continue
             source_id=_source_id(raw, index)
-            title=str(raw.get("title") or raw.get("name") or raw.get("subject") or f"Conversation {index+1}")
+            raw_title=str(raw.get("title") or raw.get("name") or raw.get("subject") or "")
             messages=_messages(raw,source_id); existing=db.execute(
                 "SELECT id FROM tenant_conversations WHERE workspace_id=? AND platform=? AND source_id=?",(workspace_id,platform,source_id)).fetchone()
             conversation_id=existing["id"] if existing else uuid.uuid4().hex
             snippet=" ".join(next((m["content"] for m in messages if m["role"].lower() in {"user","human","customer"}),"").split())[:240]
+            title=clean_conversation_title(raw_title, messages=messages, snippet=snippet, platform=platform, fallback_index=index + 1)
             created=_timestamp(raw.get("create_time") or raw.get("created_at")); updated=_timestamp(raw.get("update_time") or raw.get("updated_at")); raw_json=json.dumps(raw,ensure_ascii=False,sort_keys=True)
             if existing:
                 db.execute("DELETE FROM tenant_messages WHERE workspace_id=? AND conversation_id=?",(workspace_id,conversation_id))

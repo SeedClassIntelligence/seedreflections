@@ -240,37 +240,65 @@ def clean_noisy_titles(runtime: AppRuntime, workspace_id: str) -> dict[str, int]
     if not runtime.legacy_data_bridge:
         return {"scanned": scanned, "updated": updated}
 
-    try:
-        conn = (
-            archive_store._connect()
-            if workspace_id == "local"
-            else tenant_archive_store._connect(workspace_id)
-        )
-        with conn:
-            rows = conn.execute("SELECT id, title, snippet, platform FROM conversations").fetchall()
-            for idx, row in enumerate(rows, 1):
-                scanned += 1
-                old_title = str(row["title"] or "")
-                if not is_noisy_title(old_title):
-                    continue
-                mrows = conn.execute(
-                    "SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY ordinal ASC LIMIT 6",
-                    (row["id"],),
+    if workspace_id == "local":
+        try:
+            with archive_store._connect() as conn:
+                rows = conn.execute("SELECT id, title, snippet, platform FROM conversations").fetchall()
+                for idx, row in enumerate(rows, 1):
+                    scanned += 1
+                    old_title = str(row["title"] or "")
+                    if not is_noisy_title(old_title):
+                        continue
+                    mrows = conn.execute(
+                        "SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY ordinal ASC LIMIT 6",
+                        (row["id"],),
+                    ).fetchall()
+                    msgs = [{"role": m["role"], "content": m["content"]} for m in mrows]
+                    new_title = clean_conversation_title(
+                        old_title,
+                        messages=msgs,
+                        snippet=str(row["snippet"] or ""),
+                        platform=str(row["platform"] or ""),
+                        fallback_index=idx,
+                    )
+                    if new_title and new_title != old_title:
+                        conn.execute("UPDATE conversations SET title = ? WHERE id = ?", (new_title, row["id"]))
+                        updated += 1
+        except Exception:
+            pass
+    else:
+        try:
+            tenant_archive_store.initialize()
+            with tenant_archive_store._connect() as conn:
+                rows = conn.execute(
+                    "SELECT id, title, snippet, platform FROM tenant_conversations WHERE workspace_id = ?",
+                    (workspace_id,),
                 ).fetchall()
-                msgs = [{"role": m["role"], "content": m["content"]} for m in mrows]
-                new_title = clean_conversation_title(
-                    old_title,
-                    messages=msgs,
-                    snippet=str(row["snippet"] or ""),
-                    platform=str(row["platform"] or ""),
-                    fallback_index=idx,
-                )
-                if new_title and new_title != old_title:
-                    conn.execute("UPDATE conversations SET title = ? WHERE id = ?", (new_title, row["id"]))
-                    updated += 1
-        conn.close()
-    except Exception:
-        pass
+                for idx, row in enumerate(rows, 1):
+                    scanned += 1
+                    old_title = str(row["title"] or "")
+                    if not is_noisy_title(old_title):
+                        continue
+                    mrows = conn.execute(
+                        "SELECT role, content FROM tenant_messages WHERE workspace_id = ? AND conversation_id = ? ORDER BY ordinal ASC LIMIT 6",
+                        (workspace_id, row["id"]),
+                    ).fetchall()
+                    msgs = [{"role": m["role"], "content": m["content"]} for m in mrows]
+                    new_title = clean_conversation_title(
+                        old_title,
+                        messages=msgs,
+                        snippet=str(row["snippet"] or ""),
+                        platform=str(row["platform"] or ""),
+                        fallback_index=idx,
+                    )
+                    if new_title and new_title != old_title:
+                        conn.execute(
+                            "UPDATE tenant_conversations SET title = ? WHERE id = ? AND workspace_id = ?",
+                            (new_title, row["id"], workspace_id),
+                        )
+                        updated += 1
+        except Exception:
+            pass
     return {"scanned": scanned, "updated": updated}
 
 

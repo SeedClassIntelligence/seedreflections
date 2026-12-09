@@ -61,7 +61,8 @@ def clean_conversation_titles(
 ):
     """Retroactively normalize boilerplate or clipped conversation titles in the caller's workspace."""
     stats = archive_bridge.clean_noisy_titles(runtime, session.workspace_id)
-    return {"cleaned": True, **stats}
+    updated = int(stats.get("updated", 0))
+    return {"ok": True, "cleaned": updated, "updated": updated, "scanned": int(stats.get("scanned", 0))}
 
 
 def _stream_and_cleanup_file(path: Path, chunk_size: int = 256 * 1024):
