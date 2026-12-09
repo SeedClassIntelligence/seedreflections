@@ -593,7 +593,12 @@ class ModelGatewayV2:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None,
     ) -> Iterator[GatewayEvent]:
-        url, headers, payload = build_provider_request(route, messages, tools, stream=True)
+        try:
+            url, headers, payload = build_provider_request(route, messages, tools, stream=True)
+        except ModelCallError:
+            raise
+        except Exception as exc:
+            raise ModelCallError(f"Could not prepare model request: {exc}", charge_unknown=False) from None
         provider = (route.provider or "ollama").lower()
         prompt_tokens = 0
         completion_tokens = 0

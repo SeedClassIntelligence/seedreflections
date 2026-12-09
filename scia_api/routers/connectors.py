@@ -7,6 +7,8 @@ from pydantic import BaseModel, Field
 import connector_store
 from scia_api.deps import AppRuntime, SessionContext, get_runtime, require_authenticated, require_editor
 from scia_api.legacy_bridge import proxy_to_legacy
+from scia_connectors import live_tools
+from scia_connectors.providers import GitHubConnector
 
 router = APIRouter(prefix="/api/v2/connectors", tags=["connectors"])
 
@@ -18,6 +20,10 @@ class AuthorizeBody(BaseModel):
 class CallbackBody(BaseModel):
     state: str = Field(..., min_length=10, max_length=200)
     code: str = Field(..., min_length=1, max_length=500)
+
+
+class GitHubTokenBody(BaseModel):
+    token: str = Field(..., min_length=10, max_length=300)
 
 
 def _get_connector(runtime: AppRuntime, provider_id: str):
@@ -102,6 +108,107 @@ def finish_connector_callback(
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from None
     return {"connector": capability.to_dict()}
+
+
+@router.post("/github/token")
+def connect_github_personal_token(
+    body: GitHubTokenBody,
+    session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    conn = _get_connector(runtime, "github")
+    if not isinstance(conn, GitHubConnector):
+        raise HTTPException(status_code=501, detail="GitHub Personal Access Token login is unavailable.")
+    try:
+        capability = conn.connect_personal_token(
+            runtime.oauth_state_store,
+            session.workspace_id,
+            body.token,
+            deployment_mode=runtime.mode,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+    return {"connector": capability.to_dict()}
+
+
+@router.get("/github/repos")
+def get_github_repos(
+    query: str = "",
+    limit: int = 20,
+    session: SessionContext = Depends(require_authenticated),
+):
+    result = live_tools.github_list_repos(session.workspace_id, query=query, limit=limit)
+    if result.get("error"):
+        raise HTTPException(status_code=400, detail=result["error"])
+    return result
+
+
+@router.get("/github/file")
+def get_github_file(
+    repo: str,
+    path: str = "",
+    ref: str = "",
+    session: SessionContext = Depends(require_authenticated),
+):
+    result = live_tools.github_read_file(session.workspace_id, repo=repo, path=path, ref=ref)
+    if result.get("error"):
+        raise HTTPException(status_code=400, detail=result["error"])
+    return result
+
+
+@router.get("/github/issues")
+def get_github_issues(
+    repo: str,
+    state: str = "open",
+    limit: int = 20,
+    session: SessionContext = Depends(require_authenticated),
+):
+    result = live_tools.github_list_issues(session.workspace_id, repo=repo, state=state, limit=limit)
+    if result.get("error"):
+        raise HTTPException(status_code=400, detail=result["error"])
+    return result
+
+
+@router.get("/google_calendar/events")
+def get_google_calendar_events(
+    days_back: int = 7,
+    days_ahead: int = 14,
+    query: str = "",
+    limit: int = 25,
+    session: SessionContext = Depends(require_authenticated),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    result = live_tools.calendar_list_events(
+        session.workspace_id,
+        days_back=days_back,
+        days_ahead=days_ahead,
+        query=query,
+        limit=limit,
+        deployment_mode=runtime.mode,
+    )
+    if result.get("error"):
+        raise HTTPException(status_code=400, detail=result["error"])
+    return result
+
+
+@router.get("/google_drive/files")
+def get_google_drive_files(
+    query: str = "",
+    limit: int = 20,
+    session: SessionContext = Depends(require_authenticated),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    result = live_tools.drive_search_files(
+        session.workspace_id,
+        query=query,
+        limit=limit,
+        deployment_mode=runtime.mode,
+    )
+    if result.get("error"):
+        raise HTTPException(status_code=400, detail=result["error"])
+    return result
 
 
 @router.post("/{provider_id}/disconnect")

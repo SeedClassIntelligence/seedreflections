@@ -3123,30 +3123,32 @@ body {
         
         <div class="plan-selection">
           <div class="plan-tier-card" id="plan-tier-free" onclick="selectBillingPlan('free')">
-            <h4 aria-level="3">Free Plan</h4>
+            <h4 aria-level="3">Private Local</h4>
             <div class="plan-tier-price">$0</div>
             <ul class="plan-tier-features">
-              <li>✓ 50 reflections / mo</li>
-              <li>✓ 20 seeds capacity</li>
-              <li>✓ Local storage</li>
+              <li>✓ Runs locally with Ollama</li>
+              <li>✓ Archive stays on your computer</li>
+              <li>✓ Full export &amp; SeedBridge sync</li>
             </ul>
           </div>
           
           <div class="plan-tier-card" id="plan-tier-pro" onclick="selectBillingPlan('pro')">
             <h4 aria-level="3">Pro Tier</h4>
-            <div class="plan-tier-price">$9<span style="font-size:12px;font-weight:400">/mo</span></div>
+            <div class="plan-tier-price">$19<span style="font-size:12px;font-weight:400">/mo</span></div>
             <ul class="plan-tier-features">
-              <li>✓ 250 reflections / mo</li>
-              <li>✓ Unlimited accepted ideas</li>
+              <li>✓ Managed OpenRouter ZDR models</li>
+              <li>✓ Hosted Workspace &amp; Projects</li>
+              <li>✓ Live Tools &amp; SeedCoder Companion</li>
             </ul>
           </div>
           
           <div class="plan-tier-card" id="plan-tier-master" onclick="selectBillingPlan('master')">
             <h4 aria-level="3">Master Tier</h4>
-            <div class="plan-tier-price">$20<span style="font-size:12px;font-weight:400">/mo</span></div>
+            <div class="plan-tier-price">$49<span style="font-size:12px;font-weight:400">/mo</span></div>
             <ul class="plan-tier-features">
-              <li>✓ Unlimited reflections</li>
-              <li>✓ Unlimited accepted ideas</li>
+              <li>✓ Higher managed frontier allowance</li>
+              <li>✓ Unlimited workspaces &amp; projects</li>
+              <li>✓ Priority support &amp; team invites</li>
             </ul>
           </div>
         </div>
@@ -9096,13 +9098,13 @@ async function mountAgentWorkspaceIfAvailable() {
       var link = document.createElement('link');
       link.id = 'seed-agent-workspace-css';
       link.rel = 'stylesheet';
-      link.href = '/assets/agent-workspace.css?v=20261209-08';
+      link.href = '/assets/agent-workspace.css?v=20261209-09';
       document.head.appendChild(link);
     }
     await new Promise(function(resolve, reject) {
       if (window.SeedAgentWorkspace) { resolve(); return; }
       var script = document.createElement('script');
-      script.src = '/assets/agent-workspace.js?v=20261209-08';
+      script.src = '/assets/agent-workspace.js?v=20261209-09';
       script.onload = resolve;
       script.onerror = reject;
       document.body.appendChild(script);

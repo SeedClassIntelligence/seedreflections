@@ -5,11 +5,17 @@ from scia_connectors.base import (
     OAuthStateStore,
     pkce_challenge,
 )
-from scia_connectors.providers import GitHubConnector, GoogleDriveConnector, default_connectors
+from scia_connectors.providers import (
+    GitHubConnector,
+    GoogleCalendarConnector,
+    GoogleDriveConnector,
+    default_connectors,
+)
 
 __all__ = [
     "ConnectorCapability",
     "GitHubConnector",
+    "GoogleCalendarConnector",
     "GoogleDriveConnector",
     "OAuthConnector",
     "OAuthStateStore",

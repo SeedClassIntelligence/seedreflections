@@ -650,6 +650,19 @@ export const AgentWorkspace: React.FC<{
   const [workspaceTools, setWorkspaceTools] = useState<
     Array<{ id: string; name: string; description?: string; status?: string; connected?: boolean; configured?: boolean }>
   >([]);
+  const [liveConnectors, setLiveConnectors] = useState<
+    Array<{
+      provider_id: string;
+      display_name: string;
+      status: string;
+      detail: string;
+      auth_method?: string;
+      connected_at?: string | null;
+    }>
+  >([]);
+  const [githubPatInput, setGithubPatInput] = useState("");
+  const [connectorBusyId, setConnectorBusyId] = useState<string | null>(null);
+  const [connectorNotice, setConnectorNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   // Archive sources, suggested seeds, live Library search & inline import banner
   const [archiveSources, setArchiveSources] = useState<AttachedConversation[]>([]);
@@ -1977,12 +1990,21 @@ export const AgentWorkspace: React.FC<{
     }
   };
 
-  const openInlineToolsModal = async () => {
-    setToolsModalOpen(true);
+  const loadInlineToolsData = async () => {
     setToolsLoading(true);
     setToolsError(null);
     try {
-      const [mcpRes, toolsRes, intRes] = await Promise.allSettled([
+      const [connRes, mcpRes, toolsRes, intRes] = await Promise.allSettled([
+        apiJson<{
+          connectors?: Array<{
+            provider_id: string;
+            display_name: string;
+            status: string;
+            detail: string;
+            auth_method?: string;
+            connected_at?: string | null;
+          }>;
+        }>("/api/v2/connectors"),
         apiJson<{
           servers?: Array<{
             id: string;
@@ -1998,6 +2020,11 @@ export const AgentWorkspace: React.FC<{
         apiJson<{ tools?: Array<{ id?: string; tool_id?: string; name?: string; title?: string; description?: string; summary?: string; status?: string; connected?: boolean; configured?: boolean }> }>("/api/v2/tools"),
         apiJson<{ integrations?: Array<{ id?: string; name?: string; provider?: string; active?: boolean }> }>("/api/v2/integrations"),
       ]);
+      if (connRes.status === "fulfilled" && Array.isArray(connRes.value.connectors)) {
+        setLiveConnectors(connRes.value.connectors);
+      } else {
+        setLiveConnectors([]);
+      }
       const items: Array<{ id: string; name: string; description?: string; status?: string; connected?: boolean; configured?: boolean }> = [];
       if (mcpRes.status === "fulfilled" && Array.isArray(mcpRes.value.servers)) {
         for (const srv of mcpRes.value.servers) {
@@ -2051,6 +2078,99 @@ export const AgentWorkspace: React.FC<{
       setToolsLoading(false);
     }
   };
+
+  const openInlineToolsModal = async () => {
+    setToolsModalOpen(true);
+    setConnectorNotice(null);
+    await loadInlineToolsData();
+  };
+
+  const connectGitHubWithPat = async () => {
+    const token = githubPatInput.trim();
+    if (!token) return;
+    setConnectorBusyId("github");
+    setConnectorNotice(null);
+    try {
+      const res = await apiJson<{ connector?: { detail?: string } }>("/api/v2/connectors/github/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token }),
+      });
+      setGithubPatInput("");
+      setConnectorNotice({ kind: "ok", text: res.connector?.detail || "GitHub connected (read-only tools active)." });
+      await loadInlineToolsData();
+    } catch (err) {
+      setConnectorNotice({ kind: "err", text: (err as Error).message || "Could not connect GitHub token." });
+    } finally {
+      setConnectorBusyId(null);
+    }
+  };
+
+  const startOAuthConnector = async (providerId: string) => {
+    setConnectorBusyId(providerId);
+    setConnectorNotice(null);
+    try {
+      const redirectUri = `${window.location.origin}${window.location.pathname}?sr_oauth_provider=${encodeURIComponent(providerId)}`;
+      const res = await apiJson<{ authorize_url?: string }>(`/api/v2/connectors/${encodeURIComponent(providerId)}/authorize`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ redirect_uri: redirectUri }),
+      });
+      if (!res.authorize_url) throw new Error("Authorization URL was not returned.");
+      window.location.href = res.authorize_url;
+    } catch (err) {
+      setConnectorNotice({ kind: "err", text: (err as Error).message || "Could not start OAuth authorization." });
+      setConnectorBusyId(null);
+    }
+  };
+
+  const disconnectLiveConnector = async (providerId: string) => {
+    setConnectorBusyId(providerId);
+    setConnectorNotice(null);
+    try {
+      await apiJson(`/api/v2/connectors/${encodeURIComponent(providerId)}/disconnect`, { method: "POST" });
+      setConnectorNotice({ kind: "ok", text: "Connector disconnected and credentials removed." });
+      await loadInlineToolsData();
+    } catch (err) {
+      setConnectorNotice({ kind: "err", text: (err as Error).message || "Could not disconnect connector." });
+    } finally {
+      setConnectorBusyId(null);
+    }
+  };
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const providerId = params.get("sr_oauth_provider");
+    const code = params.get("code");
+    const state = params.get("state");
+    if (!providerId || !code || !state) return;
+    const cleanUrl = `${window.location.pathname}${window.location.hash || ""}`;
+    window.history.replaceState({}, "", cleanUrl);
+    void (async () => {
+      try {
+        const res = await apiJson<{ connector?: { display_name?: string; detail?: string } }>(
+          `/api/v2/connectors/${encodeURIComponent(providerId)}/callback`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ state, code }),
+          }
+        );
+        setToolsModalOpen(true);
+        setConnectorNotice({
+          kind: "ok",
+          text: res.connector?.detail || `${res.connector?.display_name || providerId} connected.`,
+        });
+        await loadInlineToolsData();
+      } catch (err) {
+        setToolsModalOpen(true);
+        setConnectorNotice({
+          kind: "err",
+          text: (err as Error).message || "OAuth sign-in could not be completed.",
+        });
+      }
+    })();
+  }, []);
 
   const sendMessage = async (overridePrompt?: string, skipCloudDisclosure: boolean = false) => {
     const text = (overridePrompt ?? prompt).trim();
@@ -5537,64 +5657,188 @@ export const AgentWorkspace: React.FC<{
               </button>
             </div>
             <p style={{ fontSize: 12.5, color: "var(--aw-text-muted)", margin: "0 0 12px" }}>
-              Connect external services and MCP tools once, then use them directly inside your Workspace with source attribution and approval gates.
+              Connect read-only external tools and MCP servers once, then let your Workspace partner inspect live repositories, calendars, and Drive files with full source attribution.
             </p>
+            {connectorNotice && (
+              <div
+                style={{
+                  fontSize: 12.5,
+                  padding: "8px 10px",
+                  borderRadius: 8,
+                  marginBottom: 10,
+                  border: `1px solid ${connectorNotice.kind === "ok" ? "rgba(22, 121, 75, 0.3)" : "rgba(220, 38, 38, 0.3)"}`,
+                  background: connectorNotice.kind === "ok" ? "rgba(22, 121, 75, 0.08)" : "rgba(220, 38, 38, 0.08)",
+                  color: connectorNotice.kind === "ok" ? "var(--aw-green, #16794b)" : "var(--aw-danger, #dc2626)",
+                }}
+              >
+                {connectorNotice.text}
+              </div>
+            )}
             {toolsLoading ? (
               <div style={{ padding: "16px 0", fontSize: 13, color: "var(--aw-text-muted)" }}>Loading tools…</div>
             ) : toolsError ? (
-              <div style={{ padding: "10px 0", fontSize: 13, color: "var(--aw-danger, #f87171)" }}>{toolsError}</div>
-            ) : workspaceTools.length === 0 ? (
-              <div style={{ padding: "12px 0", fontSize: 13, color: "var(--aw-text-muted)" }}>
-                No external tools connected yet. Open Tools to configure Google Drive, API connections, or MCP integrations.
-              </div>
+              <div style={{ padding: "10px 0", fontSize: 13, color: "var(--aw-danger, #dc2626)" }}>{toolsError}</div>
             ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 280, overflowY: "auto", marginBottom: 14 }}>
-                {workspaceTools.map((tool) => {
-                  const isConnected = Boolean(tool.connected || tool.status === "connected");
-                  const statusLabel =
-                    tool.status && tool.status.startsWith("MCP")
-                      ? tool.status
-                      : isConnected
-                        ? "Connected"
-                        : tool.configured === false
-                          ? "Needs setup"
-                          : tool.status || "Available";
-                  return (
-                    <div
-                      key={tool.id}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 10,
-                        padding: "10px 12px",
-                        borderRadius: 10,
-                        border: "1px solid var(--aw-border)",
-                        background: "var(--aw-surface-2, rgba(255,255,255,0.03))",
-                      }}
-                    >
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 13.5, fontWeight: 600 }}>{tool.name}</div>
-                        {tool.description && (
-                          <div style={{ fontSize: 12, color: "var(--aw-text-muted)", marginTop: 2 }}>{tool.description}</div>
-                        )}
-                      </div>
-                      <span
-                        style={{
-                          fontSize: 11.5,
-                          fontWeight: 600,
-                          padding: "3px 8px",
-                          borderRadius: 999,
-                          whiteSpace: "nowrap",
-                          border: "1px solid var(--aw-border)",
-                          color: isConnected ? "#3fb950" : "var(--aw-text-muted)",
-                        }}
-                      >
-                        {statusLabel}
-                      </span>
+              <div style={{ display: "flex", flexDirection: "column", gap: 10, maxHeight: 360, overflowY: "auto", marginBottom: 14 }}>
+                {liveConnectors.length > 0 && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--aw-text-muted)" }}>
+                      Live Read-Only Tools
                     </div>
-                  );
-                })}
+                    {liveConnectors.map((conn) => {
+                      const isConnected = conn.status === "connected";
+                      const isAuthReady = conn.status === "authorization_required";
+                      const isBusy = connectorBusyId === conn.provider_id;
+                      const isGitHub = conn.provider_id === "github";
+                      return (
+                        <div
+                          key={conn.provider_id}
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 8,
+                            padding: "10px 12px",
+                            borderRadius: 10,
+                            border: "1px solid var(--aw-border)",
+                            background: "var(--aw-surface-2, #f8fafc)",
+                          }}
+                        >
+                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontSize: 13.5, fontWeight: 600 }}>{conn.display_name}</div>
+                              <div style={{ fontSize: 12, color: "var(--aw-text-muted)", marginTop: 2 }}>{conn.detail}</div>
+                            </div>
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                              <span
+                                style={{
+                                  fontSize: 11.5,
+                                  fontWeight: 600,
+                                  padding: "3px 8px",
+                                  borderRadius: 999,
+                                  whiteSpace: "nowrap",
+                                  border: `1px solid ${isConnected ? "rgba(22, 121, 75, 0.35)" : "var(--aw-border)"}`,
+                                  background: isConnected ? "rgba(22, 121, 75, 0.08)" : "transparent",
+                                  color: isConnected ? "var(--aw-green, #16794b)" : "var(--aw-text-muted)",
+                                }}
+                              >
+                                {isConnected ? "Connected" : isAuthReady ? "Ready" : isGitHub ? "PAT ready" : "OAuth setup"}
+                              </span>
+                              {isConnected ? (
+                                <button
+                                  type="button"
+                                  className="aw-btn-ghost"
+                                  disabled={isBusy}
+                                  style={{ fontSize: 11.5, padding: "4px 8px" }}
+                                  onClick={() => void disconnectLiveConnector(conn.provider_id)}
+                                >
+                                  {isBusy ? "Removing…" : "Disconnect"}
+                                </button>
+                              ) : isAuthReady ? (
+                                <button
+                                  type="button"
+                                  className="aw-btn-primary"
+                                  disabled={isBusy}
+                                  style={{ fontSize: 11.5, padding: "4px 10px" }}
+                                  onClick={() => void startOAuthConnector(conn.provider_id)}
+                                >
+                                  {isBusy ? "Opening…" : "Authorize"}
+                                </button>
+                              ) : null}
+                            </div>
+                          </div>
+                          {isGitHub && !isConnected && (
+                            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                              <input
+                                type="password"
+                                autoComplete="off"
+                                value={githubPatInput}
+                                onChange={(e) => setGithubPatInput(e.target.value)}
+                                placeholder="Paste read-only GitHub PAT (ghp_… or github_pat_…)"
+                                style={{
+                                  flex: 1,
+                                  minWidth: 0,
+                                  fontSize: 12,
+                                  padding: "6px 9px",
+                                  borderRadius: 8,
+                                  border: "1px solid var(--aw-border)",
+                                  background: "var(--aw-surface, #ffffff)",
+                                  color: "var(--aw-text)",
+                                }}
+                              />
+                              <button
+                                type="button"
+                                className="aw-btn-primary"
+                                disabled={isBusy || githubPatInput.trim().length < 10}
+                                style={{ fontSize: 12, padding: "6px 10px", whiteSpace: "nowrap" }}
+                                onClick={() => void connectGitHubWithPat()}
+                              >
+                                {isBusy ? "Verifying…" : "Connect"}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {workspaceTools.length > 0 && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--aw-text-muted)" }}>
+                      MCP &amp; Workspace Integrations
+                    </div>
+                    {workspaceTools.map((tool) => {
+                      const isConnected = Boolean(tool.connected || tool.status === "connected");
+                      const statusLabel =
+                        tool.status && tool.status.startsWith("MCP")
+                          ? tool.status
+                          : isConnected
+                            ? "Connected"
+                            : tool.configured === false
+                              ? "Needs setup"
+                              : tool.status || "Available";
+                      return (
+                        <div
+                          key={tool.id}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 10,
+                            padding: "10px 12px",
+                            borderRadius: 10,
+                            border: "1px solid var(--aw-border)",
+                            background: "var(--aw-surface-2, rgba(255,255,255,0.03))",
+                          }}
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: 13.5, fontWeight: 600 }}>{tool.name}</div>
+                            {tool.description && (
+                              <div style={{ fontSize: 12, color: "var(--aw-text-muted)", marginTop: 2 }}>{tool.description}</div>
+                            )}
+                          </div>
+                          <span
+                            style={{
+                              fontSize: 11.5,
+                              fontWeight: 600,
+                              padding: "3px 8px",
+                              borderRadius: 999,
+                              whiteSpace: "nowrap",
+                              border: "1px solid var(--aw-border)",
+                              color: isConnected ? "var(--aw-green, #16794b)" : "var(--aw-text-muted)",
+                            }}
+                          >
+                            {statusLabel}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {liveConnectors.length === 0 && workspaceTools.length === 0 && (
+                  <div style={{ padding: "12px 0", fontSize: 13, color: "var(--aw-text-muted)" }}>
+                    No external tools connected yet. Open Tools to configure GitHub, Google Drive, Google Calendar, or MCP integrations.
+                  </div>
+                )}
               </div>
             )}
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
