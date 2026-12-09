@@ -67,7 +67,7 @@ def start_pair(public_origin: str) -> dict:
     return {
         "code": code,
         "poll_secret": poll_secret,
-        "approve_url": f"{origin}/consumer-dashboard.html?approve_clipper={code}",
+        "approve_url": f"{origin}/consumer?approve_clipper={code}",
         "expires_in": PAIR_TTL_SECONDS,
     }
 

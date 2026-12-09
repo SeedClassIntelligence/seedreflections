@@ -1118,6 +1118,16 @@
 
 <script src="js/platform.js"></script>
 <script>
+// If a browser pairing approval link ever lands on the marketing home page, forward immediately to /consumer
+(function() {
+  try {
+    var cp = new URLSearchParams(window.location.search || '').get('approve_clipper');
+    if (cp && /^SEED-[A-Z0-9]{4}-[A-Z0-9]{4}$/i.test(cp.trim())) {
+      window.location.replace('/consumer?approve_clipper=' + encodeURIComponent(cp.trim().toUpperCase()));
+    }
+  } catch (e) {}
+})();
+
 // Interactive Hero Stage switcher
 window.showStage = function(key, btn) {
   document.querySelectorAll('.stage-panel').forEach(function(p) {

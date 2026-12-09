@@ -199,11 +199,76 @@
 
   function serializeChildren(el, ctx) {
     var out = '';
+    if (el && el.shadowRoot && el.shadowRoot.childNodes && el.shadowRoot.childNodes.length) {
+      var sNodes = el.shadowRoot.childNodes;
+      for (var s = 0; s < sNodes.length; s++) {
+        out += serializeNode(sNodes[s], ctx || {});
+      }
+      if (out.trim()) return out;
+    }
     var nodes = el.childNodes || [];
     for (var i = 0; i < nodes.length; i++) {
       out += serializeNode(nodes[i], ctx || {});
     }
     return out;
+  }
+
+  function queryAllDeep(root, selector) {
+    var out = [];
+    if (!root || typeof root.querySelectorAll !== 'function') return out;
+    var visited = [];
+    function collect(scope) {
+      if (!scope || visited.indexOf(scope) !== -1) return;
+      visited.push(scope);
+      try {
+        var hits = scope.querySelectorAll(selector);
+        for (var i = 0; i < hits.length; i++) {
+          if (out.indexOf(hits[i]) === -1) out.push(hits[i]);
+        }
+      } catch (e) {}
+      var all = null;
+      try { all = scope.querySelectorAll('*'); } catch (e) {}
+      if (!all || !all.length) return;
+      for (var j = 0; j < all.length; j++) {
+        var node = all[j];
+        if (node && node.shadowRoot) collect(node.shadowRoot);
+        if (node && node.tagName && node.tagName.toUpperCase() === 'IFRAME') {
+          try {
+            if (node.contentDocument && node.contentDocument.querySelectorAll) collect(node.contentDocument);
+          } catch (e) {}
+        }
+      }
+    }
+    collect(root);
+    return out;
+  }
+
+  function hasAncestorIn(el, list) {
+    var cur = el && el.parentElement;
+    while (cur) {
+      if (list.indexOf(cur) !== -1) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function isInsideChromeContainer(el) {
+    var cur = el;
+    while (cur && cur.nodeType === 1) {
+      var tag = (cur.tagName || '').toUpperCase();
+      if (tag === 'NAV' || tag === 'ASIDE' || tag === 'HEADER' || tag === 'FOOTER' || tag === 'FORM') return true;
+      if (cur.getAttribute) {
+        var role = (cur.getAttribute('role') || '').toLowerCase();
+        if (role === 'navigation' || role === 'complementary' || role === 'banner' || role === 'contentinfo' || role === 'dialog') return true;
+        if (cur.getAttribute('contenteditable') === 'true') return true;
+        var tid = (cur.getAttribute('data-testid') || '').toLowerCase();
+        if (tid.indexOf('sidebar') !== -1 || tid.indexOf('composer') !== -1 || tid.indexOf('prompt-textarea') !== -1) return true;
+        var id = (cur.getAttribute('id') || '').toLowerCase();
+        if (id === 'prompt-textarea' || id.indexOf('composer') !== -1 || id.indexOf('sidebar') !== -1) return true;
+      }
+      cur = cur.parentElement || (cur.getRootNode && cur.getRootNode().host) || null;
+    }
+    return false;
   }
 
   function markdownOf(el) {
@@ -428,49 +493,143 @@
   function extractChatGptTurnBody(el) {
     if (!el || !el.querySelector) return markdownOf(el);
     var preferred = el.querySelector('[data-message-author-role]')
-      || el.querySelector('.markdown, .prose')
-      || el.querySelector('[data-testid="user-message"], .whitespace-pre-wrap');
+      || el.querySelector('.markdown, .prose, [class*="markdown"], [data-message-content]')
+      || el.querySelector('[data-testid="user-message"], [class*="user-message"], .whitespace-pre-wrap');
     var md = preferred ? markdownOf(preferred) : '';
     if (md) return md;
     return markdownOf(el);
+  }
+
+  function findChatGptHeadingTurns(doc) {
+    var headings = queryAllDeep(doc, 'h1, h2, h3, h4, h5, h6, [class*="sr-only"]');
+    var markers = [];
+    for (var i = 0; i < headings.length; i++) {
+      var h = headings[i];
+      if (!h || isInsideChromeContainer(h)) continue;
+      var ht = clean(h.textContent || '').toLowerCase();
+      if (/^you said\b/.test(ht)) markers.push({ el: h, role: 'user', len: ht.length });
+      else if (/^(chatgpt|assistant) said\b/.test(ht)) markers.push({ el: h, role: 'assistant', len: ht.length });
+    }
+    if (!markers.length) return [];
+    function countContainedMarkers(container) {
+      var n = 0;
+      for (var k = 0; k < markers.length; k++) {
+        var c = markers[k].el;
+        while (c) {
+          if (c === container) { n++; break; }
+          c = c.parentElement;
+        }
+      }
+      return n;
+    }
+    var out = [];
+    var seen = [];
+    for (var j = 0; j < markers.length; j++) {
+      var cur = markers[j].el.parentElement;
+      var chosen = null;
+      for (var depth = 0; depth < 8 && cur; depth++) {
+        if (isInsideChromeContainer(cur) || cur.tagName === 'BODY' || cur.tagName === 'HTML') break;
+        if (countContainedMarkers(cur) > 1) break;
+        var bodyMd = extractChatGptTurnBody(cur);
+        if (bodyMd && bodyMd.length > markers[j].len + 1) {
+          chosen = { role: markers[j].role, text: bodyMd, domId: readDomId(cur), _el: cur };
+        }
+        cur = cur.parentElement;
+      }
+      if (chosen && seen.indexOf(chosen._el) === -1) {
+        seen.push(chosen._el);
+        out.push(chosen);
+      }
+    }
+    return out;
+  }
+
+  function findChatGptStructuralFallback(doc) {
+    var root = null;
+    var candidates = queryAllDeep(doc, 'main, [role="main"], #thread, [data-testid*="thread"]');
+    for (var i = 0; i < candidates.length; i++) {
+      if (!isInsideChromeContainer(candidates[i])) { root = candidates[i]; break; }
+    }
+    if (!root) return [];
+    // Walk down single-child wrapper divs until we hit the list of turn blocks
+    var listHost = root;
+    for (var d = 0; d < 10 && listHost && listHost.children; d++) {
+      var nonChromeKids = [];
+      for (var c = 0; c < listHost.children.length; c++) {
+        var kid = listHost.children[c];
+        if (!kid || kid.nodeType !== 1 || isSkippedNode(kid) || isInsideChromeContainer(kid)) continue;
+        if (clean(markdownOf(kid)).length > 0) nonChromeKids.push(kid);
+      }
+      if (nonChromeKids.length === 1 && nonChromeKids[0].children && nonChromeKids[0].children.length > 0) {
+        listHost = nonChromeKids[0];
+        continue;
+      }
+      if (nonChromeKids.length >= 2) {
+        var turns = [];
+        var richCount = 0;
+        for (var t = 0; t < nonChromeKids.length; t++) {
+          var block = nonChromeKids[t];
+          var txt = extractChatGptTurnBody(block);
+          if (!txt) continue;
+          if (txt.length >= 40 || (block.querySelector && block.querySelector('p, pre, table, ul, ol, h1, h2, h3, h4'))) {
+            richCount++;
+          }
+          turns.push({ role: inferChatGptTurnRole(block, turns.length), text: txt, domId: readDomId(block), _el: block });
+        }
+        if (turns.length >= 1 && richCount >= 1) return turns;
+      }
+      break;
+    }
+    return [];
   }
 
   // Each reader returns [{role, text, domId}] in page order.
   var READERS = {
     chatgpt: function (doc) {
       var out = [];
-      // Tier 1: Classic ChatGPT attribute selector
-      doc.querySelectorAll('[data-message-author-role]').forEach(function (el) {
-        var role = el.getAttribute('data-message-author-role');
-        if (role === 'user' || role === 'assistant') out.push({ role: role, text: markdownOf(el), domId: readDomId(el), _el: el });
+      // Tier 1: Classic ChatGPT attribute selector (skip empty markers so they never block fallbacks)
+      var roleNodes = queryAllDeep(doc, '[data-message-author-role]');
+      roleNodes.forEach(function (el) {
+        if (hasAncestorIn(el, roleNodes) || isInsideChromeContainer(el)) return;
+        var role = (el.getAttribute('data-message-author-role') || '').toLowerCase();
+        if (role !== 'user' && role !== 'assistant') return;
+        var text = markdownOf(el);
+        if (text) out.push({ role: role, text: text, domId: readDomId(el), _el: el });
       });
       if (out.length) return out;
 
-      // Tier 2: Newer ChatGPT conversation-turn / data-turn containers
-      var turns = doc.querySelectorAll('article[data-testid^="conversation-turn-"], [data-testid^="conversation-turn-"], [data-turn="user"], [data-turn="assistant"]');
+      // Tier 2: Newer ChatGPT conversation-turn / data-turn / data-turn-id containers
+      var turns = queryAllDeep(doc, 'article[data-testid^="conversation-turn-"], [data-testid^="conversation-turn-"], [data-turn="user"], [data-turn="assistant"], [data-turn-id]');
       if (!turns.length) {
-        // Tier 3: Semantic <main> <article> turn blocks
-        turns = doc.querySelectorAll('main article');
+        // Tier 3: Semantic <article>, role="article", or section turn blocks (no <main> ancestor required)
+        turns = queryAllDeep(doc, 'article, [role="article"], section[data-testid], section[data-turn-id]');
       }
       if (turns.length) {
-        turns.forEach(function (el, idx) {
-          if (el.parentElement && el.parentElement.closest('article[data-testid^="conversation-turn-"], main article')) return;
+        turns.forEach(function (el) {
+          if (hasAncestorIn(el, turns) || isInsideChromeContainer(el)) return;
           var text = extractChatGptTurnBody(el);
           if (!text) return;
-          out.push({ role: inferChatGptTurnRole(el, idx), text: text, domId: readDomId(el), _el: el });
+          out.push({ role: inferChatGptTurnRole(el, out.length), text: text, domId: readDomId(el), _el: el });
         });
         if (out.length) return out;
       }
 
-      // Tier 4: Resilient fallback for markdown/prose/message-id blocks inside <main>
-      var blocks = doc.querySelectorAll('main [data-message-id], main .markdown, main .prose, [data-testid="user-message"]');
-      blocks.forEach(function (el, idx) {
-        if (el.parentElement && el.parentElement.closest('main [data-message-id], main .markdown, main .prose')) return;
+      // Tier 4: Accessible "You said:" / "ChatGPT said:" heading anchors (captures BOTH user & assistant turns reliably)
+      var headingTurns = findChatGptHeadingTurns(doc);
+      if (headingTurns.length) return headingTurns;
+
+      // Tier 5: Resilient fallback for message-id / markdown / prose / user-message blocks (no <main> required)
+      var blocks = queryAllDeep(doc, '[data-message-id], [data-message-content], .markdown, [class*="markdown"], .prose, [data-testid="user-message"], [class*="user-message"]');
+      blocks.forEach(function (el) {
+        if (hasAncestorIn(el, blocks) || isInsideChromeContainer(el)) return;
         var text = markdownOf(el);
         if (!text) return;
-        out.push({ role: inferChatGptTurnRole(el, idx), text: text, domId: readDomId(el), _el: el });
+        out.push({ role: inferChatGptTurnRole(el, out.length), text: text, domId: readDomId(el), _el: el });
       });
-      return out;
+      if (out.length) return out;
+
+      // Tier 6: Structural fallback inside primary non-chrome thread container
+      return findChatGptStructuralFallback(doc);
     },
     claude: function (doc) {
       var out = [];
@@ -768,17 +927,65 @@
       return Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; }).slice(0, limit)
         .map(function (k) { return k + ' x' + counts[k]; });
     }
-    var all = Array.prototype.slice.call(doc.querySelectorAll('*'));
-    var probes = ['[data-message-author-role]', '[data-testid^="conversation-turn-"]', '[data-turn]', 'main article', 'main .markdown', 'main .prose',
+    var all = queryAllDeep(doc, '*');
+    var probes = [
+      '[data-message-author-role]', '[data-testid^="conversation-turn-"]', '[data-turn]', '[data-turn-id]',
+      'main', 'main article', 'article', '[role="article"]', 'section',
+      '[data-message-id]', '[data-message-content]', '.markdown', '[class*="markdown"]', '.prose',
       '[data-testid="user-message"]', '.font-claude-response', '.font-claude-message',
-      '[data-testid="assistant-message"]', 'user-query', 'model-response', 'message-content', '.ds-markdown', '[data-testid="answer-content"]'];
+      '[data-testid="assistant-message"]', 'user-query', 'model-response', 'message-content', '.ds-markdown', '[data-testid="answer-content"]'
+    ];
+    var dataAttrNames = [];
+    var classHints = [];
+    var roleValues = [];
+    var shadowHosts = 0;
+    var iframes = 0;
+    var youSaidCount = 0;
+    var assistantSaidCount = 0;
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (!el || el.nodeType !== 1) continue;
+      if (el.shadowRoot) shadowHosts++;
+      if (el.tagName && el.tagName.toUpperCase() === 'IFRAME') iframes++;
+      if (el.attributes) {
+        for (var a = 0; a < el.attributes.length; a++) {
+          var an = el.attributes[a] && el.attributes[a].name;
+          if (an && an.indexOf('data-') === 0) dataAttrNames.push(an);
+        }
+      }
+      var rAttr = el.getAttribute && el.getAttribute('role');
+      if (rAttr) roleValues.push(rAttr);
+      if (typeof el.className === 'string' && el.className) {
+        el.className.split(/\s+/).forEach(function (c) {
+          if (/(?:markdown|prose|turn|message|chat|thread|user|assistant|agent|bubble|query|response|font-)/i.test(c)) {
+            classHints.push(c);
+          }
+        });
+      }
+      var tag = (el.tagName || '').toUpperCase();
+      if (/^H[1-6]$/.test(tag) || (typeof el.className === 'string' && el.className.indexOf('sr-only') !== -1)) {
+        var ht = clean(el.textContent || '').toLowerCase();
+        if (/^you said\b/.test(ht)) youSaidCount++;
+        else if (/^(chatgpt|assistant) said\b/.test(ht)) assistantSaidCount++;
+      }
+    }
+    var pathShape = String((loc && loc.pathname) || '').replace(/[0-9a-f]{8,}|[0-9a-zA-Z_-]{16,}/g, '<id>');
     var report = {
-      host: loc.hostname, supported: !!siteFor(loc.hostname),
-      readerProbes: probes.map(function (q) { return q + ' => ' + doc.querySelectorAll(q).length; }),
+      version: '0.5.1',
+      host: loc.hostname,
+      pathShape: pathShape,
+      supported: !!siteFor(loc.hostname),
+      totalElements: all.length,
+      shadowHosts: shadowHosts,
+      iframes: iframes,
+      turnHeadingHints: { youSaid: youSaidCount, assistantSaid: assistantSaidCount },
+      readerProbes: probes.map(function (q) { return q + ' => ' + queryAllDeep(doc, q).length; }),
+      dataAttrs: tally(dataAttrNames, 30),
+      roleAttrs: tally(roleValues, 20),
       customElements: tally(all.map(function (e) { return e.tagName.toLowerCase(); }).filter(function (t) { return t.indexOf('-') !== -1; }), 25),
-      dataTestIds: tally(all.map(function (e) { return e.getAttribute('data-testid'); }).filter(Boolean), 30),
-      authorRoles: tally(all.map(function (e) { return e.getAttribute('data-message-author-role'); }).filter(Boolean), 10),
-      fontClasses: tally(all.reduce(function (a, e) { (e.className && e.className.split ? e.className.split(/\s+/) : []).forEach(function (c) { if (/^font-/.test(c)) a.push(c); }); return a; }, []), 15)
+      dataTestIds: tally(all.map(function (e) { return e.getAttribute && e.getAttribute('data-testid'); }).filter(Boolean), 30),
+      authorRoles: tally(all.map(function (e) { return e.getAttribute && e.getAttribute('data-message-author-role'); }).filter(Boolean), 10),
+      classHints: tally(classHints, 30)
     };
     return JSON.stringify(report, null, 2);
   }

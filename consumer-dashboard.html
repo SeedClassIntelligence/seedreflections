@@ -9230,8 +9230,16 @@ async function ensureHostedSession() {
 /* ── Init ──────────────────────────────────────────────────────────── */
 document.addEventListener('DOMContentLoaded', async function() {
   try { applyDashboardTheme(localStorage.getItem('seed_dashboard_theme_v2') || 'light'); } catch (e) { applyDashboardTheme('light'); }
+  try {
+    var initParams = new URLSearchParams(window.location.search || '');
+    var initCode = (initParams.get('approve_clipper') || '').trim().toUpperCase();
+    if (initCode && /^SEED-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(initCode)) {
+      sessionStorage.setItem('seed_pending_clipper_code', initCode);
+    }
+  } catch (e) {}
   var sessionOk = await ensureHostedSession();
   if (!sessionOk) return;
+  try { checkPendingClipperApproval(); } catch (e) {}
   var journeyVersion = localStorage.getItem('seed_reflections_journey_version');
   var savedTab = journeyVersion === '4' ? (localStorage.getItem('active_dash_tab') || 'workspace') : 'workspace';
   localStorage.setItem('seed_reflections_journey_version', '4');
@@ -9246,25 +9254,28 @@ document.addEventListener('DOMContentLoaded', async function() {
   loadAccountSettings();
   loadTeamSettings();
   acceptPendingTeamInvitation();
-  checkPendingClipperApproval();
 });
 
 function checkPendingClipperApproval() {
   var params = new URLSearchParams(window.location.search || '');
   var code = (params.get('approve_clipper') || '').trim().toUpperCase();
+  if (!code) {
+    try { code = (sessionStorage.getItem('seed_pending_clipper_code') || '').trim().toUpperCase(); } catch (e) {}
+  }
   if (!code || !/^SEED-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code)) return;
   var existing = document.getElementById('clipper-approve-overlay');
   if (existing) existing.remove();
   var overlay = document.createElement('div');
   overlay.id = 'clipper-approve-overlay';
-  overlay.className = 'modal-overlay active';
+  overlay.className = 'modal-overlay show';
+  overlay.style.display = 'flex';
   overlay.style.zIndex = '9999';
   overlay.innerHTML =
     '<div class="modal" style="max-width:440px">' +
       '<div style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#16794b;margin-bottom:6px">Browser Extension Approval</div>' +
       '<h2 style="margin-bottom:8px">Connect SeedReflections Capture?</h2>' +
       '<p style="font-size:13.5px;color:var(--text-muted);line-height:1.6;margin-bottom:14px">Approve this browser so you can save previewed AI conversations directly into your workspace with one click—no API key copy-paste needed. You can revoke access anytime under Tools.</p>' +
-      '<div style="padding:12px 14px;border-radius:10px;border:1px solid var(--border);background:var(--surface2,#f8fafc);text-align:center;margin-bottom:16px">' +
+      '<div style="padding:12px 14px;border-radius:10px;border:1px solid var(--border);background:var(--bg-elevated,#f4f5f9);text-align:center;margin-bottom:16px">' +
         '<div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px">Pairing Code</div>' +
         '<div style="font-family:JetBrains Mono,monospace;font-size:20px;font-weight:700;letter-spacing:.08em;color:var(--text)">' + escHtml(code) + '</div>' +
       '</div>' +
@@ -9276,6 +9287,7 @@ function checkPendingClipperApproval() {
     '</div>';
   document.body.appendChild(overlay);
   function cleanUrl() {
+    try { sessionStorage.removeItem('seed_pending_clipper_code'); } catch (e) {}
     try {
       var u = new URL(window.location.href);
       u.searchParams.delete('approve_clipper');

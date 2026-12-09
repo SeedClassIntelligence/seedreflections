@@ -119,6 +119,98 @@ console.log('OK', res.messages.length);
         done = subprocess.run([node, "-e", script], cwd=str(ROOT), capture_output=True, text=True, timeout=30)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
+    def test_chatgpt_reader_recovers_from_empty_role_markers_and_non_main_dom(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node.js not available")
+        script = r"""
+const E = require('./extension/lib/extract.js');
+function makeEl(tag, attrs, children, text) {
+  const el = {
+    nodeType: 1, tagName: tag.toUpperCase(),
+    className: attrs.class || '',
+    _attrs: attrs, childNodes: [], children: [], parentElement: null,
+    getAttribute(k) { return this._attrs[k] ?? null; },
+    matches(sel) {
+      return sel.split(',').map(s => s.trim()).some(s => {
+        if (s === '*') return true;
+        if (s === '[data-message-author-role]') return 'data-message-author-role' in this._attrs;
+        if (s === '[data-turn-id]') return 'data-turn-id' in this._attrs;
+        if (s === 'article') return this.tagName === 'ARTICLE';
+        if (s === '[role="article"]') return this._attrs.role === 'article';
+        if (s === '[class*="markdown"]') return this.className.includes('markdown');
+        if (s === '.markdown') return this.className.split(/\s+/).includes('markdown');
+        if (s === '.prose') return this.className.split(/\s+/).includes('prose');
+        if (s === 'h5') return this.tagName === 'H5';
+        if (s === 'h6') return this.tagName === 'H6';
+        if (s === '[class*="sr-only"]') return this.className.includes('sr-only');
+        if (s === '#thread') return this._attrs.id === 'thread';
+        return false;
+      });
+    },
+    closest(sel) { let c = this; while (c) { if (c.matches(sel)) return c; c = c.parentElement; } return null; },
+    querySelectorAll(sel) {
+      const out = [];
+      (function walk(n) {
+        for (const ch of n.children || []) { if (ch.matches && ch.matches(sel)) out.push(ch); walk(ch); }
+      })(this);
+      return out;
+    },
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+    get textContent() { return this.childNodes.map(c => c.nodeType === 3 ? c.nodeValue : c.textContent).join(''); }
+  };
+  if (text) el.childNodes.push({ nodeType: 3, nodeValue: text });
+  for (const ch of children || []) { ch.parentElement = el; el.children.push(ch); el.childNodes.push(ch); }
+  return el;
+}
+
+// Case 1: Empty [data-message-author-role] markers MUST NOT short-circuit fallbacks, and NO <main>/<article> wrapper exists
+const emptyMarker = makeEl('div', { 'data-message-author-role': 'assistant' }, [], '');
+const userBlock = makeEl('div', {}, [
+  makeEl('h5', { class: 'sr-only' }, [], 'You said:'),
+  makeEl('div', {}, [], 'Describe the MIKH intellectual examination lenses.')
+]);
+const assistantBlock = makeEl('div', {}, [
+  makeEl('h6', { class: 'sr-only' }, [], 'ChatGPT said:'),
+  makeEl('div', { class: 'markdown-new-styling' }, [
+    makeEl('h3', {}, [], '08.2 Intellectual examination lenses'),
+    makeEl('p', {}, [], 'The engine shall possess an expandable collection of intellectual examination lenses.')
+  ])
+]);
+const root1 = makeEl('div', { id: 'thread' }, [emptyMarker, userBlock, assistantBlock]);
+const doc1 = { title: 'MIKH - ChatGPT', querySelectorAll: sel => root1.querySelectorAll(sel) };
+const r1 = E.extract(doc1, { hostname: 'chatgpt.com', origin: 'https://chatgpt.com', pathname: '/c/6aaf4c35-9348-83e8-ad82-5c1c5b7265fe' });
+if (!r1.ok || r1.messages.length !== 2 || r1.messages[0].role !== 'user' || r1.messages[1].role !== 'assistant' || !r1.messages[1].text.includes('08.2 Intellectual examination lenses')) {
+  console.error('CASE 1 FAILED:', JSON.stringify(r1));
+  process.exit(1);
+}
+
+// Case 2: Pure structural fallback inside #thread with zero known classes/attributes
+const plainTurn1 = makeEl('div', {}, [makeEl('p', {}, [], 'First user question about MIKH architecture and ontology.')]);
+const plainTurn2 = makeEl('div', {}, [makeEl('p', {}, [], 'Detailed assistant response outlining Semantic, Ontological, Epistemological, and Functional lenses.')]);
+const root2 = makeEl('div', {}, [makeEl('div', { id: 'thread' }, [plainTurn1, plainTurn2])]);
+const doc2 = { title: 'MIKH - ChatGPT', querySelectorAll: sel => root2.querySelectorAll(sel) };
+const r2 = E.extract(doc2, { hostname: 'chatgpt.com', origin: 'https://chatgpt.com', pathname: '/c/6aaf4c35-9348-83e8-ad82-5c1c5b7265fe' });
+if (!r2.ok || r2.messages.length !== 2 || !r2.messages[1].text.includes('Ontological')) {
+  console.error('CASE 2 FAILED:', JSON.stringify(r2));
+  process.exit(1);
+}
+
+console.log('OK', r1.messages.length, r2.messages.length);
+"""
+        done = subprocess.run([node, "-e", script], cwd=str(ROOT), capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_clipper_approval_modal_uses_visible_show_class_and_redirect_guard(self):
+        dash = (ROOT / "consumer-dashboard.html").read_text(encoding="utf-8")
+        self.assertIn("overlay.className = 'modal-overlay show'", dash)
+        self.assertIn("overlay.style.display = 'flex'", dash)
+        self.assertIn("seed_pending_clipper_code", dash)
+        self.assertNotIn("overlay.className = 'modal-overlay active'", dash)
+        home = (ROOT / "index.html").read_text(encoding="utf-8")
+        self.assertIn("approve_clipper", home)
+        self.assertIn("/consumer?approve_clipper=", home)
+
     def test_one_click_clipper_pair_flow_is_single_use_and_auth_gated(self):
         import tempfile
         from unittest.mock import patch

@@ -678,6 +678,8 @@
       switchTab('login');
       if (params.get('expired') === '1') {
         showError('Your session expired. Please sign in again to continue.');
+      } else if (safe && safe.indexOf('approve_clipper=') !== -1) {
+        showSuccess('Sign in to approve your SeedReflections Capture browser connection.');
       }
     }
 

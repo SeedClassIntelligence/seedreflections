@@ -170,7 +170,15 @@
 
   $('open-approve-tab').addEventListener('click', async function () {
     var saved = await store().get(['pendingPair']);
-    if (saved.pendingPair && saved.pendingPair.approve_url && chrome.tabs && chrome.tabs.create) {
+    if (!saved.pendingPair || !saved.pendingPair.approve_url) return;
+    if (saved.pendingPair.expires_at && Date.now() > saved.pendingPair.expires_at) {
+      stopPolling();
+      await store().remove(['pendingPair']);
+      show('pending-pair', false);
+      setError('Pairing code expired. Click Connect to SeedReflections (1 click) again.');
+      return;
+    }
+    if (chrome.tabs && chrome.tabs.create) {
       chrome.tabs.create({ url: saved.pendingPair.approve_url });
     }
   });
@@ -239,11 +247,25 @@
   });
 
   $('diag').addEventListener('click', async function () {
+    setError('');
     try {
       var tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+      await chrome.scripting.executeScript({ target: { tabId: tabs[0].id }, files: ['lib/extract.js'] });
       var run = await chrome.scripting.executeScript({ target: { tabId: tabs[0].id }, func: function () { return globalThis.__seedExtract.diagnose(document, location); } });
-      await navigator.clipboard.writeText(run[0].result); setStatus('Copied. Paste it into your message.');
-    } catch (e) { setError('Could not copy the report.'); }
+      var reportText = run && run[0] && run[0].result ? String(run[0].result) : '';
+      var out = $('diag-output');
+      if (out && reportText) {
+        out.value = reportText;
+        out.hidden = false;
+        out.select();
+      }
+      try {
+        await navigator.clipboard.writeText(reportText);
+        setStatus('Layout report copied! Paste it into our chat.');
+      } catch (clipErr) {
+        setStatus('Layout report ready below — press Ctrl+C to copy.');
+      }
+    } catch (e) { setError('Could not read the page layout. Make sure your AI chat tab is active.'); }
   });
 
   $('send').addEventListener('click', async function () {
