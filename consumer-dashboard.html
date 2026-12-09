@@ -9294,9 +9294,14 @@ function checkPendingClipperApproval() {
       window.history.replaceState({}, '', u.pathname + (u.search || '') + (u.hash || ''));
     } catch (e) {}
   }
+  function dismissOverlay() {
+    overlay.classList.remove('show');
+    overlay.style.display = 'none';
+    setTimeout(function() { if (overlay.parentNode) overlay.remove(); }, 0);
+  }
   document.getElementById('clipper-approve-cancel').onclick = function() {
     cleanUrl();
-    overlay.remove();
+    dismissOverlay();
   };
   document.getElementById('clipper-approve-confirm').onclick = async function() {
     var btn = document.getElementById('clipper-approve-confirm');
@@ -9318,7 +9323,7 @@ function checkPendingClipperApproval() {
       msg.textContent = 'Browser connected! Return to your AI chat tab and click SeedReflections Capture—no token paste needed.';
       btn.textContent = 'Done';
       btn.disabled = false;
-      btn.onclick = function() { overlay.remove(); };
+      btn.onclick = function() { dismissOverlay(); };
       if (typeof showToast === 'function') showToast('Browser extension approved and connected.');
     } catch (err) {
       msg.style.display = 'block';

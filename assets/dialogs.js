@@ -132,6 +132,13 @@
           if (n.matches('.modal-overlay, [data-dialog]')) watch(n);
           n.querySelectorAll && n.querySelectorAll('.modal-overlay, [data-dialog]').forEach(watch);
         });
+        m.removedNodes.forEach(function (n) {
+          if (n.nodeType !== 1) return;
+          if (opened.indexOf(n) !== -1) onClose(n);
+          n.querySelectorAll && n.querySelectorAll('.modal-overlay, [data-dialog]').forEach(function (sub) {
+            if (opened.indexOf(sub) !== -1) onClose(sub);
+          });
+        });
       });
     }).observe(document.body, { childList: true, subtree: true });
   }
