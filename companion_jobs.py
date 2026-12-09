@@ -44,7 +44,12 @@ def _connect():
             created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             generation INTEGER NOT NULL DEFAULT 0,
             capability_scope TEXT NOT NULL DEFAULT 'archive_read_draft',
-            profile_id TEXT NOT NULL DEFAULT 'archive_analyst');
+            profile_id TEXT NOT NULL DEFAULT 'archive_analyst',
+            project_id TEXT,
+            workspace_path TEXT,
+            diff_text TEXT,
+            changed_files_json TEXT,
+            command_results_json TEXT);
         CREATE INDEX IF NOT EXISTS companion_jobs_workspace
             ON companion_jobs(workspace_id, created_at DESC);
         CREATE TABLE IF NOT EXISTS companion_job_events(
@@ -61,43 +66,97 @@ def _connect():
         db.execute("ALTER TABLE companion_jobs ADD COLUMN capability_scope TEXT NOT NULL DEFAULT 'archive_read_draft'")
     if "profile_id" not in cols:
         db.execute("ALTER TABLE companion_jobs ADD COLUMN profile_id TEXT NOT NULL DEFAULT 'archive_analyst'")
+    if "project_id" not in cols:
+        db.execute("ALTER TABLE companion_jobs ADD COLUMN project_id TEXT")
+    if "workspace_path" not in cols:
+        db.execute("ALTER TABLE companion_jobs ADD COLUMN workspace_path TEXT")
+    if "diff_text" not in cols:
+        db.execute("ALTER TABLE companion_jobs ADD COLUMN diff_text TEXT")
+    if "changed_files_json" not in cols:
+        db.execute("ALTER TABLE companion_jobs ADD COLUMN changed_files_json TEXT")
+    if "command_results_json" not in cols:
+        db.execute("ALTER TABLE companion_jobs ADD COLUMN command_results_json TEXT")
     return db
 
 
 def _job(row):
-    return dict(row) if row is not None else None
+    if row is None:
+        return None
+    item = dict(row)
+    try:
+        item["changed_files"] = json.loads(item["changed_files_json"]) if item.get("changed_files_json") else []
+    except Exception:
+        item["changed_files"] = []
+    try:
+        item["command_results"] = json.loads(item["command_results_json"]) if item.get("command_results_json") else []
+    except Exception:
+        item["command_results"] = []
+    return item
 
 
-def create(workspace_id, owner_id, device_id, conversation_id, prompt, *, seed_id=None, runner="openmausbot", capability_scope="archive_read_draft", profile_id="archive_analyst"):
-    if not all(isinstance(value, str) and value.strip() for value in
-               (workspace_id, owner_id, device_id, conversation_id, prompt)):
+def _next_sequence(db, job_id):
+    row = db.execute("SELECT COALESCE(MAX(sequence), 0) FROM companion_job_events WHERE job_id=?", (job_id,)).fetchone()
+    return int(row[0] or 0) + 1
+
+
+def create(
+    workspace_id,
+    owner_id,
+    device_id,
+    conversation_id,
+    prompt,
+    *,
+    seed_id=None,
+    runner="openmausbot",
+    capability_scope="archive_read_draft",
+    profile_id="archive_analyst",
+    project_id=None,
+    workspace_path=None,
+):
+    runner_id, validated_scope = validate_runner_and_scope(runner, capability_scope)
+    if validated_scope == "project_sandbox" and (not profile_id or profile_id == "archive_analyst"):
+        profile_id = "repo_engineer"
+    validated_profile = validate_profile_and_scope(profile_id, validated_scope)
+    conv_val = (conversation_id or "").strip() if isinstance(conversation_id, str) else ""
+    required_vals = (workspace_id, owner_id, device_id, prompt) if validated_scope == "project_sandbox" else (
+        workspace_id, owner_id, device_id, conv_val, prompt
+    )
+    if not all(isinstance(value, str) and value.strip() for value in required_vals):
         raise ValueError("Workspace, owner, paired device, selected conversation, and prompt are required")
     if len(prompt) > MAX_PROMPT or any(len(value) > 200 for value in
-                                   (workspace_id, owner_id, device_id, conversation_id)):
+                                   (workspace_id, owner_id, device_id, conv_val)):
         raise ValueError("Unsupported prompt or identifier size")
-    runner_id, validated_scope = validate_runner_and_scope(runner, capability_scope)
-    validated_profile = validate_profile_and_scope(profile_id, validated_scope)
     if seed_id is not None and (not isinstance(seed_id, str) or not seed_id.strip() or len(seed_id) > 200):
         raise ValueError("Invalid idea ID")
+    if project_id is not None and (not isinstance(project_id, str) or len(project_id) > 200):
+        raise ValueError("Invalid project ID")
+    clean_ws_path = str(workspace_path or "").strip()[:500] or None
     now = _now()
     job = {"id": uuid.uuid4().hex, "workspace_id": workspace_id, "owner_id": owner_id,
            "device_id": device_id,
-           "seed_id": seed_id, "conversation_id": conversation_id, "prompt": prompt,
+           "seed_id": seed_id, "conversation_id": conv_val, "prompt": prompt,
            "runner": runner_id, "state": "queued", "grant_id": None, "artifact_id": None,
            "grant_expires_at": None, "draft_text": None, "source_message": None,
            "error": None, "created_at": now, "updated_at": now, "generation": 0,
-           "capability_scope": validated_scope, "profile_id": validated_profile.id}
+           "capability_scope": validated_scope, "profile_id": validated_profile.id,
+           "project_id": (project_id.strip() if isinstance(project_id, str) and project_id.strip() else None),
+           "workspace_path": clean_ws_path,
+           "diff_text": None, "changed_files_json": None, "command_results_json": None}
     with closing(_connect()) as db, db:
         db.execute("""INSERT INTO companion_jobs(
                        id, workspace_id, owner_id, device_id, seed_id, conversation_id,
                        prompt, runner, state, grant_id, artifact_id, grant_expires_at,
                        draft_text, source_message, error, created_at, updated_at, generation,
-                       capability_scope, profile_id
+                       capability_scope, profile_id, project_id, workspace_path,
+                       diff_text, changed_files_json, command_results_json
                    ) VALUES(:id,:workspace_id,:owner_id,:device_id,:seed_id,
                    :conversation_id,:prompt,:runner,:state,:grant_id,:artifact_id,:grant_expires_at,:draft_text,:source_message,:error,
-                   :created_at,:updated_at,:generation,:capability_scope,:profile_id)""", job)
+                   :created_at,:updated_at,:generation,:capability_scope,:profile_id,:project_id,:workspace_path,
+                   :diff_text,:changed_files_json,:command_results_json)""", job)
         db.execute("INSERT INTO companion_job_events VALUES(?,?,?,?,?)",
                    (job["id"], 1, "queued", "{}", now))
+    job["changed_files"] = []
+    job["command_results"] = []
     return job
 
 
@@ -163,7 +222,7 @@ def record_read(workspace_id, grant_id, conversation_id, ordinals):
             AND conversation_id=? AND state='running'""", (workspace_id, grant_id, conversation_id)).fetchone()
         if not row:
             return False
-        latest=db.execute("""SELECT kind,payload FROM companion_job_events WHERE job_id=?
+        latest=db.execute("""SELECT kind,payload FROM companion_job_events WHERE job_id=? AND kind != 'progress'
             ORDER BY sequence DESC LIMIT 1""", (row["id"],)).fetchone()
         if not latest or latest["kind"]!="permission_decision" or \
                 json.loads(latest["payload"]).get("behavior")!="allow":
@@ -175,7 +234,7 @@ def record_read(workspace_id, grant_id, conversation_id, ordinals):
         db.execute("UPDATE companion_jobs SET generation=?,updated_at=? WHERE id=?",
                    (generation,now,row["id"]))
         db.execute("INSERT INTO companion_job_events VALUES(?,?,?,?,?)",
-                   (row["id"],generation+1,"source_read",json.dumps({"messages":ordinals}),now))
+                   (row["id"],_next_sequence(db, row["id"]),"source_read",json.dumps({"messages":ordinals}),now))
         return True
 
 
@@ -204,8 +263,33 @@ def link_artifact(workspace_id, job_id, artifact_id):
         db.execute("UPDATE companion_jobs SET artifact_id=?, generation=?, updated_at=? WHERE id=?",
                    (artifact_id, generation, now, job_id))
         db.execute("INSERT INTO companion_job_events VALUES(?,?,?,?,?)",
-                   (job_id, generation + 1, "draft_saved", "{}", now))
+                   (job_id, _next_sequence(db, job_id), "draft_saved", "{}", now))
         return _job(db.execute("SELECT * FROM companion_jobs WHERE id=?", (job_id,)).fetchone())
+
+
+def record_event(workspace_id, job_id, kind, payload=None, *, allowed_states=("running",)):
+    """Append a non-state-changing progress/tool event while the job is active."""
+    if not isinstance(kind, str) or not kind or len(kind) > 60:
+        raise ValueError("Invalid event kind")
+    payload = {} if payload is None else payload
+    if not isinstance(payload, dict):
+        raise ValueError("Event payload must be an object")
+    encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    if len(encoded.encode("utf-8")) > MAX_EVENT_BYTES:
+        raise ValueError("Event payload is too large")
+    with closing(_connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT state FROM companion_jobs WHERE id=? AND workspace_id=?",
+                         (job_id, workspace_id)).fetchone()
+        if not row or row["state"] not in allowed_states:
+            return None
+        now = _now()
+        seq = _next_sequence(db, job_id)
+        db.execute("INSERT INTO companion_job_events VALUES(?,?,?,?,?)",
+                   (job_id, seq, kind, encoded, now))
+        db.execute("UPDATE companion_jobs SET updated_at=? WHERE id=? AND workspace_id=?",
+                   (now, job_id, workspace_id))
+        return {"sequence": seq, "kind": kind, "payload": payload, "created_at": now}
 
 
 def events(workspace_id, job_id, after=0, limit=100):
@@ -229,7 +313,7 @@ def latest_event(workspace_id, job_id):
 
 def transition(workspace_id, job_id, expected_state, next_state, kind, payload=None,
                *, grant_id=None, artifact_id=None, grant_expires_at=None, draft_text=None, source_message=None,
-               error=None, expected_generation=None):
+               error=None, expected_generation=None, diff_text=None, changed_files=None, command_results=None):
     """Compare-and-swap one state and append its event in the same transaction.
 
     None means the job is missing, foreign, stale, or the transition is invalid.
@@ -252,6 +336,16 @@ def transition(workspace_id, job_id, expected_state, next_state, kind, payload=N
         raise ValueError("Invalid draft text")
     if source_message is not None and (type(source_message) is not int or source_message < 0):
         raise ValueError("Invalid source message")
+    if diff_text is not None and (not isinstance(diff_text, str) or len(diff_text) > 120000):
+        raise ValueError("Diff text is too large")
+    changed_files_json = (
+        json.dumps([str(f)[:300] for f in changed_files[:200]], ensure_ascii=False)
+        if changed_files is not None else None
+    )
+    command_results_json = (
+        json.dumps(command_results[:50], ensure_ascii=False)[:60000]
+        if command_results is not None else None
+    )
     with closing(_connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT * FROM companion_jobs WHERE id=? AND workspace_id=?",
@@ -260,13 +354,18 @@ def transition(workspace_id, job_id, expected_state, next_state, kind, payload=N
                 expected_generation is not None and row["generation"] != expected_generation):
             return None
         now, generation = _now(), row["generation"] + 1
+        seq = _next_sequence(db, job_id)
         db.execute("""UPDATE companion_jobs SET state=?, updated_at=?, generation=?,
                      grant_id=COALESCE(?,grant_id), artifact_id=COALESCE(?,artifact_id),
                      grant_expires_at=COALESCE(?,grant_expires_at),
                      draft_text=COALESCE(?,draft_text), source_message=COALESCE(?,source_message),
-                     error=COALESCE(?,error) WHERE id=? AND workspace_id=?""",
+                     error=COALESCE(?,error),
+                     diff_text=COALESCE(?,diff_text),
+                     changed_files_json=COALESCE(?,changed_files_json),
+                     command_results_json=COALESCE(?,command_results_json)
+                     WHERE id=? AND workspace_id=?""",
                    (next_state, now, generation, grant_id, artifact_id, grant_expires_at, draft_text, source_message,
-                    error, job_id, workspace_id))
+                    error, diff_text, changed_files_json, command_results_json, job_id, workspace_id))
         db.execute("INSERT INTO companion_job_events VALUES(?,?,?,?,?)",
-                   (job_id, generation + 1, kind, encoded, now))
+                   (job_id, seq, kind, encoded, now))
         return _job(db.execute("SELECT * FROM companion_jobs WHERE id=?", (job_id,)).fetchone())

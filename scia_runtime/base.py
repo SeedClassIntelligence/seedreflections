@@ -59,15 +59,22 @@ class TaskRequest:
     model_base_url: str = "http://127.0.0.1:11434/v1"
     project_dir: Path | None = None
     profile_id: str = "archive_analyst"
+    workspace_path: str = ""
+    project_id: str | None = None
+    device_token: str = ""
+    server_url: str = ""
 
 
 @dataclass(frozen=True)
 class TaskResult:
     draft_text: str
-    source_message: int
-    quote: str
+    source_message: int | None = 0
+    quote: str = ""
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     runner_version: str = ""
+    diff_text: str = ""
+    changed_files: list[str] = field(default_factory=list)
+    command_results: list[dict[str, Any]] = field(default_factory=list)
 
 
 PermissionCallback = Callable[[PermissionPrompt], bool]

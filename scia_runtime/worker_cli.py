@@ -22,6 +22,7 @@ from scia_runtime.base import PermissionPrompt, RuntimeAdapter, TaskRequest
 from scia_runtime.goose_adapter import GooseAdapter
 from scia_runtime.opencode_adapter import OpenCodeAdapter
 from scia_runtime.profiles import validate_profile_and_scope
+from scia_runtime.seed_coder import SeedCoderAdapter
 
 
 class CompanionWorker:
@@ -45,6 +46,7 @@ class CompanionWorker:
         self.server_url = server_url.rstrip("/")
         self.device_token = device_token
         self.adapters: dict[str, RuntimeAdapter] = adapters or {
+            "seed_coder": SeedCoderAdapter(),
             "opencode": OpenCodeAdapter(binary=os.environ.get("SEED_OPENCODE_BIN", "opencode")),
             "goose": GooseAdapter(binary=os.environ.get("SEED_GOOSE_BIN", "goose")),
         }
@@ -155,12 +157,26 @@ class CompanionWorker:
             capability_scope=job_scope,
             mcp_url=f"{self.server_url}/mcp",
             mcp_bearer_token=source_grant_token,
-            model_provider=self.model_provider,
-            model_id=self.model_id,
+            model_provider="server_proxy" if runner_id == "seed_coder" and self.model_provider == "ollama" else self.model_provider,
+            model_id="auto" if runner_id == "seed_coder" and self.model_id == "qwen2.5:7b" else self.model_id,
             model_base_url=self.model_base_url,
             project_dir=self.project_dir,
             profile_id=validated_profile.id,
+            workspace_path=running_job.get("workspace_path") or "",
+            project_id=running_job.get("project_id"),
+            device_token=self.device_token,
+            server_url=self.server_url,
         )
+
+        def _send_progress(_kind: str, payload: dict[str, Any]) -> None:
+            try:
+                self.client.post(
+                    f"/api/v2/companion/device/jobs/{job_id}/progress",
+                    headers=self._headers(),
+                    json=payload,
+                )
+            except Exception:
+                pass
 
         with tempfile.TemporaryDirectory(prefix=f"scia-job-{job_id[:8]}-") as tmp:
             try:
@@ -168,6 +184,7 @@ class CompanionWorker:
                     task,
                     Path(tmp),
                     on_permission=lambda p: self._request_and_wait_permission(job_id, p, on_waiting=on_waiting_permission),
+                    on_event=_send_progress if job_scope == "project_sandbox" else None,
                 )
             except PermissionError:
                 return {"job_id": job_id, "status": "denied"}
@@ -179,14 +196,19 @@ class CompanionWorker:
                 )
                 return {"job_id": job_id, "status": "failed", "error": str(exc)}
 
+        complete_payload: dict[str, Any] = {"draft_text": result.draft_text}
+        if job_scope == "project_sandbox":
+            complete_payload["diff_text"] = result.diff_text
+            complete_payload["changed_files"] = result.changed_files
+            complete_payload["command_results"] = result.command_results
+        else:
+            complete_payload["source_message"] = result.source_message
+            complete_payload["quote"] = result.quote
+
         done = self.client.post(
             f"/api/v2/companion/device/jobs/{job_id}/complete",
             headers=self._headers(),
-            json={
-                "draft_text": result.draft_text,
-                "source_message": result.source_message,
-                "quote": result.quote,
-            },
+            json=complete_payload,
         )
         return {"job_id": job_id, "status": "completed" if done.status_code == 200 else "rejected", "code": done.status_code, "body": done.json()}
 
@@ -217,7 +239,7 @@ def main(argv: list[str] | None = None) -> None:
 
     p_run = sub.add_parser("run", help="Poll SeedReflections for queued companion jobs")
     p_run.add_argument("--server", required=True)
-    p_run.add_argument("--runner", choices=["opencode", "goose", "all"], default="all")
+    p_run.add_argument("--runner", choices=["seed_coder", "opencode", "goose", "all"], default="all")
     p_run.add_argument("--pair-code", default="", help="Optional one-time pairing code to claim before polling.")
     p_run.add_argument("--name", default="My Computer", help="Device label when claiming --pair-code.")
     p_run.add_argument("--project-dir", "--workspace-dir", dest="project_dir", default="")
@@ -244,6 +266,8 @@ def main(argv: list[str] | None = None) -> None:
     oc_bin = args.binary if (args.binary and args.runner == "opencode") else os.environ.get("SEED_OPENCODE_BIN", "opencode")
     goose_bin = args.binary if (args.binary and args.runner == "goose") else os.environ.get("SEED_GOOSE_BIN", "goose")
     adapters: dict[str, RuntimeAdapter] = {}
+    if args.runner in {"seed_coder", "all"}:
+        adapters["seed_coder"] = SeedCoderAdapter()
     if args.runner in {"opencode", "all"}:
         adapters["opencode"] = OpenCodeAdapter(binary=oc_bin)
     if args.runner in {"goose", "all"}:

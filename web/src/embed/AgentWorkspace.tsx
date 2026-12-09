@@ -269,6 +269,7 @@ interface ThreadTurn {
   };
   error?: string;
   streaming?: boolean;
+  companionJobId?: string;
 }
 
 const KNOWN_MODEL_LABELS: Record<string, string> = {
@@ -338,14 +339,27 @@ interface CompanionDevice {
 interface CompanionJob {
   id: string;
   status: string;
+  state?: string;
   prompt: string;
+  runner?: string;
   runner_id?: string;
+  capability_scope?: string;
+  workspace_path?: string | null;
+  generation?: number;
+  draft_text?: string | null;
+  diff_text?: string | null;
+  changed_files?: string[];
+  command_results?: Array<{ command: string; exit_code: number; stdout?: string; stderr?: string }>;
+  error?: string | null;
+  recent_steps?: Array<{ step: string; tool?: string; target?: string; status?: string; detail?: string }>;
   pending_permission?: {
     id: string;
+    request_id?: string;
     tool: string;
     target?: string;
     summary?: string;
     scope?: string;
+    generation?: number;
   } | null;
 }
 
@@ -663,7 +677,7 @@ export const AgentWorkspace: React.FC<{
   const [model, setModel] = useState("");
   const [billed, setBilled] = useState<"platform" | "own_key">("platform");
   const [scope, setScope] = useState<"read_only" | "draft_and_propose" | "project_sandbox">("draft_and_propose");
-  const [runnerId, setRunnerId] = useState<"builtin" | "opencode" | "goose">("builtin");
+  const [runnerId, setRunnerId] = useState<"builtin" | "seed_coder" | "opencode" | "goose">("builtin");
   const [workspacePath, setWorkspacePath] = useState("");
   const [runners, setRunners] = useState<RunnerSpec[]>([]);
   const [companionEnabled, setCompanionEnabled] = useState(false);
@@ -671,6 +685,7 @@ export const AgentWorkspace: React.FC<{
   const [companionJobs, setCompanionJobs] = useState<CompanionJob[]>([]);
   const [pairCode, setPairCode] = useState<string | null>(null);
   const [pairNotice, setPairNotice] = useState<string | null>(null);
+  const [downloadingCompanion, setDownloadingCompanion] = useState(false);
 
   // Specialist Skills (built-in + custom workspace skills)
   const [availableSkills, setAvailableSkills] = useState<SkillSpec[]>([]);
@@ -1157,10 +1172,25 @@ export const AgentWorkspace: React.FC<{
         setCanvasConflict(null);
         void loadSourcesAndArtifacts();
       });
+      es.addEventListener("companion.job_running", () => {
+        void loadCompanionState();
+      });
+      es.addEventListener("companion.job_progress", () => {
+        void loadCompanionState();
+      });
       es.addEventListener("companion.permission_requested", () => {
         void loadCompanionState();
       });
+      es.addEventListener("companion.permission_decided", () => {
+        void loadCompanionState();
+      });
       es.addEventListener("companion.job_completed", () => {
+        void loadCompanionState();
+      });
+      es.addEventListener("companion.job_failed", () => {
+        void loadCompanionState();
+      });
+      es.addEventListener("companion.job_cancelled", () => {
         void loadCompanionState();
       });
       es.onerror = () => setSseConnected(false);
@@ -1184,6 +1214,101 @@ export const AgentWorkspace: React.FC<{
     document.addEventListener("mousedown", onDocClick);
     return () => document.removeEventListener("mousedown", onDocClick);
   }, [openPopover]);
+
+  // Safety-net polling while a local companion job is active or pairing code is awaiting claim
+  useEffect(() => {
+    if (!companionEnabled) return;
+    const hasActiveJob = companionJobs.some((j) => {
+      const st = j.state || j.status;
+      return st === "queued" || st === "running" || st === "needs_input";
+    });
+    if (!hasActiveJob && !pairCode) return;
+    const timer = window.setInterval(() => {
+      void loadCompanionState();
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [companionEnabled, companionJobs, pairCode, loadCompanionState]);
+
+  // Clear pending pairing code automatically once a device connects
+  useEffect(() => {
+    if (pairCode && companionDevices.length > 0) {
+      setPairCode(null);
+      setPairNotice(`Connected to ${companionDevices[0].name}.`);
+    }
+  }, [pairCode, companionDevices]);
+
+  // Mirror completed/failed/running companion job state directly into its conversation turn
+  useEffect(() => {
+    if (!companionJobs.length) return;
+    const byId = new Map(companionJobs.map((j) => [j.id, j]));
+    setTurns((prev) => {
+      let changed = false;
+      const next = prev.map((t) => {
+        if (!t.companionJobId) return t;
+        const job = byId.get(t.companionJobId);
+        if (!job) return t;
+        const st = job.state || job.status;
+        if (st === "completed" && job.draft_text) {
+          const files = job.changed_files || [];
+          const cmds = job.command_results || [];
+          const sections: string[] = [job.draft_text.trim()];
+          if (files.length > 0) {
+            sections.push(`**Changed files (${files.length}):** ` + files.map((f) => `\`${f}\``).join(", "));
+          }
+          if (cmds.length > 0) {
+            const cmdLines = cmds.map((c) => `- \`${c.command}\` → exit ${c.exit_code}`).join("\n");
+            sections.push(`**Commands run:**\n${cmdLines}`);
+          }
+          if (job.diff_text && job.diff_text.trim()) {
+            const clipped = job.diff_text.length > 8000 ? `${job.diff_text.slice(0, 8000)}\n... [diff truncated]` : job.diff_text;
+            sections.push("```diff\n" + clipped + "\n```");
+          }
+          const rendered = sections.join("\n\n");
+          if (t.content !== rendered || t.streaming) {
+            changed = true;
+            return {
+              ...t,
+              content: rendered,
+              streaming: false,
+              error: undefined,
+              steps: (job.recent_steps || []).map((s, idx) => ({
+                id: `cj-${job.id}-${idx}`,
+                label: s.step || s.tool || "Step",
+                status: "done" as const,
+              })),
+            };
+          }
+        } else if (st === "failed" || st === "cancelled" || st === "expired") {
+          const msg = st === "cancelled"
+            ? "Local companion job was cancelled."
+            : job.error || `Local companion job ended (${st}).`;
+          if (t.error !== msg || t.streaming) {
+            changed = true;
+            return { ...t, streaming: false, error: msg };
+          }
+        } else if (st === "running" || st === "needs_input") {
+          const liveSteps = (job.recent_steps || []).map((s, idx) => ({
+            id: `cj-${job.id}-${idx}`,
+            label: s.step || s.tool || "Working",
+            status: "done" as const,
+          }));
+          if (st === "needs_input" && job.pending_permission) {
+            liveSteps.push({
+              id: `cj-${job.id}-perm`,
+              label: `Waiting for your approval: ${job.pending_permission.tool}`,
+              status: "done" as const,
+            });
+          }
+          if (liveSteps.length !== (t.steps?.length || 0)) {
+            changed = true;
+            return { ...t, steps: liveSteps };
+          }
+        }
+        return t;
+      });
+      return changed ? next : prev;
+    });
+  }, [companionJobs]);
 
   // Auto-scroll when in active thread
   useEffect(() => {
@@ -1918,6 +2043,12 @@ export const AgentWorkspace: React.FC<{
     };
 
     if (runnerId !== "builtin") {
+      const runnerTitle =
+        runnerId === "seed_coder"
+          ? "SeedCoder (MIT · Local Repo)"
+          : runnerId === "opencode"
+            ? "OpenCode (MIT)"
+            : "Goose (Apache-2.0)";
       if (!companionEnabled || !companionDevices.length) {
         setTurns((prev) => [
           ...prev,
@@ -1926,22 +2057,30 @@ export const AgentWorkspace: React.FC<{
             id: `a-${Date.now()}`,
             role: "assistant",
             content:
-              `### ${runnerId === "opencode" ? "OpenCode (MIT)" : "Goose (Apache-2.0)"} local companion is not paired yet\n\n` +
-              `Click **${runnerId === "opencode" ? "OpenCode" : "Goose"}** in the composer bar to generate a one-time pairing code and connect your machine, or switch back to **Built-in** to stream immediately.`,
+              `### ${runnerTitle} is not paired yet\n\n` +
+              `Click **${runtimeLabel}** in the composer bar and press **Download SeedCoder (.zip)** to pair your computer in one click (no API key copy-paste), or switch back to **Built-in** to stream immediately.`,
           },
         ]);
         return;
       }
       try {
+        const effectiveScope =
+          runnerId === "seed_coder"
+            ? "project_sandbox"
+            : scope === "project_sandbox"
+              ? "project_sandbox"
+              : "archive_read_draft";
         const targetSource = currentConvs[0]?.conversation_id || archiveSources[0]?.conversation_id || "";
         const created = await apiJson<{ job: CompanionJob }>("/api/v2/companion/jobs", {
           method: "POST",
           body: JSON.stringify({
             device_id: companionDevices[0].id,
-            source_conversation_id: targetSource,
+            conversation_id: effectiveScope === "project_sandbox" ? (currentConvs[0]?.conversation_id || "") : targetSource,
             prompt: text,
-            runner_id: runnerId,
-            capability_scope: scope === "project_sandbox" ? "project_sandbox" : "archive_read_draft",
+            runner: runnerId,
+            capability_scope: effectiveScope,
+            project_id: activeProject?.project_id || null,
+            workspace_path: workspacePath.trim() || null,
           }),
         });
         setCompanionJobs((prev) => [created.job, ...prev]);
@@ -1951,7 +2090,19 @@ export const AgentWorkspace: React.FC<{
           {
             id: `a-${Date.now()}`,
             role: "assistant",
-            content: `Dispatched job \`${created.job.id.slice(0, 8)}\` to **${companionDevices[0].name}** via **${runnerId}**. Any tool or source read will pause here for your explicit permission card.`,
+            companionJobId: created.job.id,
+            streaming: true,
+            content:
+              `Dispatched local coding task \`${created.job.id.slice(0, 8)}\` to **${companionDevices[0].name}** via **${runnerTitle}**` +
+              (workspacePath.trim() ? ` inside \`${workspacePath.trim()}\`` : "") +
+              `. Any file edit or shell command will pause below for your explicit **Allow / Deny** Permission Card.`,
+            usage: {
+              prompt_tokens: 0,
+              completion_tokens: 0,
+              cost_usd: 0,
+              provider: "local_companion",
+              model: runnerId === "seed_coder" ? "SeedCoder · OpenRouter ZDR" : runnerId,
+            },
           },
         ]);
       } catch (err) {
@@ -2361,11 +2512,69 @@ export const AgentWorkspace: React.FC<{
     }
   };
 
-  const decideCompanionPermission = async (jobId: string, permissionId: string, decision: "allow" | "deny") => {
+  const downloadCompanionInstaller = async () => {
+    setPairNotice(null);
+    setDownloadingCompanion(true);
+    try {
+      const resp = await apiJson<{ pairing_code?: string; code?: string }>("/api/v2/companion/pair/request", {
+        method: "POST",
+        body: JSON.stringify({ device_name: "SeedCoder-PC" }),
+      });
+      const code = resp.pairing_code || resp.code || "";
+      setPairCode(code || null);
+      const params = new URLSearchParams();
+      if (code) params.set("code", code);
+      if (workspacePath.trim()) params.set("workspace_path", workspacePath.trim());
+      const dlUrl = `/api/v2/companion/download?${params.toString()}`;
+      const a = document.createElement("a");
+      a.href = dlUrl;
+      a.download = "SeedReflections-SeedCoder.zip";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setPairNotice("Downloaded SeedReflections-SeedCoder.zip! Unzip it and double-click Run-Companion.cmd to pair automatically.");
+    } catch (err) {
+      setPairNotice((err as Error).message);
+    } finally {
+      setDownloadingCompanion(false);
+    }
+  };
+
+  const revokeCompanionDevice = async (deviceId: string) => {
+    try {
+      await apiJson("/api/v2/companion/devices/revoke", {
+        method: "POST",
+        body: JSON.stringify({ id: deviceId }),
+      });
+      await loadCompanionState();
+    } catch (err) {
+      setPairNotice((err as Error).message);
+    }
+  };
+
+  const cancelCompanionJob = async (jobId: string) => {
+    try {
+      await apiJson(`/api/v2/companion/jobs/${encodeURIComponent(jobId)}/cancel`, { method: "POST" });
+      await loadCompanionState();
+    } catch {
+      // ignore
+    }
+  };
+
+  const decideCompanionPermission = async (
+    jobId: string,
+    permissionId: string,
+    decision: "allow" | "deny",
+    expectedGeneration?: number,
+  ) => {
     try {
       await apiJson(`/api/v2/companion/jobs/${encodeURIComponent(jobId)}/permission`, {
         method: "POST",
-        body: JSON.stringify({ permission_id: permissionId, decision }),
+        body: JSON.stringify({
+          request_id: permissionId,
+          behavior: decision,
+          ...(typeof expectedGeneration === "number" ? { expected_generation: expectedGeneration } : {}),
+        }),
       });
       await loadCompanionState();
     } catch {
@@ -2524,7 +2733,14 @@ export const AgentWorkspace: React.FC<{
   const pendingPermissionJobs = companionJobs.filter((j) => Boolean(j.pending_permission));
   const isHomeState = turns.length === 0 && pendingPermissionJobs.length === 0;
 
-  const runtimeLabel = runnerId === "builtin" ? "Built-in" : runnerId === "opencode" ? "OpenCode" : "Goose";
+  const runtimeLabel =
+    runnerId === "builtin"
+      ? "Built-in"
+      : runnerId === "seed_coder"
+        ? "SeedCoder"
+        : runnerId === "opencode"
+          ? "OpenCode"
+          : "Goose";
   const scopeLabel =
     scope === "read_only" ? "Read-only" : scope === "draft_and_propose" ? "Draft & Propose" : "Project Sandbox";
   const selectedProviderReady = modelOptions
@@ -2953,21 +3169,31 @@ export const AgentWorkspace: React.FC<{
                   desc: "Direct workspace archive tools, diff proposals, and SSE streaming.",
                 },
                 {
+                  id: "seed_coder" as const,
+                  name: "SeedCoder (MIT · Local Repo)",
+                  desc: "Edit files & run tests in an authorized local folder with Permission Cards (uses your OpenRouter ZDR credits).",
+                },
+                {
                   id: "opencode" as const,
                   name: "OpenCode (MIT · Local Companion)",
-                  desc: "Local coding agent with explicit permission cards and project sandbox.",
+                  desc: "External OpenCode CLI for archive-grounded drafts via MCP.",
                 },
                 {
                   id: "goose" as const,
                   name: "Goose (Apache-2.0 · Local Companion)",
-                  desc: "Local MCP & automation agent with explicit approval gates.",
+                  desc: "External Goose MCP agent for archive-grounded drafts.",
                 },
               ].map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
                   className={`aw-pop-option ${runnerId === opt.id ? "selected" : ""}`}
-                  onClick={() => setRunnerId(opt.id)}
+                  onClick={() => {
+                    setRunnerId(opt.id);
+                    if (opt.id === "seed_coder") {
+                      setScope("project_sandbox");
+                    }
+                  }}
                 >
                   <strong>{opt.name}</strong>
                   <small>{opt.desc}</small>
@@ -2976,16 +3202,27 @@ export const AgentWorkspace: React.FC<{
 
               {runnerId !== "builtin" && (
                 <div style={{ borderTop: "1px solid var(--aw-border-subtle)", paddingTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>
-                  <div style={{ fontSize: 12, color: "var(--aw-text-secondary)" }}>
-                    {companionDevices.length
-                      ? `Paired device: ${companionDevices[0].name}`
-                      : companionEnabled
-                        ? "No local companion paired yet."
-                        : "Start server with SEED_REFLECTIONS_COMPANION_ENABLED=1 to enable local pairing."}
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, fontSize: 12, color: "var(--aw-text-secondary)" }}>
+                    <span>
+                      {companionDevices.length
+                        ? `Paired: ${companionDevices[0].name}`
+                        : companionEnabled
+                          ? "No local companion paired yet."
+                          : "Start server with SEED_REFLECTIONS_COMPANION_ENABLED=1 to enable local pairing."}
+                    </span>
+                    {companionDevices.length > 0 && (
+                      <button
+                        type="button"
+                        className="aw-lib-action-btn"
+                        onClick={() => void revokeCompanionDevice(companionDevices[0].id)}
+                      >
+                        Disconnect
+                      </button>
+                    )}
                   </div>
-                  {scope === "project_sandbox" && (
+                  {(runnerId === "seed_coder" || scope === "project_sandbox") && (
                     <div className="aw-pop-field">
-                      <label>Authorized project folder</label>
+                      <label>Authorized local project folder (optional override)</label>
                       <input
                         type="text"
                         className="aw-pop-input"
@@ -2996,13 +3233,25 @@ export const AgentWorkspace: React.FC<{
                     </div>
                   )}
                   {companionEnabled && (
-                    <button type="button" className="aw-btn-ghost" onClick={() => void requestCompanionPair()}>
-                      Generate pairing code
-                    </button>
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="aw-btn-primary"
+                        disabled={downloadingCompanion}
+                        onClick={() => void downloadCompanionInstaller()}
+                      >
+                        {downloadingCompanion ? "Packaging…" : "Download SeedCoder (.zip)"}
+                      </button>
+                      <button type="button" className="aw-btn-ghost" onClick={() => void requestCompanionPair()}>
+                        CLI Pair Code
+                      </button>
+                    </div>
                   )}
                   {pairCode && (
-                    <div className="aw-tool-detail">
-                      {`Pair code: ${pairCode}\npython -m scia_runtime.worker_cli --runner ${runnerId} --pair-code ${pairCode}`}
+                    <div className="aw-tool-detail" style={{ whiteSpace: "pre-wrap", fontSize: 11 }}>
+                      {runnerId === "seed_coder"
+                        ? `One-time pair code: ${pairCode}\nUnzip SeedReflections-SeedCoder.zip and double-click Run-Companion.cmd (auto-pairs with zero API key setup).`
+                        : `Pair code: ${pairCode}\npython -m scia_runtime.worker_cli run --server ${typeof window !== "undefined" ? window.location.origin : ""} --runner ${runnerId} --pair-code ${pairCode}`}
                     </div>
                   )}
                   {pairNotice && <div className="aw-alert">{pairNotice}</div>}
@@ -4521,7 +4770,7 @@ export const AgentWorkspace: React.FC<{
                 {pendingPermissionJobs.map((job) => (
                   <div key={job.id} className="aw-permission-card">
                     <div className="aw-deliverable-kicker" style={{ color: "var(--aw-amber)" }}>
-                      Local agent permission request · {job.runner_id || "companion"}
+                      Local repo permission request · {job.runner_id || job.runner || "seed_coder"}
                     </div>
                     <div>
                       <strong>{job.pending_permission?.tool}</strong>{" "}
@@ -4530,9 +4779,21 @@ export const AgentWorkspace: React.FC<{
                       )}
                     </div>
                     {job.pending_permission?.summary && (
-                      <div style={{ fontSize: 12.5, color: "var(--aw-text-secondary)" }}>
+                      <pre
+                        style={{
+                          fontSize: 11.5,
+                          color: "var(--aw-text-secondary)",
+                          background: "var(--aw-surface-subtle, rgba(15,23,42,0.04))",
+                          padding: "8px 10px",
+                          borderRadius: 6,
+                          overflowX: "auto",
+                          whiteSpace: "pre-wrap",
+                          margin: "6px 0",
+                          fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                        }}
+                      >
                         {job.pending_permission.summary}
-                      </div>
+                      </pre>
                     )}
                     <div className="aw-deliverable-actions">
                       <button
@@ -4540,7 +4801,12 @@ export const AgentWorkspace: React.FC<{
                         className="aw-btn-primary"
                         onClick={() =>
                           job.pending_permission &&
-                          void decideCompanionPermission(job.id, job.pending_permission.id, "allow")
+                          void decideCompanionPermission(
+                            job.id,
+                            job.pending_permission.request_id || job.pending_permission.id,
+                            "allow",
+                            job.pending_permission.generation ?? job.generation,
+                          )
                         }
                       >
                         Allow once
@@ -4550,14 +4816,47 @@ export const AgentWorkspace: React.FC<{
                         className="aw-btn-danger"
                         onClick={() =>
                           job.pending_permission &&
-                          void decideCompanionPermission(job.id, job.pending_permission.id, "deny")
+                          void decideCompanionPermission(
+                            job.id,
+                            job.pending_permission.request_id || job.pending_permission.id,
+                            "deny",
+                            job.pending_permission.generation ?? job.generation,
+                          )
                         }
                       >
-                        Deny
+                        Deny &amp; stop
                       </button>
                     </div>
                   </div>
                 ))}
+
+                {companionJobs
+                  .filter((j) => {
+                    const st = j.state || j.status;
+                    return (st === "queued" || st === "running") && !j.pending_permission;
+                  })
+                  .slice(0, 2)
+                  .map((job) => (
+                    <div key={`active-${job.id}`} className="aw-permission-card" style={{ borderColor: "var(--aw-border-subtle)" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                        <div className="aw-deliverable-kicker" style={{ color: "var(--aw-green, #16794b)", margin: 0 }}>
+                          {job.state === "running" ? "SeedCoder running locally" : "Queued for paired computer"} · {job.id.slice(0, 8)}
+                        </div>
+                        <button
+                          type="button"
+                          className="aw-lib-action-btn"
+                          onClick={() => void cancelCompanionJob(job.id)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                      {job.recent_steps && job.recent_steps.length > 0 && (
+                        <div style={{ fontSize: 12, color: "var(--aw-text-secondary)", marginTop: 4 }}>
+                          Latest: {job.recent_steps[job.recent_steps.length - 1].step}
+                        </div>
+                      )}
+                    </div>
+                  ))}
               </div>
             )}
           </div>

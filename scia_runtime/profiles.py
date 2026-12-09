@@ -64,6 +64,20 @@ AGENT_PROFILES: dict[str, AgentProfile] = {
             "quote (12-400 characters) directly from the cited message."
         ),
     ),
+    "repo_engineer": AgentProfile(
+        id="repo_engineer",
+        display_name="Local Repo Engineer (Sandbox)",
+        description="Inspects, edits, and verifies code strictly inside an authorized local project folder with mandatory Permission Cards before any file write or shell command.",
+        default_scope="project_sandbox",
+        allowed_scopes=frozenset({"project_sandbox"}),
+        require_verified_quote=False,
+        system_instructions=(
+            "You are SeedCoder, the SeedReflections Local Repo Engineer operating inside a strictly sandboxed "
+            "local project directory. Read files before editing them, keep changes minimal and surgical, "
+            "never touch secrets or paths outside the authorized repository root, and summarize every file edited "
+            "and every command/test result clearly."
+        ),
+    ),
 }
 
 

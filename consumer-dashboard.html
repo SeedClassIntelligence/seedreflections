@@ -9019,13 +9019,13 @@ async function mountAgentWorkspaceIfAvailable() {
       var link = document.createElement('link');
       link.id = 'seed-agent-workspace-css';
       link.rel = 'stylesheet';
-      link.href = '/assets/agent-workspace.css?v=20261209-05';
+      link.href = '/assets/agent-workspace.css?v=20261209-06';
       document.head.appendChild(link);
     }
     await new Promise(function(resolve, reject) {
       if (window.SeedAgentWorkspace) { resolve(); return; }
       var script = document.createElement('script');
-      script.src = '/assets/agent-workspace.js?v=20261209-05';
+      script.src = '/assets/agent-workspace.js?v=20261209-06';
       script.onload = resolve;
       script.onerror = reject;
       document.body.appendChild(script);

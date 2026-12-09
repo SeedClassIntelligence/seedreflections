@@ -8,6 +8,7 @@ from scia_runtime.base import (
 )
 from scia_runtime.goose_adapter import GooseAdapter
 from scia_runtime.opencode_adapter import OpenCodeAdapter
+from scia_runtime.seed_coder import SeedCoderAdapter
 from scia_runtime.profiles import (
     AGENT_PROFILES,
     AgentProfile,
@@ -27,6 +28,7 @@ __all__ = [
     "OpenCodeAdapter",
     "PermissionPrompt",
     "RuntimeAdapter",
+    "SeedCoderAdapter",
     "TaskRequest",
     "TaskResult",
     "build_governed_prompt",

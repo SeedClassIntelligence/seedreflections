@@ -34,6 +34,9 @@ class RunnerSpec:
         if self.execution_location == "server":
             installed = True
             binary_path = "builtin"
+        elif self.id == "seed_coder":
+            installed = True
+            binary_path = "builtin-python"
         elif self.binary_name:
             found = shutil.which(self.binary_name)
             installed = bool(found)
@@ -65,6 +68,17 @@ RUNNERS: dict[str, RunnerSpec] = {
         allowed_scopes=frozenset({"archive_read_draft", "external_tools"}),
         supports_streaming=True,
         requires_device_pairing=False,
+    ),
+    "seed_coder": RunnerSpec(
+        id="seed_coder",
+        display_name="SeedCoder Local Repo Companion",
+        license="MIT",
+        execution_location="local_companion",
+        allowed_scopes=frozenset({"project_sandbox", "archive_read_draft"}),
+        default_scope="project_sandbox",
+        supports_streaming=True,
+        requires_device_pairing=True,
+        verified_version="1.0.0",
     ),
     "opencode": RunnerSpec(
         id="opencode",
