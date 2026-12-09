@@ -87,6 +87,11 @@
     event.preventDefault(); setError(''); setStatus('');
     var token = $('token').value.trim(), server;
     try { server = S.normalizeServer($('server').value); } catch (e) { setError(e.message); return; }
+    var host = new URL(server).hostname;
+    if (host !== 'seedreflections.com' && host !== 'localhost' && host !== '127.0.0.1') {
+      setError('Use https://seedreflections.com (hosted) or http://127.0.0.1:8476 (Private Local).');
+      return;
+    }
     try {
       var granted = await chrome.permissions.request({ origins: [originPattern(server)] });   // must come straight from the click
       if (!granted) { setError('Chrome permission to reach your SeedReflections address was not granted.'); return; }

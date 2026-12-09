@@ -463,6 +463,8 @@ def download_browser_clipper_extension():
             rel = path.relative_to(_EXTENSION_DIR).as_posix()
             if any(part.startswith(".") or part == "__pycache__" for part in path.relative_to(_EXTENSION_DIR).parts):
                 continue
+            if rel.lower() == "readme.md":
+                continue
             zf.write(path, arcname=rel)
     return Response(
         content=buf.getvalue(),

@@ -1,7 +1,8 @@
-/* Reads the conversation that is open in the current tab as clean, lossless Markdown.
-   Nothing here runs unless the person clicks the extension button: it is injected on demand,
-   never declared as an always-on script. It only reads the page DOM. It does not click,
-   scroll, type or call any network API. */
+/* Reads the conversation open in the current tab as clean Markdown when the user clicks Capture.
+   Injected on demand via activeTab + scripting — never declared as an always-on content script or
+   background worker. Reads the page DOM only (and scrolls the conversation container top-to-bottom
+   when Full-Thread Capture is explicitly clicked so lazy-loaded/virtualized turns are recovered).
+   Makes zero network calls and never types, clicks, or modifies conversation content. */
 (function () {
   var SITES = [
     { platform: 'chatgpt', label: 'ChatGPT', hosts: ['chatgpt.com', 'chat.openai.com'], idPattern: /\/c\/([0-9a-zA-Z-]{8,})/, titleSuffix: /\s*[|\-–]\s*ChatGPT\s*$/i, genericTitle: /^ChatGPT$/i },

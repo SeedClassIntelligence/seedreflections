@@ -66,7 +66,7 @@ def _make_text_pdf_bytes(pages: list[str]) -> bytes:
 class ClipperV2AndLongDocsTests(unittest.TestCase):
     def test_clipper_v2_markdown_serializer_and_manifest(self):
         manifest = json.loads((ROOT / "extension/manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.3.0")
+        self.assertEqual(manifest["version"], "0.4.0")
         self.assertEqual(sorted(manifest["permissions"]), ["activeTab", "scripting", "storage"])
         self.assertNotIn("host_permissions", manifest)
         self.assertNotIn("content_scripts", manifest)

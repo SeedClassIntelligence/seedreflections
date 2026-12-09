@@ -35,14 +35,23 @@ def post(runtime, path, body, headers):
 
 class ExtensionTests(unittest.TestCase):
     def test_manifest_asks_for_the_least_it_needs(self):
-        manifest = json.loads((ROOT / "extension/manifest.json").read_text())
+        manifest = json.loads((ROOT / "extension/manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["manifest_version"], 3)
         self.assertEqual(sorted(manifest["permissions"]), ["activeTab", "scripting", "storage"])
         self.assertNotIn("host_permissions", manifest)                 # no standing access to any site
         self.assertNotIn("content_scripts", manifest)                  # nothing runs unless the person clicks
         self.assertNotIn("background", manifest)                       # nothing runs in the background
+        self.assertLessEqual(len(manifest["description"]), 132)        # Chrome Web Store hard limit
+        opt_hosts = manifest.get("optional_host_permissions") or []
+        for banned in ("https://*/*", "http://*/*", "<all_urls>", "*://*/*"):
+            self.assertNotIn(banned, opt_hosts)
         for icon in manifest["icons"].values():
             self.assertTrue((ROOT / "extension" / icon).exists())
+        # Zero eval / remote script execution (MV3 Remote Hosted Code policy)
+        for js_file in (ROOT / "extension").rglob("*.js"):
+            src = js_file.read_text(encoding="utf-8")
+            self.assertNotIn("eval(", src)
+            self.assertNotIn("new Function(", src)
 
     def test_local_server_lets_the_extension_deliver_with_a_token_and_nothing_else(self):
         runtime = UnifiedRuntime("local")
