@@ -135,6 +135,19 @@ class SeedCoderEndToEndTests(unittest.TestCase):
                 worker_src = zf.read("SeedCoder/seed_coder_worker.py").decode("utf-8")
                 compile(worker_src, "seed_coder_worker.py", "exec")
 
+            # Verify 1-click Private Local Launcher ZIP endpoint as well
+            local_dl = client.get("/api/v2/local/download")
+            self.assertEqual(local_dl.status_code, 200)
+            self.assertEqual(local_dl.headers["content-type"], "application/zip")
+            with zipfile.ZipFile(io.BytesIO(local_dl.content), "r") as zf:
+                lnames = set(zf.namelist())
+                self.assertIn("SeedReflections-Local/Start-Private-Local.cmd", lnames)
+                self.assertIn("SeedReflections-Local/start-private-local.sh", lnames)
+                self.assertIn("SeedReflections-Local/README-Private-Local.txt", lnames)
+                cmd_body = zf.read("SeedReflections-Local/Start-Private-Local.cmd").decode("utf-8")
+                self.assertIn("SEED_REFLECTIONS_MODE=local", cmd_body)
+                self.assertIn("127.0.0.1", cmd_body)
+
     def test_seed_coder_e2e_allow_edit_and_command_via_llm_proxy(self) -> None:
         turn = {"n": 0}
 

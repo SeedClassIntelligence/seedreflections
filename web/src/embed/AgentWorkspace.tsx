@@ -686,6 +686,27 @@ export const AgentWorkspace: React.FC<{
   const [pairCode, setPairCode] = useState<string | null>(null);
   const [pairNotice, setPairNotice] = useState<string | null>(null);
   const [downloadingCompanion, setDownloadingCompanion] = useState(false);
+  const [deploymentMode, setDeploymentMode] = useState<"local" | "hosted" | "enterprise">("hosted");
+  const [cloudDisclosureEnabled, setCloudDisclosureEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem("seed_cloud_disclosure_gate");
+      if (saved === "1") return true;
+      if (saved === "0") return false;
+    } catch {
+      // ignore
+    }
+    return false;
+  });
+  const [pendingCloudSend, setPendingCloudSend] = useState<{
+    text: string;
+    provider: string;
+    model: string;
+    billed: "platform" | "own_key";
+    convCount: number;
+    fileCount: number;
+    promptChars: number;
+    projectLabel: string;
+  } | null>(null);
 
   // Specialist Skills (built-in + custom workspace skills)
   const [availableSkills, setAvailableSkills] = useState<SkillSpec[]>([]);
@@ -1075,7 +1096,18 @@ export const AgentWorkspace: React.FC<{
 
   const loadCompanionState = useCallback(async () => {
     try {
-      const caps = await apiJson<{ companion?: boolean; local_companion?: boolean }>("/api/v2/capabilities");
+      const caps = await apiJson<{ companion?: boolean; local_companion?: boolean; mode?: string }>("/api/v2/capabilities");
+      const modeVal = (caps.mode || "hosted").toLowerCase();
+      const normMode: "local" | "hosted" | "enterprise" =
+        modeVal === "local" ? "local" : modeVal === "enterprise" ? "enterprise" : "hosted";
+      setDeploymentMode(normMode);
+      try {
+        if (normMode === "local" && localStorage.getItem("seed_cloud_disclosure_gate") === null) {
+          setCloudDisclosureEnabled(true);
+        }
+      } catch {
+        if (normMode === "local") setCloudDisclosureEnabled(true);
+      }
       const enabled = Boolean(caps.companion || caps.local_companion);
       setCompanionEnabled(enabled);
       if (enabled) {
@@ -2020,10 +2052,29 @@ export const AgentWorkspace: React.FC<{
     }
   };
 
-  const sendMessage = async (overridePrompt?: string) => {
+  const sendMessage = async (overridePrompt?: string, skipCloudDisclosure: boolean = false) => {
     const text = (overridePrompt ?? prompt).trim();
     if (!text || streaming) return;
 
+    const effectiveProvider = (provider || (billed === "own_key" ? "gemini" : "ollama")).toLowerCase();
+    const effectiveModel =
+      model || MODEL_PRESETS[effectiveProvider]?.defaultModel || "auto";
+
+    if (!skipCloudDisclosure && cloudDisclosureEnabled && runnerId === "builtin" && effectiveProvider !== "ollama") {
+      setPendingCloudSend({
+        text,
+        provider: effectiveProvider,
+        model: effectiveModel,
+        billed,
+        convCount: attachedConvs.length,
+        fileCount: attachedFiles.length,
+        promptChars: text.length,
+        projectLabel: activeProject ? `Project: ${activeProject.name}` : "All Workspace",
+      });
+      return;
+    }
+
+    setPendingCloudSend(null);
     const currentConvs = [...attachedConvs];
     const currentFiles = [...attachedFiles];
     setPrompt("");
@@ -2838,6 +2889,62 @@ export const AgentWorkspace: React.FC<{
         }}
       />
 
+      {pendingCloudSend && (
+        <div
+          className="aw-permission-card"
+          role="dialog"
+          aria-label="Confirm cloud transmission"
+          style={{ marginBottom: 8, borderColor: "rgba(22, 121, 75, 0.34)", background: "var(--aw-green-dim)" }}
+        >
+          <div className="aw-deliverable-kicker" style={{ color: "var(--aw-green)" }}>
+            Privacy Guard · Confirm Before Sending to Cloud
+          </div>
+          <div style={{ fontSize: 12.5, color: "var(--aw-text)", lineHeight: 1.5 }}>
+            Sending <strong>{pendingCloudSend.promptChars.toLocaleString()} chars</strong>
+            {pendingCloudSend.convCount > 0 ? ` + ${pendingCloudSend.convCount} attached thread(s)` : ""}
+            {pendingCloudSend.fileCount > 0 ? ` + ${pendingCloudSend.fileCount} file(s)` : ""} ({pendingCloudSend.projectLabel}) to{" "}
+            <code className="aw-inline-code">
+              {pendingCloudSend.provider} · {pendingCloudSend.model}
+            </code>
+            .
+          </div>
+          <div style={{ fontSize: 11.5, color: "var(--aw-text-secondary)", lineHeight: 1.45 }}>
+            {pendingCloudSend.provider === "openrouter" && pendingCloudSend.billed === "platform"
+              ? "Managed OpenRouter call requests Zero Data Retention (zdr: true, data_collection: deny) upstream. Content still leaves this machine over HTTPS."
+              : "Direct cloud API call under your selected provider's own retention and logging terms. Choose local Ollama if nothing should leave this computer."}
+          </div>
+          <div className="aw-deliverable-actions" style={{ marginTop: 2 }}>
+            <button
+              type="button"
+              className="aw-btn-primary"
+              onClick={() => void sendMessage(pendingCloudSend.text, true)}
+            >
+              Send to cloud
+            </button>
+            <button
+              type="button"
+              className="aw-btn-ghost"
+              onClick={() => {
+                setBilled("platform");
+                setProvider("ollama");
+                const ollamaMeta = modelOptions?.platform_ai?.providers.find((p) => p.provider === "ollama");
+                setModel(ollamaMeta?.installed_models?.[0] || MODEL_PRESETS.ollama.defaultModel);
+                setPendingCloudSend(null);
+              }}
+            >
+              Switch to Local Ollama
+            </button>
+            <button
+              type="button"
+              className="aw-btn-ghost"
+              onClick={() => setPendingCloudSend(null)}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
       {(recordingVoice || transcribingVoice || voiceNotice) && (
         <div className={`aw-voice-banner ${recordingVoice ? "recording" : ""}`}>
           {recordingVoice ? (
@@ -3442,6 +3549,53 @@ export const AgentWorkspace: React.FC<{
                   >
                     Manage my model keys in Settings →
                   </button>
+                )}
+
+                <label
+                  style={{
+                    display: "flex",
+                    alignItems: "flex-start",
+                    gap: 8,
+                    padding: "8px 10px",
+                    borderRadius: 8,
+                    border: "1px solid var(--aw-border-subtle)",
+                    background: "var(--aw-surface)",
+                    fontSize: 11.5,
+                    color: "var(--aw-text)",
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={cloudDisclosureEnabled}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setCloudDisclosureEnabled(next);
+                      try {
+                        localStorage.setItem("seed_cloud_disclosure_gate", next ? "1" : "0");
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    style={{ marginTop: 2 }}
+                  />
+                  <span>
+                    <strong>Privacy Guard: ask before sending to cloud</strong>
+                    <span style={{ display: "block", color: "var(--aw-text-muted)", fontSize: 11, marginTop: 2 }}>
+                      Shows exact payload size, destination provider, and retention tier before any non-local call.
+                    </span>
+                  </span>
+                </label>
+
+                {deploymentMode !== "local" && (
+                  <a
+                    href="/api/v2/local/download"
+                    download="SeedReflections-Private-Local.zip"
+                    className="aw-btn-ghost"
+                    style={{ width: "100%", textAlign: "center", textDecoration: "none", display: "block" }}
+                  >
+                    Download Private Local Launcher (.zip)
+                  </a>
                 )}
 
                 <div style={{ fontSize: 11, lineHeight: 1.45, color: "var(--aw-text-muted)" }}>
