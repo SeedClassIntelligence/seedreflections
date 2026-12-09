@@ -27,7 +27,7 @@ from scia_api.event_bus import WorkspaceEventBus
 from scia_api.legacy_bridge import proxy_to_legacy
 from scia_api.model_gateway_v2 import ModelGatewayV2
 from scia_api.model_router import WorkspaceRateLimiter
-from scia_api.routers import archive, artifacts, companion, connectors, mcp, review, seedbridge, system, work
+from scia_api.routers import archive, artifacts, companion, connectors, mcp, projects, review, seedbridge, system, work
 from scia_api.work_jobs import DeepWorkJobStore
 from scia_api.worker import BackgroundJobWorker
 from scia_api.working_memory import WorkingMemoryStore
@@ -184,6 +184,7 @@ def create_app(
 
     api.include_router(system.router)
     api.include_router(archive.router)
+    api.include_router(projects.router)
     api.include_router(review.router)
     api.include_router(artifacts.router)
     api.include_router(work.router)

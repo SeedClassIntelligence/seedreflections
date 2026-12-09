@@ -12,6 +12,7 @@ interface GlobalWorkspaceApi {
   clearSession: () => void;
   reloadSources: () => void;
   searchLibrary: (query: string) => void;
+  setActiveProject: (project: { project_id: string; name: string; description?: string } | null) => void;
 }
 
 let mountedRoot: Root | null = null;
@@ -59,6 +60,9 @@ const api: GlobalWorkspaceApi = {
   },
   searchLibrary(query) {
     activeHandle?.searchLibrary(query);
+  },
+  setActiveProject(project) {
+    activeHandle?.setActiveProject(project);
   },
 };
 

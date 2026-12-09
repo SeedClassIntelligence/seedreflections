@@ -6256,6 +6256,7 @@ async function openArchiveConversation(conversationId, focusMessageId) {
     html += '<button class="btn btn-primary" onclick="activateArchiveWork(\'continue\')">▶ Continue</button>';
     html += '<button class="btn btn-ghost" onclick="activateArchiveWork(\'plan\')">Plan</button>';
     html += '<button class="btn btn-ghost" onclick="activateArchiveWork(\'explore\')">Explore</button>';
+    html += '<button class="btn btn-ghost" onclick="promptAssignConversationToProject(\'' + escHtml(conversationId) + '\')">＋ Add to Project</button>';
     html += '<button class="btn btn-ghost" onclick="analyzeArchiveConversation(\'' + escHtml(conversationId) + '\')">Map Ideas</button>';
     html += '<button class="btn btn-ghost" onclick="downloadReadableConversation(\'' + escHtml(conversationId) + '\', \'html\')" title="Download a clean offline HTML page you can read or Print to PDF">Download HTML / PDF</button>';
     html += '<button class="btn btn-ghost" onclick="downloadReadableConversation(\'' + escHtml(conversationId) + '\', \'md\')" title="Download plain-text Markdown">Download Markdown</button></div>';
@@ -8590,6 +8591,73 @@ async function submitInlineNewProject(presetName, presetMission) {
   }
 }
 
+function enterIsolatedProjectInWorkspace(projectId, projectName, description) {
+  switchDashTab('workspace');
+  if (window.SeedAgentWorkspace && typeof window.SeedAgentWorkspace.setActiveProject === 'function') {
+    window.SeedAgentWorkspace.setActiveProject({
+      project_id: projectId,
+      name: projectName || 'Project',
+      description: description || ''
+    });
+  }
+}
+
+async function promptAssignConversationToProject(conversationId) {
+  try {
+    var resp = await productFetch('/projects/summary');
+    var data = resp.ok ? await resp.json() : { projects: [] };
+    var projs = data.projects || [];
+    if (!projs.length) {
+      showToast('Create a Project first in the Projects tab or Workspace Project switcher.');
+      return;
+    }
+    var listText = projs.map(function(p, i) { return (i + 1) + '. ' + p.name + ' (' + (p.conversation_count || 0) + ' sources)'; }).join('\n');
+    var pick = window.prompt('Add this conversation to which isolated Project?\n\n' + listText + '\n\nEnter number (1-' + projs.length + '):', '1');
+    if (!pick) return;
+    var idx = parseInt(pick, 10) - 1;
+    if (isNaN(idx) || idx < 0 || idx >= projs.length) {
+      showToast('Invalid project number.');
+      return;
+    }
+    var target = projs[idx];
+    var addResp = await productFetch('/projects/' + encodeURIComponent(target.project_id) + '/conversations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conversation_ids: [conversationId] })
+    });
+    var addData = await addResp.json();
+    if (!addResp.ok) throw new Error(addData.detail || addData.error || 'Could not assign conversation');
+    showToast('Added to isolated project "' + target.name + '" (' + (addData.conversation_count || 0) + ' total sources).');
+    if (window.SeedAgentWorkspace && typeof window.SeedAgentWorkspace.reloadSources === 'function') {
+      window.SeedAgentWorkspace.reloadSources();
+    }
+  } catch (err) {
+    showToast(err.message || 'Could not add conversation to project.');
+  }
+}
+
+async function createIsolatedProjectFromCluster(name, description, matchQuery) {
+  try {
+    var resp = await productFetch('/projects/isolated', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: name,
+        description: description || '',
+        match_query: matchQuery || name
+      })
+    });
+    var data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || data.error || 'Could not create isolated project');
+    var proj = data.project;
+    showToast('Created isolated project "' + proj.name + '" with ' + Number(data.assigned || 0) + ' assigned sources!');
+    await loadProjectsSpace(true);
+    enterIsolatedProjectInWorkspace(proj.project_id, proj.name, proj.description || '');
+  } catch (err) {
+    showToast(err.message || 'Could not create project.');
+  }
+}
+
 function openProjectInWorkspace(queryTerm) {
   switchDashTab('workspace');
   if (queryTerm && window.SeedAgentWorkspace && typeof window.SeedAgentWorkspace.searchLibrary === 'function') {
@@ -8640,7 +8708,7 @@ async function loadProjectsSpace() {
 
   try {
     var results = await Promise.all([
-      productFetch('/projects'),
+      productFetch('/projects/summary'),
       productFetch('/projects/discover?limit=12')
     ]);
     var projData = results[0].ok ? await results[0].json() : { projects: [] };
@@ -8648,28 +8716,32 @@ async function loadProjectsSpace() {
     var saved = projData.projects || [];
     var clusters = discData.clusters || [];
 
-    if (savedCount) savedCount.textContent = saved.length + ' saved project' + (saved.length === 1 ? '' : 's');
+    if (savedCount) savedCount.textContent = saved.length + ' isolated project' + (saved.length === 1 ? '' : 's');
     if (clustersCount) clustersCount.textContent = clusters.length + ' theme' + (clusters.length === 1 ? '' : 's') + ' detected across ' + Number(discData.total_conversations || 0).toLocaleString() + ' conversations';
 
     if (!saved.length) {
-      savedGrid.innerHTML = '<div class="card" style="grid-column:1/-1"><div class="card-body" style="display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap"><div><strong>No saved projects yet.</strong><div style="font-size:12.5px;color:var(--text-muted);margin-top:4px">Create a project above or click <em>Create Project</em> on any suggested theme below to organize your work.</div></div><button type="button" class="btn btn-primary btn-sm" onclick="toggleInlineNewProjectForm(true)">＋ Create first project</button></div></div>';
+      savedGrid.innerHTML = '<div class="card" style="grid-column:1/-1"><div class="card-body" style="display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap"><div><strong>No saved projects yet.</strong><div style="font-size:12.5px;color:var(--text-muted);margin-top:4px">Create a project above or click <em>Create Isolated Project</em> on any suggested theme below to wall off its conversations, docs, and AI rules.</div></div><button type="button" class="btn btn-primary btn-sm" onclick="toggleInlineNewProjectForm(true)">＋ Create first project</button></div></div>';
     } else {
       savedGrid.innerHTML = saved.map(function(p) {
         var pid = p.project_id || p.id || '';
         var name = p.name || p.title || 'Untitled Project';
-        var mission = p.mission || 'Focused workspace initiative for linked seeds, decisions, and deliverables.';
+        var desc = p.description || p.mission || 'Isolated workspace project with dedicated sources, memory, and standing rules.';
+        var convCount = Number(p.conversation_count || 0);
+        var safePid = escHtml(pid).replace(/'/g, "\\'");
+        var safeName = escHtml(name).replace(/'/g, "\\'");
+        var safeDesc = escHtml(desc).replace(/'/g, "\\'");
         return '<article class="card" style="display:flex;flex-direction:column;justify-content:space-between">' +
           '<div class="card-body" style="display:flex;flex-direction:column;gap:8px">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">' +
-              '<span class="archive-platform">' + escHtml(p.stage || 'Active') + '</span>' +
-              '<span style="font-size:11.5px;color:var(--text-muted)">' + Number(p.seed_count || 0) + ' seeds</span>' +
+              '<span class="archive-platform">Isolated Project</span>' +
+              '<span style="font-size:11.5px;color:var(--text-muted)">' + convCount.toLocaleString() + ' source' + (convCount === 1 ? '' : 's') + (p.instructions ? ' · rules active' : '') + '</span>' +
             '</div>' +
             '<h4 style="margin:0;font-size:16px;font-weight:700">' + escHtml(name) + '</h4>' +
-            '<p style="margin:0;font-size:12.5px;color:var(--text-muted);line-height:1.5">' + escHtml(mission) + '</p>' +
+            '<p style="margin:0;font-size:12.5px;color:var(--text-muted);line-height:1.5">' + escHtml(desc) + '</p>' +
             '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;padding-top:10px;border-top:1px solid var(--border)">' +
-              '<button type="button" class="btn btn-primary btn-sm" onclick="openProjectInWorkspace(\'' + escHtml(name).replace(/'/g, "\\'") + '\')">Open in Workspace</button>' +
-              '<button type="button" class="btn btn-ghost btn-sm" onclick="downloadSavedProjectContext(\'' + escHtml(pid) + '\',\'' + escHtml(name).replace(/'/g, "\\'") + '\')">Brief (.md)</button>' +
-              '<button type="button" class="btn btn-ghost btn-sm" onclick="downloadProjectDossier(\'' + escHtml(name).replace(/'/g, "\\'") + '\',\'zip\')">Dossier (.zip)</button>' +
+              '<button type="button" class="btn btn-primary btn-sm" onclick="enterIsolatedProjectInWorkspace(\'' + safePid + '\',\'' + safeName + '\',\'' + safeDesc + '\')">Enter Project →</button>' +
+              '<button type="button" class="btn btn-ghost btn-sm" onclick="downloadSavedProjectContext(\'' + safePid + '\',\'' + safeName + '\')">Brief (.md)</button>' +
+              '<button type="button" class="btn btn-ghost btn-sm" onclick="downloadProjectDossier(\'' + safeName + '\',\'zip\')">Dossier (.zip)</button>' +
             '</div>' +
           '</div>' +
         '</article>';
@@ -8682,7 +8754,7 @@ async function loadProjectsSpace() {
       clustersGrid.innerHTML = clusters.map(function(c) {
         var safeName = escHtml(c.name || 'Theme');
         var safeQuery = String(c.query || c.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-        var safeMission = ('Grouped from ' + c.conversation_count + ' conversations (' + Number(c.message_count || 0).toLocaleString() + ' messages) matching "' + (c.query || c.name) + '".').replace(/'/g, "\\'");
+        var safeMission = ('Isolated project from ' + c.conversation_count + ' conversations (' + Number(c.message_count || 0).toLocaleString() + ' messages) matching "' + (c.query || c.name) + '".').replace(/'/g, "\\'");
         var sampleHtml = (c.sample_conversations || []).slice(0, 3).map(function(s) {
           return '<div style="font-size:12px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">· ' + escHtml(s.title) + '</div>';
         }).join('');
@@ -8695,8 +8767,8 @@ async function loadProjectsSpace() {
             '<h4 style="margin:0;font-size:16px;font-weight:700">' + safeName + '</h4>' +
             '<div style="display:flex;flex-direction:column;gap:3px">' + sampleHtml + '</div>' +
             '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;padding-top:10px;border-top:1px solid var(--border)">' +
-              '<button type="button" class="btn btn-primary btn-sm" onclick="submitInlineNewProject(\'' + safeName.replace(/'/g, "\\'") + '\',\'' + safeMission + '\')">＋ Create Project</button>' +
-              '<button type="button" class="btn btn-ghost btn-sm" onclick="openProjectInWorkspace(\'' + safeQuery + '\')">Open in Workspace</button>' +
+              '<button type="button" class="btn btn-primary btn-sm" onclick="createIsolatedProjectFromCluster(\'' + safeName.replace(/'/g, "\\'") + '\',\'' + safeMission + '\',\'' + safeQuery + '\')">＋ Create Isolated Project</button>' +
+              '<button type="button" class="btn btn-ghost btn-sm" onclick="openProjectInWorkspace(\'' + safeQuery + '\')">Browse Chats</button>' +
               '<button type="button" class="btn btn-ghost btn-sm" onclick="downloadProjectDossier(\'' + safeQuery + '\',\'zip\')">Dossier (.zip)</button>' +
             '</div>' +
           '</div>' +
@@ -8947,13 +9019,13 @@ async function mountAgentWorkspaceIfAvailable() {
       var link = document.createElement('link');
       link.id = 'seed-agent-workspace-css';
       link.rel = 'stylesheet';
-      link.href = '/assets/agent-workspace.css?v=20261209-04';
+      link.href = '/assets/agent-workspace.css?v=20261209-05';
       document.head.appendChild(link);
     }
     await new Promise(function(resolve, reject) {
       if (window.SeedAgentWorkspace) { resolve(); return; }
       var script = document.createElement('script');
-      script.src = '/assets/agent-workspace.js?v=20261209-04';
+      script.src = '/assets/agent-workspace.js?v=20261209-05';
       script.onload = resolve;
       script.onerror = reject;
       document.body.appendChild(script);

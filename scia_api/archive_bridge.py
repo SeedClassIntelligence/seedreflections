@@ -78,39 +78,58 @@ def list_conversations(
     limit: int = 250,
     offset: int = 0,
     sort: str = "newest",
+    allowed_ids: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
-    """List conversations across `UnifiedArchiveRepository` and (when bridged) legacy archive stores."""
+    """List conversations across `UnifiedArchiveRepository` and (when bridged) legacy archive stores.
+
+    When `allowed_ids` is provided (even if empty — e.g. an isolated Project with 0 assigned chats),
+    results are strictly filtered to conversations whose ID is in `allowed_ids`.
+    """
     sort_key = (sort or "newest").strip().lower()
-    primary = runtime.repo.list_conversations(workspace_id, query=query, limit=limit, offset=offset, sort=sort_key)
+    if allowed_ids is not None and len(allowed_ids) == 0:
+        return [], 0
+
+    filtering = allowed_ids is not None
+    need_full_scan = filtering or sort_key != "newest"
+    fetch_cap = 2000 if need_full_scan else min(2000, max(limit + offset, 50))
+
+    primary = runtime.repo.list_conversations(
+        workspace_id, query=query, limit=fetch_cap if need_full_scan else limit, offset=0 if need_full_scan else offset, sort=sort_key
+    )
     primary_total = runtime.repo.count_conversations(workspace_id, query=query)
     if not runtime.legacy_data_bridge:
+        if filtering:
+            filtered = [item for item in primary if (item.get("conversation_id") or item.get("id")) in allowed_ids]
+            return filtered[offset : offset + limit], len(filtered)
         return primary, primary_total
 
     # Merge legacy conversations imported via SeedBridge, Upload export, Paste, or Web fetch.
     try:
-        fetch_cap = min(2000, max(limit + offset, 2000 if sort_key != "newest" else 50))
         if primary_total == 0:
             if workspace_id == "local":
-                legacy_items = archive_store.list_conversations(query, limit=fetch_cap, offset=0 if sort_key != "newest" else offset)
+                legacy_items = archive_store.list_conversations(query, limit=fetch_cap, offset=0 if need_full_scan else offset)
                 legacy_total = archive_store.count_conversations(query)
             else:
                 legacy_items = tenant_archive_store.list_conversations(
-                    workspace_id, query, limit=fetch_cap, offset=0 if sort_key != "newest" else offset
+                    workspace_id, query, limit=fetch_cap, offset=0 if need_full_scan else offset
                 )
                 legacy_total = tenant_archive_store.count_conversations(workspace_id, query)
             out: list[dict[str, Any]] = []
             for raw in legacy_items:
                 norm = _normalize_legacy_conversation(raw)
                 norm.pop("messages", None)
+                cid = norm.get("conversation_id") or norm.get("id")
+                if filtering and cid not in allowed_ids:
+                    continue
                 out.append(norm)
             if sort_key != "newest":
-                out = _sort_conversations(out, sort_key)[offset : offset + limit]
-            else:
-                out = out[:limit]
-            return out, max(len(out), int(legacy_total or 0))
+                out = _sort_conversations(out, sort_key)
+            if filtering:
+                return out[offset : offset + limit], len(out)
+            if sort_key != "newest":
+                return out[offset : offset + limit], max(len(out), int(legacy_total or 0))
+            return out[:limit], max(len(out), int(legacy_total or 0))
 
-        if sort_key != "newest":
-            primary = runtime.repo.list_conversations(workspace_id, query=query, limit=fetch_cap, offset=0, sort=sort_key)
         if workspace_id == "local":
             legacy_items = archive_store.list_conversations(query, limit=fetch_cap, offset=0)
             legacy_total = archive_store.count_conversations(query)
@@ -120,6 +139,9 @@ def list_conversations(
             )
             legacy_total = tenant_archive_store.count_conversations(workspace_id, query)
     except Exception:
+        if filtering:
+            filtered = [item for item in primary if (item.get("conversation_id") or item.get("id")) in allowed_ids]
+            return filtered[offset : offset + limit], len(filtered)
         return primary, primary_total
 
     by_id: dict[str, dict[str, Any]] = {}
@@ -127,6 +149,8 @@ def list_conversations(
     for item in primary:
         cid = item.get("conversation_id") or item.get("id")
         if cid and cid not in by_id:
+            if filtering and cid not in allowed_ids:
+                continue
             norm = dict(item)
             norm.setdefault("id", cid)
             norm.setdefault("platform", norm.get("source_provider") or "archive")
@@ -136,6 +160,8 @@ def list_conversations(
     for raw in legacy_items:
         cid = raw.get("conversation_id") or raw.get("id")
         if cid and cid not in by_id:
+            if filtering and cid not in allowed_ids:
+                continue
             extra_legacy += 1
             norm = _normalize_legacy_conversation(raw)
             norm.pop("messages", None)
@@ -144,6 +170,8 @@ def list_conversations(
 
     if sort_key != "newest":
         ordered = _sort_conversations(ordered, sort_key)
+    if filtering:
+        return ordered[offset : offset + limit], len(ordered)
     total = max(len(ordered), primary_total + max(0, legacy_total - (len(legacy_items) - extra_legacy)))
     return ordered[offset : offset + limit], total
 
@@ -153,9 +181,12 @@ def archive_inventory(
     workspace_id: str,
     *,
     terms: list[str] | None = None,
+    allowed_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     """Compute exact 100%-archive statistics, platform counts, detected project clusters, and exact term counts."""
-    all_convs, total = list_conversations(runtime, workspace_id, query="", limit=2000, offset=0, sort="newest")
+    all_convs, total = list_conversations(
+        runtime, workspace_id, query="", limit=2000, offset=0, sort="newest", allowed_ids=allowed_ids
+    )
     by_platform: Counter[str] = Counter()
     dates: list[str] = []
     # Extract recurring project/entity tokens from titles + snippets across the whole archive
@@ -194,7 +225,7 @@ def archive_inventory(
         if cnt < 2:
             continue
         # Cross-verify exact full-text conversation count across messages too (not just titles/snippets!)
-        _, exact_total = list_conversations(runtime, workspace_id, query=entity_labels[low], limit=5, offset=0)
+        _, exact_total = list_conversations(runtime, workspace_id, query=entity_labels[low], limit=5, offset=0, allowed_ids=allowed_ids)
         top_clusters.append({
             "name": entity_labels[low],
             "title_or_snippet_hits": cnt,
@@ -208,7 +239,7 @@ def archive_inventory(
         t = str(raw_term or "").strip()
         if not t:
             continue
-        hits, exact_total = list_conversations(runtime, workspace_id, query=t, limit=6, offset=0)
+        hits, exact_total = list_conversations(runtime, workspace_id, query=t, limit=6, offset=0, allowed_ids=allowed_ids)
         term_counts.append({
             "term": t,
             "exact_conversation_count": exact_total,

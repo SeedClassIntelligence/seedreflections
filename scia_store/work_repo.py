@@ -111,6 +111,12 @@ class WorkSessionRepository:
                     out["pinned"] = bool(out.get("pinned", 0))
                     return out
                 raise KeyError("Work session not found in workspace")
+            if project_id:
+                conn.execute(
+                    """INSERT OR IGNORE INTO projects(id, workspace_id, name, status, goal_summary, created_at, updated_at)
+                       VALUES(?, ?, ?, 'active', '', ?, ?)""",
+                    (str(project_id), ws, str(project_id), now, now),
+                )
             sid = uuid.uuid4().hex
             conn.execute(
                 """INSERT INTO work_sessions(id, workspace_id, project_id, seed_id, runtime_kind, model_id, title, pinned, created_at, updated_at)
@@ -122,23 +128,26 @@ class WorkSessionRepository:
         out["pinned"] = bool(out.get("pinned", 0))
         return out
 
-    def list_sessions(self, workspace_id: str, limit: int = 50) -> list[dict[str, Any]]:
+    def list_sessions(self, workspace_id: str, limit: int = 50, *, project_id: str | None = None) -> list[dict[str, Any]]:
         ws = _require_workspace(workspace_id)
         lim = max(1, min(int(limit), 100))
+        pid = str(project_id or "").strip()
         with self.db.connect() as conn:
             _ensure_session_columns(conn)
+            where = "WHERE s.workspace_id = ? AND s.project_id = ?" if pid else "WHERE s.workspace_id = ?"
+            params = (ws, pid, lim) if pid else (ws, lim)
             rows = conn.execute(
-                """SELECT s.*,
+                f"""SELECT s.*,
                           (SELECT COUNT(*) FROM work_turns t WHERE t.session_id = s.id AND t.workspace_id = s.workspace_id) AS turn_count,
                           (SELECT t.content FROM work_turns t WHERE t.session_id = s.id AND t.workspace_id = s.workspace_id AND t.role = 'user' ORDER BY t.ordinal ASC LIMIT 1) AS first_user_msg,
                           (SELECT t.content FROM work_turns t WHERE t.session_id = s.id AND t.workspace_id = s.workspace_id ORDER BY t.ordinal DESC LIMIT 1) AS last_msg,
                           (SELECT t.role FROM work_turns t WHERE t.session_id = s.id AND t.workspace_id = s.workspace_id ORDER BY t.ordinal DESC LIMIT 1) AS last_role,
                           (SELECT COUNT(*) FROM work_proposals p WHERE p.session_id = s.id AND p.workspace_id = s.workspace_id AND p.status = 'pending') AS pending_proposals
                    FROM work_sessions s
-                   WHERE s.workspace_id = ?
+                   {where}
                    ORDER BY s.pinned DESC, s.updated_at DESC
                    LIMIT ?""",
-                (ws, lim),
+                params,
             ).fetchall()
         results: list[dict[str, Any]] = []
         for r in rows:

@@ -38,11 +38,17 @@ def list_conversations(
     limit: int = Query(default=250, ge=1, le=2000),
     offset: int = Query(default=0, ge=0),
     sort: str = Query(default="newest", pattern="^(newest|oldest|title_asc|title_desc|platform)$"),
+    project_id: str = Query(default="", max_length=120),
     session: SessionContext = Depends(require_authenticated),
     runtime: AppRuntime = Depends(get_runtime),
 ):
+    allowed_ids: set[str] | None = None
+    pid = project_id.strip()
+    if pid:
+        from scia_api.routers.projects import get_project_store
+        allowed_ids = get_project_store(runtime).list_conversation_ids(session.workspace_id, pid)
     items, total = archive_bridge.list_conversations(
-        runtime, session.workspace_id, query=q, limit=limit, offset=offset, sort=sort
+        runtime, session.workspace_id, query=q, limit=limit, offset=offset, sort=sort, allowed_ids=allowed_ids
     )
     return {
         "conversations": items,
@@ -50,6 +56,7 @@ def list_conversations(
         "limit": limit,
         "offset": offset,
         "sort": sort,
+        "project_id": pid or None,
         "has_more": (offset + len(items)) < total,
     }
 

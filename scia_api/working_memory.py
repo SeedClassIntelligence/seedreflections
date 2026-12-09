@@ -132,18 +132,39 @@ def build_working_memory_block(
     runtime: Any,
     workspace_id: str,
     memory_store: WorkingMemoryStore | None = None,
+    *,
+    project_id: str | None = None,
+    project_meta: dict[str, Any] | None = None,
+    project_instructions: str = "",
+    allowed_conv_ids: set[str] | None = None,
 ) -> tuple[str, dict[str, int]]:
-    """Assemble a concise, strictly bounded Workspace Memory brief for the system prompt."""
+    """Assemble a concise, strictly bounded Workspace Memory brief (isolated when `project_id` is active)."""
     from scia_api import archive_bridge
 
     lines: list[str] = []
     stats = {"notes": 0, "projects": 0, "seeds": 0, "decisions": 0, "conversations": 0}
+    pid = str(project_id or "").strip()
+
+    if pid:
+        pname = str((project_meta or {}).get("name") or pid).strip()
+        pdesc = str((project_meta or {}).get("description") or "").strip()
+        lines.append(f"ACTIVE ISOLATED PROJECT: {pname}" + (f" — {pdesc}" if pdesc else ""))
+        stats["projects"] = 1
+        if project_instructions.strip():
+            lines.append("Project Custom Instructions (follow strictly for this project):")
+            lines.append(project_instructions.strip()[:1400])
 
     try:
-        notes = memory_store.list_notes(workspace_id, limit=12) if memory_store else []
+        all_notes = memory_store.list_notes(workspace_id, limit=30) if memory_store else []
+        if pid:
+            proj_cat = f"project:{pid}"
+            notes = [n for n in all_notes if str(n.get("category") or "").strip() == proj_cat][:12]
+        else:
+            notes = [n for n in all_notes if not str(n.get("category") or "").startswith("project:")][:12]
         stats["notes"] = len(notes)
         if notes:
-            lines.append("Standing Workspace Memory (user preferences, goals, & pinned facts):")
+            header = "Project Memory Notes:" if pid else "Standing Workspace Memory (user preferences, goals, & pinned facts):"
+            lines.append(header)
             for n in notes:
                 lines.append(f"- [{n.get('category', 'general')}] {n.get('note_key')}: {n.get('content')}")
     except Exception:
@@ -152,13 +173,17 @@ def build_working_memory_block(
     try:
         ws_data = archive_bridge.get_workspace_snapshot(runtime, workspace_id) if hasattr(archive_bridge, "get_workspace_snapshot") else {}
         if not ws_data:
-            # Lightweight fallback via repo / workspace_store
             import workspace_store
             ws_data = workspace_store.load_workspace(workspace_id) or {}
-        projects = (ws_data.get("projects") or [])[:6]
-        seeds = (ws_data.get("seeds") or [])[:8]
-        decisions = (ws_data.get("decisions") or [])[:6]
-        stats["projects"] = len(projects)
+        if pid:
+            seeds = [s for s in (ws_data.get("seeds") or []) if str(s.get("project_id") or "") == pid][:8]
+            decisions = [d for d in (ws_data.get("decisions") or []) if str(d.get("project_id") or "") == pid][:6]
+            projects = []
+        else:
+            projects = (ws_data.get("projects") or [])[:6]
+            seeds = (ws_data.get("seeds") or [])[:8]
+            decisions = (ws_data.get("decisions") or [])[:6]
+            stats["projects"] = len(projects)
         stats["seeds"] = len(seeds)
         stats["decisions"] = len(decisions)
         if projects:
@@ -169,13 +194,13 @@ def build_working_memory_block(
                 if name:
                     lines.append(f"- {name}" + (f": {purpose}" if purpose else ""))
         if decisions:
-            lines.append("Confirmed Decisions:")
+            lines.append("Confirmed Project Decisions:" if pid else "Confirmed Decisions:")
             for d in decisions:
-                stmt = str(d.get("decision_statement") or d.get("title") or "").strip()[:160]
+                stmt = str(d.get("decision_statement") or d.get("statement") or d.get("title") or "").strip()[:160]
                 if stmt:
                     lines.append(f"- {stmt}")
         if seeds:
-            lines.append("Confirmed Ideas / Seeds:")
+            lines.append("Confirmed Project Ideas / Seeds:" if pid else "Confirmed Ideas / Seeds:")
             for s in seeds:
                 title = str(s.get("title") or "").strip()[:120]
                 if title:
@@ -184,12 +209,19 @@ def build_working_memory_block(
         pass
 
     try:
-        _rows, total_convs = archive_bridge.list_conversations(runtime, workspace_id, query="", limit=1, offset=0)
-        stats["conversations"] = int(total_convs or 0)
-        if stats["conversations"] > 0:
+        if pid and allowed_conv_ids is not None:
+            stats["conversations"] = len(allowed_conv_ids)
             lines.append(
-                f"Archive Inventory: {stats['conversations']} imported conversation(s) available via search_archive / read_conversation."
+                f"Isolated Project Archive: {stats['conversations']} source conversation(s)/doc(s) assigned to this project. "
+                "Archive search and analytics are strictly scoped to this project only."
             )
+        else:
+            _rows, total_convs = archive_bridge.list_conversations(runtime, workspace_id, query="", limit=1, offset=0)
+            stats["conversations"] = int(total_convs or 0)
+            if stats["conversations"] > 0:
+                lines.append(
+                    f"Archive Inventory: {stats['conversations']} imported conversation(s) available via search_archive / read_conversation."
+                )
     except Exception:
         pass
 

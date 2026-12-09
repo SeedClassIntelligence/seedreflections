@@ -136,6 +136,16 @@ export interface WorkspaceHostCallbacks {
   onOpenSettings?: () => void;
 }
 
+export interface ProjectSummary {
+  project_id: string;
+  id?: string;
+  name: string;
+  description?: string;
+  instructions?: string;
+  conversation_count?: number;
+  thread_count?: number;
+}
+
 export interface WorkspaceBridgeHandle {
   setFocusSeed: (seed: { seed_id: string; title: string } | null) => void;
   attachConversation: (conv: { conversation_id: string; title: string; platform?: string }) => void;
@@ -143,6 +153,7 @@ export interface WorkspaceBridgeHandle {
   clearSession: () => void;
   reloadSources: () => void;
   searchLibrary: (query: string) => void;
+  setActiveProject: (project: { project_id: string; name: string; description?: string } | null) => void;
 }
 
 interface AttachedFile {
@@ -400,7 +411,7 @@ interface ModelOptionsCatalog {
   connection_note: string;
 }
 
-type PopoverKind = null | "sessions" | "sources" | "runtime" | "model" | "scope" | "skills";
+type PopoverKind = null | "sessions" | "sources" | "runtime" | "model" | "scope" | "skills" | "projects";
 type CanvasTab = "live" | "preview" | "edit" | "diff" | "source";
 type RecentFilter = "all" | "seeds" | "sources" | "artifacts";
 
@@ -585,6 +596,16 @@ export const AgentWorkspace: React.FC<{
 
   // Context attachments & focus
   const [focusSeed, setFocusSeed] = useState<{ seed_id: string; title: string } | null>(null);
+  const [projectsList, setProjectsList] = useState<ProjectSummary[]>([]);
+  const [activeProject, setActiveProjectState] = useState<ProjectSummary | null>(null);
+  const [projectModal, setProjectModal] = useState<null | "create" | "instructions" | "bulk_assign">(null);
+  const [newProjName, setNewProjName] = useState("");
+  const [newProjDesc, setNewProjDesc] = useState("");
+  const [newProjMatchQuery, setNewProjMatchQuery] = useState("");
+  const [projInstructionsDraft, setProjInstructionsDraft] = useState("");
+  const [bulkAssignQuery, setBulkAssignQuery] = useState("");
+  const [projectBusy, setProjectBusy] = useState(false);
+  const [assigningConv, setAssigningConv] = useState<AttachedConversation | null>(null);
   const [attachedConvs, setAttachedConvs] = useState<AttachedConversation[]>([]);
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
   const [uploadingFile, setUploadingFile] = useState(false);
@@ -761,15 +782,32 @@ export const AgentWorkspace: React.FC<{
 
   const LIBRARY_PAGE_SIZE = 12;
 
-  const loadSourcesAndArtifacts = useCallback(async (searchQuery: string = "", page: number = 0, sortOrder: string = "newest") => {
-    const trimmed = searchQuery.trim();
-    const safePage = Math.max(0, page);
-    const offset = safePage * LIBRARY_PAGE_SIZE;
-    if (trimmed || safePage > 0) setLibrarySearching(true);
+  const loadProjects = useCallback(async () => {
     try {
-      const sortParam = sortOrder && sortOrder !== "newest" ? `&sort=${encodeURIComponent(sortOrder)}` : "";
-      const convUrl = `/api/v2/conversations?limit=${LIBRARY_PAGE_SIZE}&offset=${offset}${sortParam}${trimmed ? `&q=${encodeURIComponent(trimmed)}` : ""}`;
-      const candUrl = `/api/v2/candidates?status=pending&limit=${LIBRARY_PAGE_SIZE}&offset=${offset}&sort=newest${trimmed ? `&q=${encodeURIComponent(trimmed)}` : ""}`;
+      const data = await apiJson<{ projects?: ProjectSummary[] }>("/api/v2/projects/summary");
+      const list = data.projects || [];
+      setProjectsList(list);
+      setActiveProjectState((prev) => {
+        if (!prev) return null;
+        const fresh = list.find((p) => p.project_id === prev.project_id);
+        return fresh ? { ...prev, ...fresh } : prev;
+      });
+    } catch {
+      // ignore if unauthenticated
+    }
+  }, []);
+
+  const loadSourcesAndArtifacts = useCallback(
+    async (searchQuery: string = "", page: number = 0, sortOrder: string = "newest", projId: string = "") => {
+      const trimmed = searchQuery.trim();
+      const safePage = Math.max(0, page);
+      const offset = safePage * LIBRARY_PAGE_SIZE;
+      if (trimmed || safePage > 0) setLibrarySearching(true);
+      try {
+        const sortParam = sortOrder && sortOrder !== "newest" ? `&sort=${encodeURIComponent(sortOrder)}` : "";
+        const projParam = projId ? `&project_id=${encodeURIComponent(projId)}` : "";
+        const convUrl = `/api/v2/conversations?limit=${LIBRARY_PAGE_SIZE}&offset=${offset}${sortParam}${projParam}${trimmed ? `&q=${encodeURIComponent(trimmed)}` : ""}`;
+        const candUrl = `/api/v2/candidates?status=pending&limit=${LIBRARY_PAGE_SIZE}&offset=${offset}&sort=newest${trimmed ? `&q=${encodeURIComponent(trimmed)}` : ""}`;
       const [convRes, artRes, candRes] = await Promise.allSettled([
         apiJson<{
           conversations?: Array<{
@@ -832,10 +870,152 @@ export const AgentWorkspace: React.FC<{
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void loadSourcesAndArtifacts(libraryQuery, libraryPage, librarySort);
+      void loadSourcesAndArtifacts(libraryQuery, libraryPage, librarySort, activeProject?.project_id || "");
     }, libraryQuery.trim() ? 240 : 0);
     return () => window.clearTimeout(timer);
-  }, [libraryQuery, libraryPage, librarySort, loadSourcesAndArtifacts]);
+  }, [libraryQuery, libraryPage, librarySort, activeProject?.project_id, loadSourcesAndArtifacts]);
+
+  const enterProject = useCallback((proj: ProjectSummary | null) => {
+    abortRef.current?.abort();
+    setStreaming(false);
+    setSessionId(null);
+    setSessionTitle("");
+    setTurns([]);
+    setLibraryPage(0);
+    setLibraryQuery("");
+    setActiveProjectState(proj);
+    setOpenPopover(null);
+    if (proj) {
+      setProjInstructionsDraft(proj.instructions || "");
+      setBulkAssignQuery(proj.name || "");
+    }
+  }, []);
+
+  const submitCreateIsolatedProject = async () => {
+    if (!newProjName.trim() || projectBusy) return;
+    setProjectBusy(true);
+    try {
+      const res = await apiJson<{ project: ProjectSummary; assigned: number }>("/api/v2/projects/isolated", {
+        method: "POST",
+        body: JSON.stringify({
+          name: newProjName.trim(),
+          description: newProjDesc.trim(),
+          match_query: newProjMatchQuery.trim(),
+        }),
+      });
+      await loadProjects();
+      setProjectModal(null);
+      setNewProjName("");
+      setNewProjDesc("");
+      setNewProjMatchQuery("");
+      enterProject(res.project);
+      setImportBanner({
+        state: "done",
+        title: `Entered isolated project "${res.project.name}"`,
+        detail: res.assigned > 0 ? `Assigned ${res.assigned.toLocaleString()} matching source(s) to this project.` : "Assign conversations or docs from your archive anytime.",
+      });
+    } catch (err) {
+      setImportBanner({
+        state: "error",
+        title: "Could not create project",
+        detail: (err as Error).message || "Try again.",
+      });
+    } finally {
+      setProjectBusy(false);
+    }
+  };
+
+  const saveActiveProjectInstructions = async () => {
+    if (!activeProject || projectBusy) return;
+    setProjectBusy(true);
+    try {
+      await apiJson(`/api/v2/projects/${encodeURIComponent(activeProject.project_id)}/instructions`, {
+        method: "PUT",
+        body: JSON.stringify({ instructions: projInstructionsDraft }),
+      });
+      setActiveProjectState((prev) => (prev ? { ...prev, instructions: projInstructionsDraft } : prev));
+      await loadProjects();
+      setProjectModal(null);
+      setImportBanner({
+        state: "done",
+        title: `Saved standing instructions for "${activeProject.name}"`,
+        detail: "Every AI turn inside this project will follow these rules automatically.",
+      });
+    } catch (err) {
+      setImportBanner({
+        state: "error",
+        title: "Could not save project instructions",
+        detail: (err as Error).message || "Try again.",
+      });
+    } finally {
+      setProjectBusy(false);
+    }
+  };
+
+  const runBulkAssignToActiveProject = async (overrideQuery?: string) => {
+    if (!activeProject || projectBusy) return;
+    const q = (overrideQuery ?? bulkAssignQuery).trim();
+    if (!q) return;
+    setProjectBusy(true);
+    try {
+      const res = await apiJson<{ added: number; conversation_count: number }>(
+        `/api/v2/projects/${encodeURIComponent(activeProject.project_id)}/conversations`,
+        { method: "POST", body: JSON.stringify({ match_query: q }) }
+      );
+      setProjectModal(null);
+      await loadProjects();
+      await loadSourcesAndArtifacts(libraryQuery, 0, librarySort, activeProject.project_id);
+      setImportBanner({
+        state: "done",
+        title: `Assigned ${res.added.toLocaleString()} source(s) matching "${q}"`,
+        detail: `"${activeProject.name}" now has ${res.conversation_count.toLocaleString()} isolated source(s).`,
+      });
+    } catch (err) {
+      setImportBanner({
+        state: "error",
+        title: "Could not assign sources",
+        detail: (err as Error).message || "Try again.",
+      });
+    } finally {
+      setProjectBusy(false);
+    }
+  };
+
+  const assignSingleConvToProject = async (conv: AttachedConversation, targetProj: ProjectSummary) => {
+    try {
+      const res = await apiJson<{ added: number; conversation_count: number }>(
+        `/api/v2/projects/${encodeURIComponent(targetProj.project_id)}/conversations`,
+        { method: "POST", body: JSON.stringify({ conversation_ids: [conv.conversation_id] }) }
+      );
+      setAssigningConv(null);
+      await loadProjects();
+      setImportBanner({
+        state: "done",
+        title: `Added "${conv.title.slice(0, 60)}" to ${targetProj.name}`,
+        detail: `${targetProj.name} now contains ${res.conversation_count.toLocaleString()} isolated source(s).`,
+      });
+    } catch (err) {
+      setImportBanner({
+        state: "error",
+        title: "Could not add to project",
+        detail: (err as Error).message || "Try again.",
+      });
+    }
+  };
+
+  const removeConvFromActiveProject = async (conv: AttachedConversation) => {
+    if (!activeProject) return;
+    try {
+      await apiJson(
+        `/api/v2/projects/${encodeURIComponent(activeProject.project_id)}/conversations/${encodeURIComponent(conv.conversation_id)}`,
+        { method: "DELETE" }
+      );
+      await loadProjects();
+      await loadSourcesAndArtifacts(libraryQuery, libraryPage, librarySort, activeProject.project_id);
+    } catch {
+      // ignore
+    }
+  };
 
   const cleanNoisyLibraryTitles = async () => {
     if (cleaningTitles) return;
@@ -863,14 +1043,20 @@ export const AgentWorkspace: React.FC<{
     }
   };
 
-  const loadSessions = useCallback(async () => {
+  const loadSessions = useCallback(async (projId?: string) => {
     try {
-      const data = await apiJson<{ sessions?: SessionSummary[] }>("/api/v2/work/sessions?limit=25");
+      const pid = projId !== undefined ? projId : (activeProject?.project_id || "");
+      const qs = pid ? `&project_id=${encodeURIComponent(pid)}` : "";
+      const data = await apiJson<{ sessions?: SessionSummary[] }>(`/api/v2/work/sessions?limit=25${qs}`);
       setSessions(data.sessions || []);
     } catch {
       // ignore
     }
-  }, []);
+  }, [activeProject?.project_id]);
+
+  useEffect(() => {
+    void loadSessions(activeProject?.project_id || "");
+  }, [activeProject?.project_id, loadSessions]);
 
   const loadCompanionState = useCallback(async () => {
     try {
@@ -928,6 +1114,7 @@ export const AgentWorkspace: React.FC<{
 
   useEffect(() => {
     void loadSourcesAndArtifacts();
+    void loadProjects();
     void loadSkills();
     void loadSessions();
     void loadCompanionState();
@@ -1257,7 +1444,8 @@ export const AgentWorkspace: React.FC<{
       },
       clearSession: () => startNewSession(),
       reloadSources: () => {
-        void loadSourcesAndArtifacts(libraryQuery, libraryPage);
+        void loadProjects();
+        void loadSourcesAndArtifacts(libraryQuery, libraryPage, librarySort, activeProject?.project_id || "");
       },
       searchLibrary: (q: string) => {
         startNewSession();
@@ -1265,8 +1453,12 @@ export const AgentWorkspace: React.FC<{
         setLibraryPage(0);
         setLibraryQuery(q);
       },
+      setActiveProject: (proj) => {
+        void loadProjects();
+        enterProject(proj ? { ...proj } : null);
+      },
     });
-  }, [onRegisterBridge, openArtifactInCanvas, startNewSession, loadSourcesAndArtifacts, libraryQuery, libraryPage]);
+  }, [onRegisterBridge, openArtifactInCanvas, startNewSession, loadSourcesAndArtifacts, loadProjects, enterProject, libraryQuery, libraryPage, librarySort, activeProject?.project_id]);
 
   const handleFilesSelected = async (files: FileList | File[]) => {
     const arr = Array.from(files).slice(0, 6);
@@ -1787,6 +1979,7 @@ export const AgentWorkspace: React.FC<{
             tool_mode: scope === "read_only" ? "read_only" : "draft_and_propose",
             runner_id: runnerId,
             workspace_path: workspacePath,
+            project_id: activeProject?.project_id || null,
             seed_id: focusSeed?.seed_id || null,
             attached_conversation_ids: currentConvs.map((c) => c.conversation_id),
             skill_ids: activeSkillIds,
@@ -3139,6 +3332,71 @@ export const AgentWorkspace: React.FC<{
               </button>
             </span>
           )}
+
+          {/* Isolated Project Switcher */}
+          <div className="aw-session-wrap">
+            <button
+              type="button"
+              className={`aw-pill-btn ${activeProject ? "aw-active" : ""}`}
+              data-aw-pop-trigger="projects"
+              title={activeProject ? `Isolated inside project "${activeProject.name}"` : "Switch into an isolated Project"}
+              onClick={() => {
+                void loadProjects();
+                setOpenPopover((p) => (p === "projects" ? null : "projects"));
+              }}
+            >
+              <OpIcon name="layers" size={13} />
+              <span className="aw-session-pill-label">
+                {activeProject ? `Project: ${activeProject.name}` : "All Workspace"}
+              </span>
+              <span style={{ opacity: 0.55 }}>▾</span>
+            </button>
+            {openPopover === "projects" && (
+              <div className="aw-popover aw-popover-down" style={{ width: 320 }}>
+                <div className="aw-popover-title">Isolated Project Scope</div>
+                <button
+                  type="button"
+                  className={`aw-pop-option ${!activeProject ? "selected" : ""}`}
+                  onClick={() => enterProject(null)}
+                >
+                  <strong>All Workspace (Full Archive)</strong>
+                  <small>Search and synthesize across every imported conversation and doc</small>
+                </button>
+                <div className="aw-source-list">
+                  {projectsList.map((p) => (
+                    <button
+                      key={p.project_id}
+                      type="button"
+                      className={`aw-pop-option ${activeProject?.project_id === p.project_id ? "selected" : ""}`}
+                      onClick={() => enterProject(p)}
+                    >
+                      <strong>{p.name}</strong>
+                      <small>
+                        {Number(p.conversation_count || 0).toLocaleString()} isolated source{Number(p.conversation_count || 0) === 1 ? "" : "s"}
+                        {p.instructions ? " · custom rules" : ""}
+                      </small>
+                    </button>
+                  ))}
+                  {!projectsList.length && (
+                    <div style={{ padding: "6px 8px", fontSize: 12, color: "var(--aw-text-muted)" }}>
+                      No isolated projects yet. Create one below to wall off a project&apos;s chats, docs, and AI rules.
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="aw-btn-primary"
+                  style={{ width: "100%", marginTop: 6 }}
+                  onClick={() => {
+                    setOpenPopover(null);
+                    setProjectModal("create");
+                  }}
+                >
+                  ＋ New Isolated Project
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="aw-topbar-right">
@@ -3162,6 +3420,62 @@ export const AgentWorkspace: React.FC<{
           )}
         </div>
       </div>
+
+      {/* Active Isolated Project Banner */}
+      {activeProject && (
+        <div
+          style={{
+            margin: "8px 20px 0",
+            padding: "8px 14px",
+            borderRadius: 10,
+            border: "1px solid var(--aw-border-strong)",
+            background: "var(--aw-green-dim)",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 10,
+            flexWrap: "wrap",
+            fontSize: 12.5,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <strong style={{ color: "var(--aw-text)" }}>Isolated Project · {activeProject.name}</strong>
+            <span style={{ color: "var(--aw-text-secondary)" }}>
+              {totalConversations.toLocaleString()} source{totalConversations === 1 ? "" : "s"} walled in
+              {activeProject.instructions ? " · custom instructions active" : ""}
+            </span>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="aw-lib-action-btn"
+              onClick={() => {
+                setProjInstructionsDraft(activeProject.instructions || "");
+                setProjectModal("instructions");
+              }}
+            >
+              Instructions
+            </button>
+            <button
+              type="button"
+              className="aw-lib-action-btn primary"
+              onClick={() => {
+                setBulkAssignQuery(activeProject.name);
+                setProjectModal("bulk_assign");
+              }}
+            >
+              ＋ Pull matching chats
+            </button>
+            <button
+              type="button"
+              className="aw-lib-action-btn"
+              onClick={() => enterProject(null)}
+            >
+              Exit Project
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Live Background Deep Work Banner */}
       {activeDeepJob && (
@@ -3590,7 +3904,9 @@ export const AgentWorkspace: React.FC<{
                 <section className="aw-recent-section" aria-label="Reference library and past imports">
                   <div className="aw-recent-head">
                     <div className="aw-recent-title-wrap">
-                      <span className="aw-recent-title">Reference Library · Past Imports</span>
+                      <span className="aw-recent-title">
+                        {activeProject ? `Project Sources · ${activeProject.name}` : "Reference Library · Past Imports"}
+                      </span>
                       <span className="aw-recent-count">
                         {totalConversations.toLocaleString()} imported {totalConversations === 1 ? "chat" : "chats"}
                         {pendingSeedCount > 0 ? ` · ${pendingSeedCount.toLocaleString()} suggested seeds` : ""}
@@ -3777,6 +4093,30 @@ export const AgentWorkspace: React.FC<{
                             >
                               + Work on this
                             </button>
+                            {card.kind === "source" && card.source && (
+                              activeProject ? (
+                                <button
+                                  type="button"
+                                  className="aw-lib-action-btn"
+                                  title="Remove from this project (stays in your main Library)"
+                                  onClick={() => void removeConvFromActiveProject(card.source!)}
+                                >
+                                  Remove
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="aw-lib-action-btn"
+                                  title="Add this conversation or doc to an isolated Project"
+                                  onClick={() => {
+                                    void loadProjects();
+                                    setAssigningConv(card.source!);
+                                  }}
+                                >
+                                  + Project
+                                </button>
+                              )
+                            )}
                           </div>
                         </article>
                       ))}
@@ -3811,7 +4151,21 @@ export const AgentWorkspace: React.FC<{
                   </>
                   ) : (
                     <div style={{ padding: "28px 16px", textAlign: "center", borderRadius: 12, border: "1px dashed var(--aw-border)", color: "var(--aw-text-muted)", fontSize: 13 }}>
-                      {libraryQuery.trim()
+                      {activeProject && !libraryQuery.trim() ? (
+                        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
+                          <div>
+                            No sources assigned to <strong>{activeProject.name}</strong> yet. Pull all matching chats from your archive in one click, or click <em>+ Project</em> on any item in All Workspace.
+                          </div>
+                          <button
+                            type="button"
+                            className="aw-btn-primary"
+                            disabled={projectBusy}
+                            onClick={() => void runBulkAssignToActiveProject(activeProject.name)}
+                          >
+                            {projectBusy ? "Pulling…" : `Pull all conversations matching "${activeProject.name}"`}
+                          </button>
+                        </div>
+                      ) : libraryQuery.trim()
                         ? `No matches found in your Library for "${libraryQuery.trim()}".`
                         : "Upload an export, paste notes, or import a web page above—your conversations and suggested seeds will appear right here."}
                     </div>
@@ -4803,6 +5157,160 @@ export const AgentWorkspace: React.FC<{
                 }}
               >
                 Manage Tools →
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Create Isolated Project Modal */}
+      {projectModal === "create" && (
+        <div className="aw-modal-backdrop" onClick={() => !projectBusy && setProjectModal(null)}>
+          <div className="aw-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="aw-modal-head">
+              <h3>New Isolated Project</h3>
+              <button type="button" className="aw-icon-btn" onClick={() => setProjectModal(null)}>×</button>
+            </div>
+            <p style={{ fontSize: 12.5, color: "var(--aw-text-muted)", margin: "0 0 12px" }}>
+              Everything inside this project — archive search, AI working memory, work threads, and standing rules — is strictly isolated from the rest of your archive.
+            </p>
+            <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 14 }}>
+              <input
+                type="text"
+                className="aw-pop-input"
+                placeholder="Project name (e.g. SCIA MIKH Factory, LegalTrigger, ATMOSPHYRE)"
+                value={newProjName}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setNewProjName(v);
+                  if (!newProjMatchQuery || newProjMatchQuery === newProjName) setNewProjMatchQuery(v);
+                }}
+              />
+              <input
+                type="text"
+                className="aw-pop-input"
+                placeholder="Short description / goal (optional)"
+                value={newProjDesc}
+                onChange={(e) => setNewProjDesc(e.target.value)}
+              />
+              <input
+                type="text"
+                className="aw-pop-input"
+                placeholder="Auto-pull matching chats by keyword (optional, e.g. SCIA)"
+                value={newProjMatchQuery}
+                onChange={(e) => setNewProjMatchQuery(e.target.value)}
+              />
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button type="button" className="aw-btn-ghost" disabled={projectBusy} onClick={() => setProjectModal(null)}>Cancel</button>
+              <button type="button" className="aw-btn-primary" disabled={!newProjName.trim() || projectBusy} onClick={() => void submitCreateIsolatedProject()}>
+                {projectBusy ? "Creating…" : "Create & Enter Project"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Project Custom Instructions Modal */}
+      {projectModal === "instructions" && activeProject && (
+        <div className="aw-modal-backdrop" onClick={() => !projectBusy && setProjectModal(null)}>
+          <div className="aw-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="aw-modal-head">
+              <h3>Project Instructions · {activeProject.name}</h3>
+              <button type="button" className="aw-icon-btn" onClick={() => setProjectModal(null)}>×</button>
+            </div>
+            <p style={{ fontSize: 12.5, color: "var(--aw-text-muted)", margin: "0 0 10px" }}>
+              Standing rules, coding conventions, tone, or architecture constraints that apply strictly inside this project.
+            </p>
+            <textarea
+              className="aw-canvas-editor"
+              style={{ minHeight: 150, marginBottom: 12 }}
+              placeholder="e.g. Always follow our 79-section SCIA MIKH architecture, write production-grade Python/TypeScript, and cite exact specs..."
+              value={projInstructionsDraft}
+              onChange={(e) => setProjInstructionsDraft(e.target.value)}
+            />
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button type="button" className="aw-btn-ghost" disabled={projectBusy} onClick={() => setProjectModal(null)}>Cancel</button>
+              <button type="button" className="aw-btn-primary" disabled={projectBusy} onClick={() => void saveActiveProjectInstructions()}>
+                {projectBusy ? "Saving…" : "Save Instructions"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Assign Matching Archive Sources to Active Project Modal */}
+      {projectModal === "bulk_assign" && activeProject && (
+        <div className="aw-modal-backdrop" onClick={() => !projectBusy && setProjectModal(null)}>
+          <div className="aw-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="aw-modal-head">
+              <h3>Pull Matching Sources into {activeProject.name}</h3>
+              <button type="button" className="aw-icon-btn" onClick={() => setProjectModal(null)}>×</button>
+            </div>
+            <p style={{ fontSize: 12.5, color: "var(--aw-text-muted)", margin: "0 0 10px" }}>
+              Enter a keyword (like <strong>SCIA</strong>, <strong>MIKH</strong>, or <strong>ATMOSPHYRE</strong>) to assign every matching conversation and Antigravity doc from your archive into this isolated project.
+            </p>
+            <input
+              type="text"
+              className="aw-pop-input"
+              style={{ marginBottom: 14 }}
+              placeholder="Keyword to match across your full archive…"
+              value={bulkAssignQuery}
+              onChange={(e) => setBulkAssignQuery(e.target.value)}
+            />
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button type="button" className="aw-btn-ghost" disabled={projectBusy} onClick={() => setProjectModal(null)}>Cancel</button>
+              <button type="button" className="aw-btn-primary" disabled={!bulkAssignQuery.trim() || projectBusy} onClick={() => void runBulkAssignToActiveProject()}>
+                {projectBusy ? "Assigning…" : "Assign Matching Sources"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 1-Click Assign Single Conversation / Doc to a Project Modal */}
+      {assigningConv && (
+        <div className="aw-modal-backdrop" onClick={() => setAssigningConv(null)}>
+          <div className="aw-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="aw-modal-head">
+              <h3>Add to Project</h3>
+              <button type="button" className="aw-icon-btn" onClick={() => setAssigningConv(null)}>×</button>
+            </div>
+            <p style={{ fontSize: 12.5, color: "var(--aw-text-muted)", margin: "0 0 10px" }}>
+              Choose which isolated project should include <strong>{assigningConv.title}</strong>:
+            </p>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 240, overflowY: "auto", marginBottom: 12 }}>
+              {projectsList.map((p) => (
+                <button
+                  key={p.project_id}
+                  type="button"
+                  className="aw-pop-option"
+                  onClick={() => void assignSingleConvToProject(assigningConv, p)}
+                >
+                  <strong>{p.name}</strong>
+                  <small>{Number(p.conversation_count || 0).toLocaleString()} sources</small>
+                </button>
+              ))}
+              {!projectsList.length && (
+                <div style={{ fontSize: 12.5, color: "var(--aw-text-muted)", padding: "8px 0" }}>
+                  No projects created yet. Create one first!
+                </div>
+              )}
+            </div>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+              <button type="button" className="aw-btn-ghost" onClick={() => setAssigningConv(null)}>Cancel</button>
+              <button
+                type="button"
+                className="aw-btn-primary"
+                onClick={() => {
+                  const hint = assigningConv.title.split(/\s+/).slice(0, 3).join(" ");
+                  setAssigningConv(null);
+                  setNewProjName(hint);
+                  setNewProjMatchQuery("");
+                  setProjectModal("create");
+                }}
+              >
+                ＋ New Project
               </button>
             </div>
           </div>

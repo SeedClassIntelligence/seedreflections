@@ -367,11 +367,18 @@ def delete_workspace_skill(
 @router.get("/work/sessions")
 def list_work_sessions(
     limit: int = Query(default=30, ge=1, le=100),
+    project_id: str = Query(default="", max_length=120),
     session: SessionContext = Depends(require_authenticated),
     runtime: AppRuntime = Depends(get_runtime),
 ):
     work_repo = WorkSessionRepository(runtime.repo)
-    return {"sessions": work_repo.list_sessions(session.workspace_id, limit=limit)}
+    return {
+        "sessions": work_repo.list_sessions(
+            session.workspace_id,
+            limit=limit,
+            project_id=project_id.strip() or None,
+        )
+    }
 
 
 @router.get("/work/sessions/{session_id}")
@@ -844,6 +851,22 @@ def _prepare_work_turn(
         raise HTTPException(status_code=404, detail="Work session not found") from None
 
     session_id = work_sess["id"]
+    active_project_id = str(body.project_id or work_sess.get("project_id") or "").strip()
+    active_project_meta: dict[str, Any] | None = None
+    active_project_instructions = ""
+    project_allowed_ids: set[str] | None = None
+    explicit_attached_ids: set[str] = {str(cid).strip() for cid in (body.attached_conversation_ids or []) if str(cid or "").strip()}
+    for fobj in body.attached_files or []:
+        fcid = str(fobj.get("conversation_id") or "").strip()
+        if fcid:
+            explicit_attached_ids.add(fcid)
+    if active_project_id:
+        from scia_api.routers.projects import find_project_meta, get_project_store
+        pstore = get_project_store(runtime)
+        active_project_meta = find_project_meta(ws_id, active_project_id)
+        active_project_instructions = pstore.get_instructions(ws_id, active_project_id)
+        project_allowed_ids = pstore.list_conversation_ids(ws_id, active_project_id) | explicit_attached_ids
+
     persisted = work_repo.get_session(ws_id, session_id)
     prior_turns = (persisted or {}).get("turns", [])[-6:]
     work_repo.append_turn(ws_id, session_id, "user", body.prompt)
@@ -930,7 +953,12 @@ def _prepare_work_turn(
         if name == "archive_inventory":
             raw_terms = args.get("terms")
             terms_list = [str(t) for t in raw_terms] if isinstance(raw_terms, list) else None
-            return archive_bridge.archive_inventory(runtime, ws_id, terms=terms_list)
+            return archive_bridge.archive_inventory(
+                runtime,
+                ws_id,
+                terms=terms_list,
+                allowed_ids=project_allowed_ids,
+            )
         if name == "search_archive":
             query_str = str(args.get("query") or "")
             rows, total_matches = archive_bridge.list_conversations(
@@ -939,9 +967,11 @@ def _prepare_work_turn(
                 query=query_str,
                 limit=min(15, max(1, int(args.get("limit") or 8))),
                 offset=0,
+                allowed_ids=project_allowed_ids,
             )
             return {
                 "query": query_str,
+                "project_isolated": bool(active_project_id),
                 "total_matches": total_matches,
                 "showing": len(rows),
                 "results": [
@@ -956,7 +986,10 @@ def _prepare_work_turn(
                 ],
             }
         if name == "read_conversation":
-            found = archive_bridge.get_conversation(runtime, ws_id, str(args.get("conversation_id") or ""))
+            req_cid = str(args.get("conversation_id") or "").strip()
+            if project_allowed_ids is not None and req_cid not in project_allowed_ids:
+                return {"error": "This conversation is outside the active isolated project."}
+            found = archive_bridge.get_conversation(runtime, ws_id, req_cid)
             if not found:
                 return {"error": "Conversation not found in this workspace."}
             msgs = found.get("messages") or []
@@ -1014,7 +1047,10 @@ def _prepare_work_turn(
                 "messages": out_msgs,
             }
         if name == "search_in_conversation":
-            found = archive_bridge.get_conversation(runtime, ws_id, str(args.get("conversation_id") or ""))
+            req_cid = str(args.get("conversation_id") or "").strip()
+            if project_allowed_ids is not None and req_cid not in project_allowed_ids:
+                return {"error": "This conversation is outside the active isolated project."}
+            found = archive_bridge.get_conversation(runtime, ws_id, req_cid)
             if not found:
                 return {"error": "Conversation not found in this workspace."}
             query_raw = str(args.get("query") or "").strip()
@@ -1114,12 +1150,13 @@ def _prepare_work_turn(
             mstore = getattr(runtime, "memory_store", None)
             if not mstore:
                 return {"error": "Working memory store is unavailable."}
+            note_cat = f"project:{active_project_id}" if active_project_id else str(args.get("category") or "general")
             try:
                 saved_note = mstore.upsert_note(
                     ws_id,
                     str(args.get("key") or ""),
                     str(args.get("content") or ""),
-                    category=str(args.get("category") or "general"),
+                    category=note_cat,
                     source="agent",
                 )
             except ValueError as exc:
@@ -1205,7 +1242,20 @@ def _prepare_work_turn(
     active_skills = skills_engine.resolve_active_skills(ws_id, body.skill_ids)
     skills_block = skills_engine.build_skills_prompt_block(active_skills)
     memory_block, memory_stats = build_working_memory_block(
-        runtime, ws_id, getattr(runtime, "memory_store", None)
+        runtime,
+        ws_id,
+        getattr(runtime, "memory_store", None),
+        project_id=active_project_id or None,
+        project_meta=active_project_meta,
+        project_instructions=active_project_instructions,
+        allowed_conv_ids=project_allowed_ids,
+    )
+    project_isolation_prompt = (
+        f"\n\nPROJECT ISOLATION MODE: You are working strictly inside project \"{str((active_project_meta or {}).get('name') or active_project_id)}\". "
+        f"Your archive tools are strictly isolated to the {len(project_allowed_ids or set())} source(s) assigned to this project. "
+        "Do not bring in unrelated projects."
+        if active_project_id
+        else ""
     )
     mcp_prompt_note = (
         f"\n\nConnected external MCP tools are active for this workspace ({', '.join(mcp_server_names)}). "
@@ -1235,6 +1285,7 @@ def _prepare_work_turn(
                 "(4) When an attached source is marked preview_only=\"true\" or has an archived_conversation_id, "
                 "use search_in_conversation and paged read_conversation(conversation_id, start, char_offset) "
                 "to inspect the full text rather than assuming the preview is complete."
+                + project_isolation_prompt
                 + memory_block
                 + skills_block
                 + mcp_prompt_note
@@ -1437,6 +1488,17 @@ def _prepare_work_turn(
                 {
                     "id": "auto-route",
                     "label": f"{prefix} {route_decision.lane_label} ({route.model}{zdr_tag})",
+                    "status": "done",
+                },
+            )
+        if active_project_id:
+            pname = str((active_project_meta or {}).get("name") or active_project_id)
+            pcount = len(project_allowed_ids or set())
+            yield (
+                "step",
+                {
+                    "id": "project-scope",
+                    "label": f"Isolated project: {pname} ({pcount} source{'s' if pcount != 1 else ''})",
                     "status": "done",
                 },
             )
