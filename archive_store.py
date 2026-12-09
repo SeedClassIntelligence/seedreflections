@@ -793,7 +793,7 @@ _CANDIDATE_PATTERNS = [
     ("decision", re.compile(r"\b(?:we decided|decision:|we will use|we chose|i decided)\s+(.{12,400})", re.I)),
     ("requirement", re.compile(r"\b(?:must|needs? to|required to|requirement:)\s+(.{12,400})", re.I)),
     ("constraint", re.compile(r"\b(?:must not|cannot|never|constraint:)\s+(.{12,400})", re.I)),
-    ("task", re.compile(r"\b(?:next step|todo|need to|have to)\s*:?\s+(.{12,400})", re.I)),
+    ("task", re.compile(r"\b(?:next step|next action|todo|need to|have to)\s*:?\s+(.{12,400})", re.I)),
     ("idea", re.compile(r"\b(?:i want(?: to)?|we should|let's|idea:|what if we|could build)\s+(.{12,400})", re.I)),
     ("question", re.compile(r"\b(?:open question|we need to figure out|should we)\s+(.{12,400})", re.I)),
     ("abandoned", re.compile(r"\b(?:abandon|dropped|no longer|decided against|not pursuing)\s+(.{12,400})", re.I)),
@@ -1002,7 +1002,15 @@ def generate_candidate_links(min_score=.18, min_shared=2):
     with _connect() as db:
         rows=db.execute("""SELECT c.*,v.title conversation_title FROM idea_candidates c
           JOIN conversations v ON v.id=c.conversation_id WHERE c.status!='rejected' ORDER BY c.created_at,c.id""").fetchall()
-        prepared=[(row,_link_terms(row["title"]+" "+row["interpretation"])) for row in rows]
+        prepared=[
+            (
+                row,
+                _link_terms(
+                    f"{row['conversation_title'] or ''} {row['title'] or ''} {row['interpretation'] or ''} {row['excerpt'] or ''}"
+                ),
+            )
+            for row in rows
+        ]
         term_sets=[terms for _,terms in prepared]; conversation_ids=[row["conversation_id"] for row,_ in prepared]
         for left_index,right_index,shared_set in bounded_term_pairs(term_sets,conversation_ids,min_shared):
             left,left_terms=prepared[left_index]; right,right_terms=prepared[right_index]
@@ -1044,15 +1052,21 @@ def list_candidate_links(status="pending", limit=250, offset=0):
     initialize()
     with _connect() as db:
         rows=db.execute("""SELECT l.*,a.title left_title,a.interpretation left_interpretation,
-          av.title left_conversation,b.title right_title,b.interpretation right_interpretation,
-          bv.title right_conversation FROM candidate_links l
+          a.excerpt left_excerpt,av.title left_conversation,av.platform left_platform,
+          b.title right_title,b.interpretation right_interpretation,
+          b.excerpt right_excerpt,bv.title right_conversation,bv.platform right_platform FROM candidate_links l
           JOIN idea_candidates a ON a.id=l.left_candidate_id JOIN conversations av ON av.id=a.conversation_id
           JOIN idea_candidates b ON b.id=l.right_candidate_id JOIN conversations bv ON bv.id=b.conversation_id
-          WHERE l.status=? ORDER BY l.score DESC,l.created_at DESC,l.id LIMIT ? OFFSET ?""",
+          WHERE l.status=? ORDER BY (LOWER(COALESCE(av.platform,'')) != LOWER(COALESCE(bv.platform,''))) DESC,
+          l.score DESC,l.created_at DESC,l.id LIMIT ? OFFSET ?""",
           (status,max(1,min(int(limit),1000)),max(0,int(offset)))).fetchall()
     result=[]
     for row in rows:
-        item=dict(row); item["shared_terms"]=json.loads(item.pop("shared_terms_json")); result.append(item)
+        item=dict(row); item["shared_terms"]=json.loads(item.pop("shared_terms_json"))
+        lp=str(item.get("left_platform") or "").strip(); rp=str(item.get("right_platform") or "").strip()
+        item["cross_platform"]=bool(lp and rp and lp.lower()!=rp.lower())
+        item["evidence_origin"]="rule_based" if "lexical" in str(item.get("method") or "lexical").lower() else "model_assisted"
+        result.append(item)
     return result
 
 

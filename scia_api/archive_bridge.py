@@ -42,6 +42,65 @@ def _sort_conversations(items: list[dict[str, Any]], sort: str) -> list[dict[str
     return sorted(items, key=lambda c: (str(c.get("updated_at") or c.get("created_at") or ""), str(c.get("title") or "").lower()), reverse=True)
 
 
+_PLATFORM_DISPLAY_MAP = {
+    "antigravity": "Antigravity",
+    "chatgpt": "ChatGPT",
+    "openai": "ChatGPT",
+    "codex": "Codex",
+    "claude": "Claude",
+    "claude_code": "Claude Code",
+    "claude_cowork": "Claude Cowork",
+    "gemini": "Gemini",
+    "google_ai_studio": "Google AI Studio",
+    "google_takeout": "Google Takeout",
+    "perplexity": "Perplexity",
+    "grok": "Grok",
+    "deepseek": "DeepSeek",
+    "browser_clipper": "Browser Clipper",
+    "clipper": "Browser Clipper",
+    "mcp": "MCP Import",
+    "web": "Web Capture",
+    "document": "Uploaded Document",
+    "paste": "Pasted Thread",
+    "exports": "AI Export",
+}
+
+
+def normalize_source_platform(raw_platform: Any) -> str:
+    """Return a clean human source-platform label, strictly separate from model names."""
+    val = str(raw_platform or "").strip()
+    if not val:
+        return "Archive"
+    low = val.lower().replace("-", "_").replace(" ", "_")
+    if low in _PLATFORM_DISPLAY_MAP:
+        return _PLATFORM_DISPLAY_MAP[low]
+    # Guard against model names accidentally leaking into source_platform
+    if low.startswith(("gemini_4_neon", "google/gemini", "qwen/", "openai/gpt", "anthropic/claude", "deepseek/deepseek")):
+        return "Archive"
+    return val
+
+
+def extract_original_model(raw: dict[str, Any]) -> str | None:
+    """Return original model metadata ONLY when explicitly supplied by the imported source."""
+    for key in ("original_model", "default_model_slug", "model_slug", "source_model"):
+        v = str(raw.get(key) or "").strip()
+        if v and v.lower() not in {"unknown", "none", "auto"}:
+            return v[:120]
+    raw_json = raw.get("raw_json")
+    if isinstance(raw_json, str) and raw_json.startswith("{") and ("model" in raw_json):
+        try:
+            import json as _json
+            parsed = _json.loads(raw_json)
+            if isinstance(parsed, dict):
+                for key in ("original_model", "default_model_slug", "model_slug", "model"):
+                    v = str(parsed.get(key) or "").strip()
+                    if v and v.lower() not in {"unknown", "none", "auto"}:
+                        return v[:120]
+        except Exception:
+            pass
+    return None
+
+
 def _normalize_legacy_conversation(raw: dict[str, Any]) -> dict[str, Any]:
     cid = raw.get("conversation_id") or raw.get("id") or ""
     messages_in = raw.get("messages") or []
@@ -56,12 +115,17 @@ def _normalize_legacy_conversation(raw: dict[str, Any]) -> dict[str, Any]:
                     "created_at": msg.get("created_at") or msg.get("timestamp") or "",
                 }
             )
+    raw_plat = raw.get("platform") or raw.get("source_provider") or raw.get("provider") or "archive"
+    source_platform = normalize_source_platform(raw_plat)
+    original_model = extract_original_model(raw)
     return {
         "conversation_id": cid,
         "id": cid,
         "title": raw.get("title") or "Untitled conversation",
         "source_provider": raw.get("source_provider") or raw.get("platform") or raw.get("provider") or "archive",
         "platform": raw.get("platform") or raw.get("source_provider") or "archive",
+        "source_platform": source_platform,
+        "original_model": original_model,
         "message_count": int(raw.get("message_count") or len(messages) or 0),
         "created_at": raw.get("created_at") or raw.get("updated_at") or "",
         "updated_at": raw.get("updated_at") or raw.get("created_at") or "",
@@ -154,6 +218,8 @@ def list_conversations(
             norm = dict(item)
             norm.setdefault("id", cid)
             norm.setdefault("platform", norm.get("source_provider") or "archive")
+            norm["source_platform"] = normalize_source_platform(norm.get("platform") or norm.get("source_provider"))
+            norm["original_model"] = extract_original_model(norm)
             by_id[cid] = norm
             ordered.append(norm)
     extra_legacy = 0

@@ -1,6 +1,7 @@
 """Unified MCP over HTTP endpoint (/mcp) backed by scia_store + per-job companion enforcement."""
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Any
 
@@ -11,15 +12,16 @@ from pydantic import BaseModel, Field
 import agent_tokens
 import companion_jobs
 import mcp_endpoint
+from scia_api.archive_bridge import normalize_source_platform
 from scia_api.deps import AppRuntime, SessionContext, get_runtime, require_authenticated, require_editor
 from scia_runtime import mcp_client
 
 router = APIRouter(tags=["mcp"])
-MCP_MAX_BODY_BYTES = 64 * 1024
+MCP_MAX_BODY_BYTES = 512 * 1024
 
 
-class _UnifiedMcpStores:
-    """Adapter exposing UnifiedArchiveRepository to mcp_endpoint.py / workspace_agent.py."""
+class _UnifiedMcpReadOnlyStores:
+    """Read-only adapter used for companion grants (strictly zero write capability)."""
 
     def __init__(self, repo, workspace_id: str):
         self._repo = repo
@@ -38,6 +40,84 @@ class _UnifiedMcpStores:
         return self._repo.list_candidates(self._ws, status="accepted", limit=limit)
 
 
+class _UnifiedMcpStores(_UnifiedMcpReadOnlyStores):
+    """Connector MCP adapter: read tools + narrowly scoped append-only `import_conversation`."""
+
+    def import_conversation(
+        self,
+        *,
+        title: str,
+        source_platform: str,
+        messages: list[dict[str, str]],
+        original_model: str | None = None,
+        source_url: str | None = None,
+    ) -> dict[str, Any]:
+        clean_platform = normalize_source_platform(source_platform)
+        digest_input = json.dumps(
+            {"title": title, "platform": clean_platform, "messages": messages},
+            sort_keys=True,
+            ensure_ascii=False,
+        ).encode("utf-8")
+        source_id = "mcp:" + hashlib.sha256(digest_input).hexdigest()[:24]
+
+        with self._repo.db.connect() as conn:
+            existing = conn.execute(
+                "SELECT id, title, platform, message_count FROM conversations WHERE workspace_id = ? AND source_id = ? LIMIT 1",
+                (self._ws, source_id),
+            ).fetchone()
+        if existing:
+            return {
+                "saved": False,
+                "duplicate": True,
+                "conversation_id": existing["id"],
+                "title": existing["title"],
+                "source_platform": normalize_source_platform(existing["platform"]),
+                "original_model": original_model,
+                "message_count": int(existing["message_count"]),
+                "note": "Exact same thread was already imported into this workspace.",
+            }
+
+        conv_payload: dict[str, Any] = {
+            "source_id": source_id,
+            "title": title,
+            "platform": clean_platform,
+            "source_platform": clean_platform,
+            "messages": messages,
+        }
+        if original_model:
+            conv_payload["original_model"] = original_model
+        if source_url:
+            conv_payload["source_url"] = source_url
+
+        res = self._repo.import_conversations(
+            self._ws,
+            [conv_payload],
+            filename=f"mcp-{source_id[4:12]}.json",
+            platform=clean_platform,
+            coverage={
+                "status": "complete",
+                "detected": 1,
+                "processed": 1,
+                "unreadable_count": 0,
+                "unreadable": [],
+                "via": "mcp:add_to_seedreflections",
+                "source_platform": clean_platform,
+                "original_model": original_model,
+            },
+        )
+        created_ids = res.get("conversation_ids") or []
+        cid = created_ids[0] if created_ids else ""
+        return {
+            "saved": True,
+            "duplicate": False,
+            "conversation_id": cid,
+            "title": title,
+            "source_platform": clean_platform,
+            "original_model": original_model,
+            "message_count": len(messages),
+        }
+
+
 def _resource_origin(request: Request, runtime: AppRuntime) -> str:
     if runtime.public_origin:
         return runtime.public_origin.rstrip("/")
@@ -51,7 +131,7 @@ def _protected_resource_metadata(request: Request, runtime: AppRuntime) -> dict[
     return {
         "resource": f"{origin}/mcp",
         "authorization_servers": [origin],
-        "scopes_supported": ["archive:read", "artifact:draft"],
+        "scopes_supported": ["archive:read", "archive:append", "artifact:draft"],
         "bearer_methods_supported": ["header"],
         "resource_documentation": f"{origin}/comparison.html",
     }
@@ -134,7 +214,8 @@ async def mcp_post(request: Request, runtime: AppRuntime = Depends(get_runtime))
             if not latest or latest["kind"] != "permission_decision" or latest["payload"].get("behavior") != "allow":
                 return JSONResponse(status_code=403, content={"error": "Approve this source read in the Workspace first"})
 
-    reply = mcp_endpoint.handle(payload, _UnifiedMcpStores(runtime.repo, ws_id))
+    stores = _UnifiedMcpReadOnlyStores(runtime.repo, ws_id) if companion_job else _UnifiedMcpStores(runtime.repo, ws_id)
+    reply = mcp_endpoint.handle(payload, stores)
     if reply is None:
         return Response(status_code=202)
 

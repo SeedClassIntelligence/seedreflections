@@ -2,7 +2,7 @@
 var wizCurrentStep = 1;
 var selectedPromptType = 'recovery'; // recovery, system, new_thread, snippet
 var selectedSnippetNum = 1;
-var selectedPlatform = 'ChatGPT';
+var selectedPlatform = 'SeedReflections Workspace';
 var selectedLength = 'short';
 
 function selectPromptType(type) {
@@ -150,10 +150,10 @@ function compileWizardPrompt() {
     outputEl.textContent = text + '\n\n---SIGNATURE---\nType: Seed Reflections-PREMADE-SNIPPET-' + selectedSnippetNum + '\nProtocol: Seed Reflections (SCIA v4.0)\n---END SIGNATURE---';
 
     guideEl.innerHTML = `
-      <li>Copy the snippet prompt.</li>
-      <li>Open your target AI platform (ChatGPT, Claude, or Gemini).</li>
-      <li>Paste this snippet to trigger prompt-level seed awareness instantly.</li>
+      <li>Click <strong>Run in Workspace →</strong> to load this prompt into your Workspace composer and attach specific <code>@</code>-sources or a Project scope.</li>
+      <li>Or copy it and paste it into ChatGPT, Claude, or Gemini—then import the result back into SeedReflections.</li>
     `;
+    syncWorkspaceRunButton();
     return;
   }
 
@@ -168,14 +168,15 @@ function compileWizardPrompt() {
     var sysText = SYSTEM_INSTRUCTION_TEMPLATES[platKey] || SYSTEM_INSTRUCTION_TEMPLATES.universal;
     var sysGuideText = SYSTEM_GUIDE_TEXTS[platKey] || SYSTEM_GUIDE_TEXTS.universal;
 
-    sigEl.textContent = 'SCIA Custom System Instructions (' + selectedPlatform + ')';
+    sigEl.textContent = 'SeedReflections Evidence Instructions (' + selectedPlatform + ')';
     outputEl.textContent = sysText;
 
     guideEl.innerHTML = `
       <li>Copy the instructions block above.</li>
       <li>${sysGuideText}</li>
-      <li>All future conversations with this model will inherit seed-awareness automatically.</li>
+      <li>Future responses will separate confirmed decisions from proposed inferences and flag missing evidence instead of guessing.</li>
     `;
+    syncWorkspaceRunButton();
     return;
   }
 
@@ -184,14 +185,14 @@ function compileWizardPrompt() {
     var intent = document.getElementById('wiz-intent').value.trim();
     var starter = buildNewThreadPrompt(intent, selectedPlatform);
 
-    sigEl.textContent = 'SCIA New Thread Starter (' + selectedPlatform + ')';
+    sigEl.textContent = 'SeedReflections Thread Starter (' + selectedPlatform + ')';
     outputEl.textContent = starter;
 
     guideEl.innerHTML = `
-      <li>Copy the thread starter text.</li>
-      <li>Paste it as the first prompt in a new conversation with your AI assistant.</li>
-      <li>This initializes the context bounds for your new idea, preventing drift.</li>
+      <li>Click <strong>Run in Workspace →</strong> to start this scoped task directly against your archive, or copy it into an external chat.</li>
+      <li>State your source scope explicitly so findings remain traceable to exact passages.</li>
     `;
+    syncWorkspaceRunButton();
     return;
   }
 
@@ -211,14 +212,30 @@ function compileWizardPrompt() {
     var recPrompt = buildPrompt(intent, selectedPlatform, selectedLength, focuses);
     var recSig = buildSignature(selectedPlatform, selectedLength, focuses);
 
-    sigEl.textContent = 'SCIA Recovery Prompt (' + selectedPlatform + ')';
+    sigEl.textContent = 'SeedReflections Recovery Action (' + selectedPlatform + ')';
     outputEl.textContent = recPrompt + '\n\n---GENERATOR-SIGNATURE---\n' + recSig + '\n---END---';
 
     guideEl.innerHTML = `
-      <li>Copy the full prompt.</li>
-      <li>Open your target AI chat window.</li>
-      <li>Paste the prompt first, then paste your conversation logs directly after it.</li>
+      <li>Click <strong>Run in Workspace →</strong> to execute this audit directly inside SeedReflections against your imported archive or chosen <code>@</code>-sources.</li>
+      <li>Or copy it and paste a transcript below the divider in an external assistant.</li>
+      <li>Every finding is returned as <strong>Proposed</strong> with cited source passages so you decide what to confirm or save as an artifact.</li>
     `;
+    syncWorkspaceRunButton();
+  }
+}
+
+function syncWorkspaceRunButton() {
+  var runBtn = document.getElementById('btn-wiz-run-workspace');
+  if (!runBtn) return;
+  runBtn.style.display = (typeof window.runPromptInWorkspace === 'function') ? 'inline-flex' : 'none';
+}
+
+function runWizardPromptInWorkspace() {
+  var el = document.getElementById('wiz-console-output');
+  var text = el ? (el.textContent || '').trim() : '';
+  if (!text) return;
+  if (typeof window.runPromptInWorkspace === 'function') {
+    window.runPromptInWorkspace(text);
   }
 }
 
@@ -323,23 +340,23 @@ function buildPrompt(intent, platform, length, focuses) {
   const isXL  = length === 'xlarge';
   const isLong = length === 'long' || length === 'xlarge';
 
-  lines.push('You are a senior Seed Reflection Analyst running under the Seed Reflections Protocol (SCIA v4.0).');
-  lines.push('Your objective is to perform a deep semantic audit on the conversation log appended below and compile a high-fidelity Seed Reflection Report.');
+  lines.push('You are a SeedReflections Recovery Analyst.');
+  lines.push('Your task is to inspect ONLY the sources in scope (attached archive threads, active project scope, or the transcript supplied below) and produce an evidence-grounded Recovery Report.');
   lines.push('');
 
   if (intent) {
-    lines.push('## Primary User Intent Seed');
-    lines.push('The primary objective the user set out to achieve in this session:');
+    lines.push('## Primary Goal');
     lines.push('"' + intent + '"');
-    lines.push('');
-    lines.push('All analysis of drift, alignment, and recovery priorities must be calculated relative to this intent.');
     lines.push('');
   }
 
-  lines.push('## Session Context');
-  lines.push('- Ingestion Source: Public conversation log');
-  lines.push('- Target Platform: ' + platform);
-  lines.push('- Conversation Length: ' + { short: 'Short (under 10K tokens)', medium: 'Medium (10K–50K tokens)', long: 'Long (50K–200K tokens)', xlarge: 'Very Long (500K+ tokens)' }[length]);
+  lines.push('## Source Scope & Evidence Rules (Mandatory)');
+  lines.push('- Target Environment: ' + platform);
+  lines.push('- Context Size Hint: ' + { short: 'Short (under 10K tokens)', medium: 'Medium (10K–50K tokens)', long: 'Long (50K–200K tokens)', xlarge: 'Very Long (500K+ tokens)' }[length]);
+  lines.push('- **Evidence citation:** Cite the exact conversation title, source platform, and message passage for every recovered idea, decision, or blocker. Never invent sources or assume threads outside scope were read.');
+  lines.push('- **Missing evidence:** If part of a thread is truncated, missing, or unverified, explicitly list it under "Missing or Unverified Evidence" instead of guessing.');
+  lines.push('- **Proposed vs. Confirmed:** Label every newly extracted idea, relationship, or next step as **[Proposed]**; only mark items **[Confirmed]** if the user explicitly decided them in the cited passage.');
+  lines.push('- **Output to save:** Structure the final report cleanly so it can be saved as an evidence-linked Workspace Artifact (if running inside SeedReflections Workspace, call `draft_artifact` when ready).');
   lines.push('');
 
   if (isXL) {
@@ -438,7 +455,11 @@ function buildPrompt(intent, platform, length, focuses) {
   lines.push('---END-SIGNATURE---');
   lines.push('');
   lines.push('---');
-  lines.push('[PASTE YOUR CONVERSATION TRANSCRIPT LOG BELOW THIS LINE]');
+  if (platform === 'SeedReflections Workspace') {
+    lines.push('[Running inside SeedReflections Workspace: inspect attached @-sources or run archive_inventory / search_archive first. Report exact coverage before summarizing.]');
+  } else {
+    lines.push('[PASTE YOUR CONVERSATION TRANSCRIPT LOG BELOW THIS LINE]');
+  }
   lines.push('');
 
   return lines.join('\n');
@@ -521,6 +542,7 @@ async function loadPromptBuilder() {
       });
     });
     host.dataset.loaded = 'true';
+    syncWorkspaceRunButton();
   } catch (error) {
     host.textContent = 'The prompt builder could not be loaded. Refresh this page to try again.';
   }

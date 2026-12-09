@@ -2172,6 +2172,34 @@ export const AgentWorkspace: React.FC<{
     })();
   }, []);
 
+  useEffect(() => {
+    const applyInjectedPrompt = (incoming: string) => {
+      const cleaned = incoming.trim();
+      if (!cleaned) return;
+      setPrompt(cleaned);
+      setRunnerId("builtin");
+      setScope("draft_and_propose");
+      setTimeout(() => {
+        textareaRef.current?.focus();
+        textareaRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 60);
+    };
+    const pending = (window as unknown as { __SR_PENDING_PROMPT?: string }).__SR_PENDING_PROMPT;
+    if (pending) {
+      delete (window as unknown as { __SR_PENDING_PROMPT?: string }).__SR_PENDING_PROMPT;
+      applyInjectedPrompt(pending);
+    }
+    const onRunPrompt = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ prompt?: string }>).detail;
+      if (detail?.prompt) {
+        delete (window as unknown as { __SR_PENDING_PROMPT?: string }).__SR_PENDING_PROMPT;
+        applyInjectedPrompt(detail.prompt);
+      }
+    };
+    window.addEventListener("sr:run-prompt", onRunPrompt);
+    return () => window.removeEventListener("sr:run-prompt", onRunPrompt);
+  }, []);
+
   const sendMessage = async (overridePrompt?: string, skipCloudDisclosure: boolean = false) => {
     const text = (overridePrompt ?? prompt).trim();
     if (!text || streaming) return;
@@ -2216,10 +2244,10 @@ export const AgentWorkspace: React.FC<{
     if (runnerId !== "builtin") {
       const runnerTitle =
         runnerId === "seed_coder"
-          ? "SeedCoder (MIT · Local Repo)"
+          ? "SeedReflections Local Folder Agent"
           : runnerId === "opencode"
-            ? "OpenCode (MIT)"
-            : "Goose (Apache-2.0)";
+            ? "External Engine · OpenCode (Archive-Draft Only)"
+            : "External Engine · Goose (Archive-Draft Only)";
       if (!companionEnabled || !companionDevices.length) {
         setTurns((prev) => [
           ...prev,
@@ -2229,18 +2257,14 @@ export const AgentWorkspace: React.FC<{
             role: "assistant",
             content:
               `### ${runnerTitle} is not paired yet\n\n` +
-              `Click **${runtimeLabel}** in the composer bar and press **Download SeedCoder (.zip)** to pair your computer in one click (no API key copy-paste), or switch back to **Built-in** to stream immediately.`,
+              `Click **${runtimeLabel}** in the composer bar and press **Download Local Folder Agent (.zip)** to pair your computer in one click (no API key copy-paste), or switch back to **SeedReflections Agent** to stream immediately.`,
           },
         ]);
         return;
       }
       try {
         const effectiveScope =
-          runnerId === "seed_coder"
-            ? "project_sandbox"
-            : scope === "project_sandbox"
-              ? "project_sandbox"
-              : "archive_read_draft";
+          runnerId === "seed_coder" ? "project_sandbox" : "archive_read_draft";
         const targetSource = currentConvs[0]?.conversation_id || archiveSources[0]?.conversation_id || "";
         const created = await apiJson<{ job: CompanionJob }>("/api/v2/companion/jobs", {
           method: "POST",
@@ -2251,7 +2275,7 @@ export const AgentWorkspace: React.FC<{
             runner: runnerId,
             capability_scope: effectiveScope,
             project_id: activeProject?.project_id || null,
-            workspace_path: workspacePath.trim() || null,
+            workspace_path: effectiveScope === "project_sandbox" ? (workspacePath.trim() || null) : null,
           }),
         });
         setCompanionJobs((prev) => [created.job, ...prev]);
@@ -2264,15 +2288,17 @@ export const AgentWorkspace: React.FC<{
             companionJobId: created.job.id,
             streaming: true,
             content:
-              `Dispatched local coding task \`${created.job.id.slice(0, 8)}\` to **${companionDevices[0].name}** via **${runnerTitle}**` +
-              (workspacePath.trim() ? ` inside \`${workspacePath.trim()}\`` : "") +
-              `. Any file edit or shell command will pause below for your explicit **Allow / Deny** Permission Card.`,
+              effectiveScope === "project_sandbox"
+                ? `Dispatched local folder task \`${created.job.id.slice(0, 8)}\` to **${companionDevices[0].name}** via **${runnerTitle}**` +
+                  (workspacePath.trim() ? ` inside \`${workspacePath.trim()}\`` : "") +
+                  `. Every file edit or shell command pauses below for your explicit **Allow / Deny** Permission Card.`
+                : `Dispatched archive-grounded draft task \`${created.job.id.slice(0, 8)}\` to **${companionDevices[0].name}** via **${runnerTitle}**. Source reads require your explicit **Allow / Deny** approval below.`,
             usage: {
               prompt_tokens: 0,
               completion_tokens: 0,
               cost_usd: 0,
               provider: "local_companion",
-              model: runnerId === "seed_coder" ? "SeedCoder · OpenRouter ZDR" : runnerId,
+              model: runnerId === "seed_coder" ? "Local Folder Agent · OpenRouter ZDR" : `External engine (${runnerId})`,
             },
           },
         ]);
@@ -2906,12 +2932,12 @@ export const AgentWorkspace: React.FC<{
 
   const runtimeLabel =
     runnerId === "builtin"
-      ? "Built-in"
+      ? "SeedReflections Agent"
       : runnerId === "seed_coder"
-        ? "SeedCoder"
+        ? "Local Folder Agent"
         : runnerId === "opencode"
-          ? "OpenCode"
-          : "Goose";
+          ? "External · OpenCode"
+          : "External · Goose";
   const scopeLabel =
     scope === "read_only" ? "Read-only" : scope === "draft_and_propose" ? "Draft & Propose" : "Project Sandbox";
   const selectedProviderReady = modelOptions
@@ -3335,8 +3361,8 @@ export const AgentWorkspace: React.FC<{
                 },
                 {
                   id: "project_sandbox" as const,
-                  name: "Project Sandbox (Local Companion)",
-                  desc: "Allow OpenCode / Goose to work in an authorized folder with permission cards.",
+                  name: "Local Folder Sandbox",
+                  desc: "Run SeedReflections Local Folder Agent inside one authorized project folder with Allow / Deny cards.",
                 },
               ].map((opt) => (
                 <button
@@ -3362,7 +3388,7 @@ export const AgentWorkspace: React.FC<{
               type="button"
               className={`aw-ctrl-pill ${openPopover === "runtime" ? "open" : ""}`}
               data-aw-pop-trigger="runtime"
-              title="Execution runtime (Built-in / OpenCode / Goose)"
+              title="SeedReflections Agent mode (Workspace Agent / Local Folder Agent)"
               onClick={() => setOpenPopover((p) => (p === "runtime" ? null : "runtime"))}
             >
               <span>{runtimeLabel}</span>
@@ -3388,27 +3414,17 @@ export const AgentWorkspace: React.FC<{
           {/* Runtime Popover */}
           {openPopover === "runtime" && (
             <div className={`aw-popover aw-popover-right ${isHero ? "aw-popover-down" : ""}`}>
-              <div className="aw-popover-title">Execution runtime</div>
+              <div className="aw-popover-title">SeedReflections Agent</div>
               {[
                 {
                   id: "builtin" as const,
-                  name: "Built-in Streaming Agent",
-                  desc: "Direct workspace archive tools, diff proposals, and SSE streaming.",
+                  name: "SeedReflections Workspace Agent",
+                  desc: "Archive analytics, live web, Python sandbox, diff proposals, and connected read-only tools.",
                 },
                 {
                   id: "seed_coder" as const,
-                  name: "SeedCoder (MIT · Local Repo)",
-                  desc: "Edit files & run tests in an authorized local folder with Permission Cards (uses your OpenRouter ZDR credits).",
-                },
-                {
-                  id: "opencode" as const,
-                  name: "OpenCode (MIT · Local Companion)",
-                  desc: "External OpenCode CLI for archive-grounded drafts via MCP.",
-                },
-                {
-                  id: "goose" as const,
-                  name: "Goose (Apache-2.0 · Local Companion)",
-                  desc: "External Goose MCP agent for archive-grounded drafts.",
+                  name: "SeedReflections Local Folder Agent",
+                  desc: "Read, edit files, and run tests in one authorized local folder with per-action Allow / Deny cards (MIT companion).",
                 },
               ].map((opt) => (
                 <button
@@ -3419,7 +3435,37 @@ export const AgentWorkspace: React.FC<{
                     setRunnerId(opt.id);
                     if (opt.id === "seed_coder") {
                       setScope("project_sandbox");
+                    } else if (scope === "project_sandbox") {
+                      setScope("draft_and_propose");
                     }
+                  }}
+                >
+                  <strong>{opt.name}</strong>
+                  <small>{opt.desc}</small>
+                </button>
+              ))}
+              <div style={{ fontSize: 10.5, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--aw-text-muted)", padding: "8px 6px 2px" }}>
+                External MCP Engines (Archive-Draft Only)
+              </div>
+              {[
+                {
+                  id: "opencode" as const,
+                  name: "OpenCode Engine (MIT)",
+                  desc: "Archive-grounded reading & drafts via MCP only. Local folder coding is disabled on this adapter.",
+                },
+                {
+                  id: "goose" as const,
+                  name: "Goose Engine (Apache-2.0)",
+                  desc: "Archive-grounded reading & drafts via MCP only. Local folder coding is disabled on this adapter.",
+                },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`aw-pop-option ${runnerId === opt.id ? "selected" : ""}`}
+                  onClick={() => {
+                    setRunnerId(opt.id);
+                    setScope("draft_and_propose");
                   }}
                 >
                   <strong>{opt.name}</strong>
@@ -3467,7 +3513,7 @@ export const AgentWorkspace: React.FC<{
                         disabled={downloadingCompanion}
                         onClick={() => void downloadCompanionInstaller()}
                       >
-                        {downloadingCompanion ? "Packaging…" : "Download SeedCoder (.zip)"}
+                        {downloadingCompanion ? "Packaging…" : "Download Local Folder Agent (.zip)"}
                       </button>
                       <button type="button" className="aw-btn-ghost" onClick={() => void requestCompanionPair()}>
                         CLI Pair Code

@@ -3192,7 +3192,7 @@ body {
 <!-- ── Settings Modal ──────────────────────────────────────────────── -->
 <div class="section" id="section-prompt" style="display:none">
   <div class="journey-shell">
-    <div class="section-head"><div><div class="journey-kicker">Prompt Engine</div><div class="section-title">Build a prompt that carries your intent.</div><p class="workspace-intro">Choose a recovery prompt, system instructions, a new-thread starter, or one of seven continuity snippets. Build it here, then copy it wherever you work.</p></div></div>
+    <div class="section-head"><div><div class="journey-kicker">Prompt Engine</div><div class="section-title">Build a prompt that carries your intent.</div><p class="workspace-intro">Build an evidence-grounded recovery action, system instructions, thread starter, or continuity snippet—then run it directly in your Workspace against chosen sources or copy it anywhere.</p></div></div>
     <div class="prompt-builder-host" id="prompt-builder-host">Loading prompt builder…</div>
   </div>
 </div>
@@ -4279,13 +4279,36 @@ async function loadCandidateLinkQueue() {
       return;
     }
     grid.innerHTML = links.map(function(item) {
+      var lp = item.left_platform ? String(item.left_platform) : 'Archive';
+      var rp = item.right_platform ? String(item.right_platform) : 'Archive';
+      var crossBadge = item.cross_platform
+        ? '<span class="candidate-kind" style="background:rgba(22,121,75,0.12);color:#16794b;border:1px solid rgba(22,121,75,0.3)">Cross-Platform: ' + escHtml(lp) + ' ↔ ' + escHtml(rp) + '</span>'
+        : '<span class="candidate-kind">' + escHtml(lp) + '</span>';
+      var originLabel = item.evidence_origin === 'model_assisted' ? 'Proposed · Model inference' : 'Proposed · Rule-based overlap';
+      var passagesHtml = (item.left_excerpt || item.right_excerpt)
+        ? '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:10px 0">' +
+            '<div style="padding:10px;border-radius:8px;border:1px solid var(--border);background:var(--surface2,#f8fafc)">' +
+              '<div style="font-size:11px;font-weight:700;color:var(--text-muted);margin-bottom:4px">' + escHtml(lp) + ' · ' + escHtml(item.left_conversation) + '</div>' +
+              '<div style="font-size:12.5px;line-height:1.5;color:var(--text)">“' + escHtml(String(item.left_excerpt || item.left_interpretation || '').slice(0, 260)) + '”</div>' +
+            '</div>' +
+            '<div style="padding:10px;border-radius:8px;border:1px solid var(--border);background:var(--surface2,#f8fafc)">' +
+              '<div style="font-size:11px;font-weight:700;color:var(--text-muted);margin-bottom:4px">' + escHtml(rp) + ' · ' + escHtml(item.right_conversation) + '</div>' +
+              '<div style="font-size:12.5px;line-height:1.5;color:var(--text)">“' + escHtml(String(item.right_excerpt || item.right_interpretation || '').slice(0, 260)) + '”</div>' +
+            '</div>' +
+          '</div>'
+        : '';
       return '<article class="candidate-card">' +
-        '<div class="candidate-meta"><span class="candidate-kind">' + escHtml(String(item.relation_type || 'possible_overlap').replace(/_/g,' ')) + '</span><span>' + Math.round(Number(item.score || 0) * 100) + '% lexical overlap</span></div>' +
+        '<div class="candidate-meta" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">' +
+          crossBadge +
+          '<span class="candidate-kind">' + escHtml(originLabel) + '</span>' +
+          '<span>' + Math.round(Number(item.score || 0) * 100) + '% lexical overlap</span>' +
+        '</div>' +
         '<h4 aria-level="2">' + escHtml(item.left_title) + ' ↔ ' + escHtml(item.right_title) + '</h4>' +
         '<div class="candidate-source">' + escHtml(item.left_conversation) + ' ↔ ' + escHtml(item.right_conversation) + '</div>' +
+        passagesHtml +
         '<blockquote>Shared terms: ' + escHtml((item.shared_terms || []).join(', ')) + '</blockquote>' +
         '<p>' + escHtml(item.rationale) + '</p>' +
-        '<div class="candidate-actions"><button class="btn btn-primary btn-sm" onclick="reviewCandidateLink(\'' + escHtml(item.id) + '\',\'accept\')">Confirm Relationship</button><button class="btn btn-ghost btn-sm" onclick="reviewCandidateLink(\'' + escHtml(item.id) + '\',\'defer\')">Defer</button><button class="btn btn-ghost btn-sm" onclick="reviewCandidateLink(\'' + escHtml(item.id) + '\',\'reject\')">Dismiss</button></div>' +
+        '<div class="candidate-actions"><button class="btn btn-primary btn-sm" onclick="reviewCandidateLink(\'' + escHtml(item.id) + '\',\'accept\')">Confirm Connection</button><button class="btn btn-ghost btn-sm" onclick="reviewCandidateLink(\'' + escHtml(item.id) + '\',\'defer\')">Defer</button><button class="btn btn-ghost btn-sm" onclick="reviewCandidateLink(\'' + escHtml(item.id) + '\',\'reject\')">Reject</button></div>' +
       '</article>';
     }).join('');
   } catch (error) {
@@ -8624,6 +8647,7 @@ function switchDashTab(tabId) {
   document.getElementById('section-account').style.display = (tabId === 'account') ? 'block' : 'none';
   document.getElementById('section-tools').style.display = (tabId === 'tools') ? 'block' : 'none';
   document.getElementById('section-prompt').style.display = (tabId === 'prompt') ? 'block' : 'none';
+  if (tabId === 'prompt' && typeof syncWorkspaceRunButton === 'function') syncWorkspaceRunButton();
   
   localStorage.setItem('active_dash_tab', tabId);
   if (tabId === 'workspace') {
@@ -8635,6 +8659,19 @@ function switchDashTab(tabId) {
   if (tabId === 'artifacts') loadArtifacts();
   if (tabId === 'tools') loadWorkspaceTools();
 }
+
+window.runPromptInWorkspace = function(promptText) {
+  var cleaned = String(promptText || '').trim();
+  if (!cleaned) return;
+  window.__SR_PENDING_PROMPT = cleaned;
+  switchDashTab('workspace');
+  try {
+    window.dispatchEvent(new CustomEvent('sr:run-prompt', { detail: { prompt: cleaned } }));
+  } catch (e) {}
+  if (typeof showToast === 'function') {
+    showToast('Prompt loaded in Workspace — choose @-sources or Project scope, then send.');
+  }
+};
 
 /* ── Living Projects Space & Auto-Discovered Clusters ─────────────── */
 function toggleInlineNewProjectForm(show) {
@@ -9098,13 +9135,13 @@ async function mountAgentWorkspaceIfAvailable() {
       var link = document.createElement('link');
       link.id = 'seed-agent-workspace-css';
       link.rel = 'stylesheet';
-      link.href = '/assets/agent-workspace.css?v=20261209-09';
+      link.href = '/assets/agent-workspace.css?v=20261209-10';
       document.head.appendChild(link);
     }
     await new Promise(function(resolve, reject) {
       if (window.SeedAgentWorkspace) { resolve(); return; }
       var script = document.createElement('script');
-      script.src = '/assets/agent-workspace.js?v=20261209-09';
+      script.src = '/assets/agent-workspace.js?v=20261209-10';
       script.onload = resolve;
       script.onerror = reject;
       document.body.appendChild(script);

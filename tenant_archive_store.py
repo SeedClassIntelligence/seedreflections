@@ -646,7 +646,10 @@ def generate_links(workspace_id):
     """Propose lexical overlap between candidates with bounded work and storage."""
     from archive_store import bounded_term_pairs
     candidates=list_candidates(workspace_id,"pending",limit=None); created=0
-    term_sets=[_terms(item["interpretation"]) for item in candidates]
+    term_sets=[
+        _terms(f"{item.get('conversation_title','')} {item.get('title','')} {item.get('interpretation','')} {item.get('excerpt','')}")
+        for item in candidates
+    ]
     conversation_ids=[item["conversation_id"] for item in candidates]
     with _connect() as db:
         existing={(row[0],row[1]) for row in db.execute("SELECT left_candidate_id,right_candidate_id FROM tenant_candidate_links WHERE workspace_id=?",(workspace_id,))}
@@ -665,23 +668,30 @@ def count_links(workspace_id,status="pending"):
 
 
 def list_links(workspace_id,status="pending",limit=250,offset=0):
-    """Relationship suggestions with the titles a reviewer needs, matching local mode's shape."""
+    """Relationship suggestions with titles, source platforms, and quoted excerpts for human review."""
     initialize()
     with _connect() as db:
-        rows=db.execute("""SELECT l.*,a.title left_title,a.interpretation left_interpretation,av.title left_conversation,
-          b.title right_title,b.interpretation right_interpretation,bv.title right_conversation
+        rows=db.execute("""SELECT l.*,a.title left_title,a.interpretation left_interpretation,
+          a.excerpt left_excerpt,av.title left_conversation,av.platform left_platform,
+          b.title right_title,b.interpretation right_interpretation,
+          b.excerpt right_excerpt,bv.title right_conversation,bv.platform right_platform
           FROM tenant_candidate_links l
           JOIN tenant_candidates a ON a.id=l.left_candidate_id AND a.workspace_id=l.workspace_id
           JOIN tenant_conversations av ON av.id=a.conversation_id AND av.workspace_id=l.workspace_id
           JOIN tenant_candidates b ON b.id=l.right_candidate_id AND b.workspace_id=l.workspace_id
           JOIN tenant_conversations bv ON bv.id=b.conversation_id AND bv.workspace_id=l.workspace_id
-          WHERE l.workspace_id=? AND l.status=? ORDER BY l.score DESC,l.created_at DESC,l.id LIMIT ? OFFSET ?""",
+          WHERE l.workspace_id=? AND l.status=?
+          ORDER BY (LOWER(COALESCE(av.platform,'')) != LOWER(COALESCE(bv.platform,''))) DESC,
+          l.score DESC,l.created_at DESC,l.id LIMIT ? OFFSET ?""",
           (workspace_id,status,max(1,min(int(limit),1000)),max(0,int(offset)))).fetchall()
     items=[]
     for row in rows:
         item=dict(row); item["shared_terms"]=json.loads(item.pop("shared_terms_json"))
+        lp=str(item.get("left_platform") or "").strip(); rp=str(item.get("right_platform") or "").strip()
+        item["cross_platform"]=bool(lp and rp and lp.lower()!=rp.lower())
+        item["evidence_origin"]="rule_based" if "lexical" in str(item.get("method") or "lexical").lower() else "model_assisted"
         item.setdefault("relation_type","possible_overlap")
-        item.setdefault("rationale","These candidates share specific source-language terms across different conversations. Lexical overlap does not prove they are the same idea.")
+        item.setdefault("rationale","These candidates share specific source-language terms across different conversations. Lexical overlap does not prove they are the same idea — review both passages before confirming.")
         items.append(item)
     return items
 
