@@ -45,9 +45,14 @@
 <p class="meta">Effective November 12, 2026 · Last updated November 12, 2026</p>
 <p>SeedReflections (“we”, “us”) is operated by Moral Group, LLC, 2300 West Sahara, Suite 800, Las Vegas, Nevada 89102. This page explains what information SeedReflections handles, why, and the choices you have. SeedReflections helps you bring your AI conversations and documents into one archive, find the ideas and decisions in them, and continue the work.</p>
 
-<h2>Two ways to run it</h2>
-<p><strong>Local mode:</strong> SeedReflections runs on your own computer. Your archive is stored on your device and is not sent to us.</p>
-<p><strong>Hosted mode:</strong> your archive is stored on our servers, in a workspace that is separated from other customers’ workspaces. The rest of this page applies mainly to hosted mode.</p>
+<h2>Three privacy levels — how data actually moves</h2>
+<p>“Not used for training” and “never leaves the computer” are different guarantees. Where your content goes depends on how you run SeedReflections and which model you pick:</p>
+<ul>
+<li><strong>Local SeedReflections + local model (e.g. local Ollama):</strong> Content stays on your computer. No cloud AI provider receives your prompts, and your archive, search, and backups remain local.</li>
+<li><strong>Local SeedReflections + cloud API key (BYOK):</strong> Your archive stays on your computer, while the context you send to a cloud provider (such as OpenAI, Anthropic, Google, or OpenRouter) is transmitted to that provider under its API terms and retention policy (for example, temporary abuse logging or paid vs. unpaid tier rules).</li>
+<li><strong>Hosted SeedReflections + cloud model:</strong> Your archive is stored in your tenant-isolated workspace on SeedReflections servers, and selected prompt context is sent to the model provider you choose. For managed OpenRouter calls, SeedReflections requests Zero Data Retention (<code>zdr: true</code>) and <code>data_collection: deny</code> routing upstream; direct BYOK providers remain governed by their own API policies.</li>
+</ul>
+<p><strong>Important note if you synced to seedreflections.com:</strong> Switching future work to local mode keeps new local data on your computer, but it does not automatically remove conversations already synced to your hosted workspace. Use <strong>Settings → Delete account</strong> (or remove items individually) to delete hosted copies.</p>
 
 <h2>What we handle</h2>
 <ul>

@@ -538,9 +538,6 @@
 <header class="site-header site-header--unified">
   <div class="nav-inner">
     <a href="index.html" class="nav-brand" aria-label="SeedReflections home">
-      <span class="nav-brand-mark" aria-hidden="true">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22V12"/><path d="M12 12C12 7 7 4 3 5c0 5 3 9 9 7Z"/><path d="M12 12c0-5 5-8 9-7 0 5-3 9-9 7Z"/></svg>
-      </span>
       <span>Seed<em>Reflections</em></span>
     </a>
     <nav class="nav-center" aria-label="Primary">
@@ -586,9 +583,9 @@
       <a href="comparison.html" class="btn btn-secondary">See How It Compares</a>
     </div>
     <div class="hero-meta">
-      <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Zero Data Retention upstream</span>
-      <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> No AI training on your archive</span>
-      <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> MIT Local Companion &amp; full export anytime</span>
+      <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> SeedReflections never trains on your data</span>
+      <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Local Ollama or ZDR-routed cloud models</span>
+      <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Full export &amp; permanent delete anytime</span>
     </div>
 
     <!-- Interactive Product Stage -->
@@ -970,27 +967,30 @@
 <section class="section section--white">
   <div class="container">
     <div class="section-head section-head--center">
-      <span class="eyebrow">Security &amp; Sovereignty</span>
-      <h2 class="section-title">Your archive stays <em>yours.</em></h2>
-      <p class="section-desc">Built from day one so founders, researchers, and engineers never have to trade data sovereignty for AI speed.</p>
+      <span class="eyebrow">Privacy &amp; Data Truth</span>
+      <h2 class="section-title">Clear boundaries — <em>never vague privacy claims.</em></h2>
+      <p class="section-desc">“Not used for training” and “never leaves your computer” are different guarantees. SeedReflections tells you plainly where your archive lives and where each model call goes.</p>
     </div>
-    <div class="trust-grid">
+    <div class="trust-grid" style="margin-bottom:28px">
       <div class="trust-item">
-        <strong>Zero Data Retention (ZDR)</strong>
-        <p>Managed OpenRouter requests enforce ZDR &amp; deny-data-collection routing headers upstream. Your prompts are never used for AI training.</p>
+        <strong>Local + Local Model (Ollama)</strong>
+        <p>Nothing leaves your computer. Your archive, search, and local Ollama inference stay on your own machine — no cloud provider receives your prompts.</p>
       </div>
       <div class="trust-item">
-        <strong>Encrypted Credentials</strong>
-        <p>BYOK API keys are encrypted at rest with AES-GCM on hosted deployments (DPAPI locally) and never echoed in logs or URLs.</p>
+        <strong>Local + Cloud API Key (BYOK)</strong>
+        <p>Archive stays local; selected prompt context is sent to the provider you choose. Retention and training rules follow that provider’s API terms.</p>
       </div>
       <div class="trust-item">
-        <strong>Strict Tenant &amp; Project Walls</strong>
-        <p>Every query, job, companion token, and isolated project enforces server-side workspace ownership with fail-closed 401/404 boundaries.</p>
+        <strong>Hosted + Managed OpenRouter ZDR</strong>
+        <p>Archive is stored in your isolated workspace on SeedReflections. Managed OpenRouter calls request ZDR &amp; deny-data-collection routing upstream.</p>
       </div>
       <div class="trust-item">
-        <strong>Full Export &amp; Instant Delete</strong>
-        <p>Export your work in clean Markdown or structured archives anytime, or permanently erase your entire account and workspace in one action.</p>
+        <strong>Full Export &amp; Permanent Delete</strong>
+        <p>SeedReflections never trains on your data. Export in Markdown/ZIP anytime, or permanently erase your hosted workspace from Settings.</p>
       </div>
+    </div>
+    <div style="text-align:center;font-size:13px;color:var(--text-3)">
+      Read the full breakdown of hosting, retention, and provider terms on our <a href="privacy.html" style="font-weight:600">Privacy Policy</a>.
     </div>
   </div>
 </section>
@@ -1073,10 +1073,7 @@
   <div class="container">
     <div class="footer-grid">
       <div class="footer-brand">
-        <a href="index.html" class="nav-brand" style="display:inline-flex;align-items:center;gap:9px;font-family:var(--font-display);font-weight:700;font-size:16.5px;color:var(--text);letter-spacing:-0.03em;text-decoration:none">
-          <span class="nav-brand-mark" style="width:26px;height:26px;border-radius:7px;background:var(--green);color:#fff;display:inline-flex;align-items:center;justify-content:center" aria-hidden="true">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22V12"/><path d="M12 12C12 7 7 4 3 5c0 5 3 9 9 7Z"/><path d="M12 12c0-5 5-8 9-7 0 5-3 9-9 7Z"/></svg>
-          </span>
+        <a href="index.html" class="nav-brand" style="display:inline-flex;align-items:center;font-family:var(--font-display);font-weight:700;font-size:16.5px;color:var(--text);letter-spacing:-0.03em;text-decoration:none">
           <span>Seed<em style="color:var(--green);font-style:normal">Reflections</em></span>
         </a>
         <p>Seed-Class Intelligence Architecture. Your sovereign AI workspace for isolated projects, verified evidence, and local repo engineering.</p>
