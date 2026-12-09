@@ -41,7 +41,7 @@
       var role = (el.getAttribute('role') || '').toLowerCase();
       if (role === 'toolbar' || role === 'menubar' || role === 'tooltip') return true;
       var testId = (el.getAttribute('data-testid') || '').toLowerCase();
-      if (/copy|action-bar|turn-action|feedback|citation-pill/.test(testId)) return true;
+      if (/(^|[-_])(copy-turn|copy-code|action-bar|turn-action|feedback|citation-pill)([-_]|$)|^copy$/.test(testId)) return true;
       var cls = typeof el.className === 'string' ? el.className : '';
       if (/\bsr-only\b|\bvisually-hidden\b/.test(cls)) return true;
     }
@@ -468,12 +468,28 @@
     if (!el || !el.getAttribute) return idx % 2 === 0 ? 'user' : 'assistant';
     var explicit = (el.getAttribute('data-message-author-role') || el.getAttribute('data-turn') || '').toLowerCase();
     if (explicit === 'user' || explicit === 'human') return 'user';
-    if (explicit === 'assistant' || explicit === 'model') return 'assistant';
+    if (explicit === 'assistant' || explicit === 'model' || explicit === 'chatgpt') return 'assistant';
+    // Check own class / data-testid before descendants or parity fallback (so .markdown inside an assistant turn is never mislabeled 'user')
+    var cls = typeof el.className === 'string' ? el.className : '';
+    var tid = (el.getAttribute('data-testid') || '').toLowerCase();
+    if (tid === 'user-message' || /\buser-message\b/.test(cls)) return 'user';
+    if (/\b(markdown|prose|agent-turn)\b|markdown-/i.test(cls) || tid.indexOf('assistant') !== -1) return 'assistant';
+    // Check nearest turn ancestor for explicit role attributes
+    var anc = el.parentElement;
+    for (var depth = 0; depth < 6 && anc; depth++) {
+      if (anc.getAttribute) {
+        var ar = (anc.getAttribute('data-message-author-role') || anc.getAttribute('data-turn') || '').toLowerCase();
+        if (ar === 'user' || ar === 'human') return 'user';
+        if (ar === 'assistant' || ar === 'model' || ar === 'chatgpt') return 'assistant';
+      }
+      anc = anc.parentElement;
+    }
     if (el.querySelector) {
       var roleChild = el.querySelector('[data-message-author-role]');
       if (roleChild) {
         var r = (roleChild.getAttribute('data-message-author-role') || '').toLowerCase();
-        if (r === 'user' || r === 'assistant') return r;
+        if (r === 'user' || r === 'human') return 'user';
+        if (r === 'assistant' || r === 'model' || r === 'chatgpt') return 'assistant';
       }
       // ChatGPT renders accessible screen-reader headings ("You said:" / "ChatGPT said:") on each turn
       var headings = el.querySelectorAll('h5, h6, [class*="sr-only"]');
@@ -485,7 +501,6 @@
       if (el.querySelector('[data-testid="user-message"], .user-message-bubble-color')) return 'user';
       if (el.querySelector('.markdown, .prose, .agent-turn, [data-testid*="assistant"]')) return 'assistant';
     }
-    var cls = typeof el.className === 'string' ? el.className : '';
     if (/user/i.test(cls)) return 'user';
     if (/assistant|agent/i.test(cls)) return 'assistant';
     return idx % 2 === 0 ? 'user' : 'assistant';
@@ -512,14 +527,15 @@
   }
 
   function findChatGptHeadingTurns(doc) {
-    var headings = queryAllDeep(doc, 'h1, h2, h3, h4, h5, h6, [class*="sr-only"]');
+    var headings = queryAllDeep(doc, 'h1, h2, h3, h4, h5, h6, [class*="sr-only"], [aria-label]');
     var markers = [];
     for (var i = 0; i < headings.length; i++) {
       var h = headings[i];
       if (!h || isInsideChromeContainer(h)) continue;
       var ht = clean(h.textContent || '').toLowerCase();
-      if (/^you said\b/.test(ht)) markers.push({ el: h, role: 'user', len: ht.length });
-      else if (/^(chatgpt|assistant) said\b/.test(ht)) markers.push({ el: h, role: 'assistant', len: ht.length });
+      var al = clean((h.getAttribute && h.getAttribute('aria-label')) || '').toLowerCase();
+      if (/^you said\b/.test(ht) || /^you said\b/.test(al)) markers.push({ el: h, role: 'user', len: ht.length });
+      else if (/^(chatgpt|assistant) said\b/.test(ht) || /^(chatgpt|assistant) said\b/.test(al)) markers.push({ el: h, role: 'assistant', len: ht.length });
     }
     if (!markers.length) return [];
     function countContainedMarkers(container) {
@@ -536,9 +552,10 @@
     var out = [];
     var seen = [];
     for (var j = 0; j < markers.length; j++) {
-      var cur = markers[j].el.parentElement;
+      var cur = markers[j].el;
+      // If aria-label is directly on the turn container itself, check it too before walking parents
       var chosen = null;
-      for (var depth = 0; depth < 8 && cur; depth++) {
+      for (var depth = 0; depth < 9 && cur; depth++) {
         if (isInsideChromeContainer(cur) || cur.tagName === 'BODY' || cur.tagName === 'HTML') break;
         if (countContainedMarkers(cur) > 1) break;
         var bodyMd = extractChatGptTurnBody(cur);
@@ -594,53 +611,182 @@
     return [];
   }
 
+  function roleStatsOf(list) {
+    var user = 0, assistant = 0, chars = 0;
+    for (var i = 0; i < (list || []).length; i++) {
+      var m = list[i];
+      if (!m || !m.text) continue;
+      if (m.role === 'user') user++; else assistant++;
+      chars += String(m.text).length;
+    }
+    return { count: user + assistant, user: user, assistant: assistant, hasBoth: user > 0 && assistant > 0, chars: chars };
+  }
+
+  function domNodeContains(a, b) {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    if (typeof a.contains === 'function') {
+      try { return a.contains(b); } catch (e) {}
+    }
+    var cur = b.parentElement;
+    while (cur) {
+      if (cur === a) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function compareDomOrder(aEl, bEl) {
+    if (!aEl || !bEl || aEl === bEl) return 0;
+    if (typeof aEl.compareDocumentPosition === 'function') {
+      try {
+        var mask = aEl.compareDocumentPosition(bEl);
+        if (mask & 4) return -1; // b follows a
+        if (mask & 2) return 1;  // b precedes a
+      } catch (e) {}
+    }
+    // Fallback for lightweight test DOM mocks without compareDocumentPosition: climb ancestor chains
+    function pathOf(node) {
+      var p = [];
+      var cur = node;
+      while (cur) { p.unshift(cur); cur = cur.parentElement; }
+      return p;
+    }
+    var pa = pathOf(aEl);
+    var pb = pathOf(bEl);
+    var minL = Math.min(pa.length, pb.length);
+    for (var i = 0; i < minL; i++) {
+      if (pa[i] !== pb[i]) {
+        var parent = i > 0 ? pa[i - 1] : null;
+        var kids = parent && (parent.children || parent.childNodes);
+        if (kids) {
+          for (var k = 0; k < kids.length; k++) {
+            if (kids[k] === pa[i]) return -1;
+            if (kids[k] === pb[i]) return 1;
+          }
+        }
+        return 0;
+      }
+    }
+    return pa.length - pb.length;
+  }
+
+  function collectChatGptCandidates(doc) {
+    var candidates = [];
+
+    // Strategy 1: Classic ChatGPT attribute selector (normalize model/chatgpt -> assistant, human -> user)
+    var c1 = [];
+    var roleNodes = queryAllDeep(doc, '[data-message-author-role]');
+    roleNodes.forEach(function (el) {
+      if (hasAncestorIn(el, roleNodes) || isInsideChromeContainer(el)) return;
+      var rawRole = (el.getAttribute('data-message-author-role') || '').toLowerCase();
+      var role = (rawRole === 'user' || rawRole === 'human')
+        ? 'user'
+        : ((rawRole === 'assistant' || rawRole === 'model' || rawRole === 'chatgpt') ? 'assistant' : '');
+      if (!role) return;
+      var text = markdownOf(el);
+      if (text) c1.push({ role: role, text: text, domId: readDomId(el), _el: el });
+    });
+    candidates.push({ name: 'author_role', priority: 1, items: c1, stats: roleStatsOf(c1) });
+
+    // Strategy 2: Conversation-turn / data-turn / data-turn-id containers
+    var c2 = [];
+    var turnNodes = queryAllDeep(doc, 'article[data-testid^="conversation-turn-"], [data-testid^="conversation-turn-"], [data-turn="user"], [data-turn="assistant"], [data-turn-id]');
+    turnNodes.forEach(function (el) {
+      if (hasAncestorIn(el, turnNodes) || isInsideChromeContainer(el)) return;
+      var text = extractChatGptTurnBody(el);
+      if (!text) return;
+      c2.push({ role: inferChatGptTurnRole(el, c2.length), text: text, domId: readDomId(el), _el: el });
+    });
+    candidates.push({ name: 'conversation_turn', priority: 2, items: c2, stats: roleStatsOf(c2) });
+
+    // Strategy 3: Semantic <article>, role="article", or section turn blocks
+    var c3 = [];
+    var articleNodes = queryAllDeep(doc, 'article, [role="article"], section[data-testid], section[data-turn-id]');
+    articleNodes.forEach(function (el) {
+      if (hasAncestorIn(el, articleNodes) || isInsideChromeContainer(el)) return;
+      var text = extractChatGptTurnBody(el);
+      if (!text) return;
+      c3.push({ role: inferChatGptTurnRole(el, c3.length), text: text, domId: readDomId(el), _el: el });
+    });
+    candidates.push({ name: 'semantic_article', priority: 3, items: c3, stats: roleStatsOf(c3) });
+
+    // Strategy 4: Accessible "You said:" / "ChatGPT said:" heading & aria-label anchors
+    var c4 = findChatGptHeadingTurns(doc);
+    candidates.push({ name: 'heading_anchors', priority: 4, items: c4, stats: roleStatsOf(c4) });
+
+    // Strategy 5: Markdown/prose + user-message blocks
+    var c5 = [];
+    var blocks = queryAllDeep(doc, '[data-message-id], [data-message-content], .markdown, [class*="markdown"], .prose, [data-testid="user-message"], [class*="user-message"]');
+    blocks.forEach(function (el) {
+      if (hasAncestorIn(el, blocks) || isInsideChromeContainer(el)) return;
+      var text = markdownOf(el);
+      if (!text) return;
+      c5.push({ role: inferChatGptTurnRole(el, c5.length), text: text, domId: readDomId(el), _el: el });
+    });
+    candidates.push({ name: 'markdown_blocks', priority: 5, items: c5, stats: roleStatsOf(c5) });
+
+    var anyBoth = candidates.some(function (c) { return c.stats.hasBoth; });
+    if (!anyBoth) {
+      // Strategy 6: Structural fallback inside primary non-chrome thread container
+      var c6 = findChatGptStructuralFallback(doc);
+      candidates.push({ name: 'structural', priority: 6, items: c6, stats: roleStatsOf(c6) });
+    }
+    return candidates;
+  }
+
+  function pickBestChatGptCandidate(candidates) {
+    var nonEmpty = candidates.filter(function (c) { return c.items && c.items.length > 0; });
+    if (!nonEmpty.length) return [];
+
+    // 1) Strongly prefer strategies that captured BOTH user AND assistant messages
+    var bothPool = nonEmpty.filter(function (c) { return c.stats.hasBoth; });
+    if (bothPool.length) {
+      bothPool.sort(function (a, b) {
+        // If one captures substantially more text (>= 20% more chars), it wins (e.g. full Writing cards/multi-part replies)
+        if (b.stats.chars > a.stats.chars * 1.2) return 1;
+        if (a.stats.chars > b.stats.chars * 1.2) return -1;
+        if (b.stats.count !== a.stats.count) return b.stats.count - a.stats.count;
+        return a.priority - b.priority;
+      });
+      return bothPool[0].items;
+    }
+
+    // 2) Hybrid DOM-order merge safety net: if user messages came from one strategy (e.g. author_role)
+    //    and assistant messages came from another strategy (e.g. markdown_blocks or heading_anchors),
+    //    interleave them in exact DOM document order so neither side is ever lost.
+    var userPool = nonEmpty.filter(function (c) { return c.stats.user > 0; });
+    var assistantPool = nonEmpty.filter(function (c) { return c.stats.assistant > 0; });
+    if (userPool.length && assistantPool.length) {
+      userPool.sort(function (a, b) { return b.stats.chars - a.stats.chars || a.priority - b.priority; });
+      assistantPool.sort(function (a, b) { return b.stats.chars - a.stats.chars || a.priority - b.priority; });
+      var users = userPool[0].items.filter(function (m) { return m.role === 'user'; });
+      var assistants = assistantPool[0].items.filter(function (m) { return m.role === 'assistant'; });
+      var merged = [];
+      users.forEach(function (u) { merged.push(u); });
+      assistants.forEach(function (a) {
+        var overlaps = merged.some(function (u) {
+          return (u._el && a._el && (domNodeContains(u._el, a._el) || domNodeContains(a._el, u._el))) || u.text === a.text;
+        });
+        if (!overlaps) merged.push(a);
+      });
+      merged.sort(function (x, y) { return compareDomOrder(x._el, y._el); });
+      if (merged.length) return merged;
+    }
+
+    // 3) Single-side fallback (e.g., genuinely only 1 turn visible in viewport): pick fullest candidate
+    nonEmpty.sort(function (a, b) {
+      if (b.stats.chars > a.stats.chars * 1.2) return 1;
+      if (a.stats.chars > b.stats.chars * 1.2) return -1;
+      return a.priority - b.priority;
+    });
+    return nonEmpty[0].items;
+  }
+
   // Each reader returns [{role, text, domId}] in page order.
   var READERS = {
     chatgpt: function (doc) {
-      var out = [];
-      // Tier 1: Classic ChatGPT attribute selector (skip empty markers so they never block fallbacks)
-      var roleNodes = queryAllDeep(doc, '[data-message-author-role]');
-      roleNodes.forEach(function (el) {
-        if (hasAncestorIn(el, roleNodes) || isInsideChromeContainer(el)) return;
-        var role = (el.getAttribute('data-message-author-role') || '').toLowerCase();
-        if (role !== 'user' && role !== 'assistant') return;
-        var text = markdownOf(el);
-        if (text) out.push({ role: role, text: text, domId: readDomId(el), _el: el });
-      });
-      if (out.length) return out;
-
-      // Tier 2: Newer ChatGPT conversation-turn / data-turn / data-turn-id containers
-      var turns = queryAllDeep(doc, 'article[data-testid^="conversation-turn-"], [data-testid^="conversation-turn-"], [data-turn="user"], [data-turn="assistant"], [data-turn-id]');
-      if (!turns.length) {
-        // Tier 3: Semantic <article>, role="article", or section turn blocks (no <main> ancestor required)
-        turns = queryAllDeep(doc, 'article, [role="article"], section[data-testid], section[data-turn-id]');
-      }
-      if (turns.length) {
-        turns.forEach(function (el) {
-          if (hasAncestorIn(el, turns) || isInsideChromeContainer(el)) return;
-          var text = extractChatGptTurnBody(el);
-          if (!text) return;
-          out.push({ role: inferChatGptTurnRole(el, out.length), text: text, domId: readDomId(el), _el: el });
-        });
-        if (out.length) return out;
-      }
-
-      // Tier 4: Accessible "You said:" / "ChatGPT said:" heading anchors (captures BOTH user & assistant turns reliably)
-      var headingTurns = findChatGptHeadingTurns(doc);
-      if (headingTurns.length) return headingTurns;
-
-      // Tier 5: Resilient fallback for message-id / markdown / prose / user-message blocks (no <main> required)
-      var blocks = queryAllDeep(doc, '[data-message-id], [data-message-content], .markdown, [class*="markdown"], .prose, [data-testid="user-message"], [class*="user-message"]');
-      blocks.forEach(function (el) {
-        if (hasAncestorIn(el, blocks) || isInsideChromeContainer(el)) return;
-        var text = markdownOf(el);
-        if (!text) return;
-        out.push({ role: inferChatGptTurnRole(el, out.length), text: text, domId: readDomId(el), _el: el });
-      });
-      if (out.length) return out;
-
-      // Tier 6: Structural fallback inside primary non-chrome thread container
-      return findChatGptStructuralFallback(doc);
+      return pickBestChatGptCandidate(collectChatGptCandidates(doc));
     },
     claude: function (doc) {
       var out = [];
@@ -703,6 +849,8 @@
       return { ok: false, reason: 'no_messages', platform: site.platform,
         message: 'No messages were found on this page. Open a conversation first. If one is open, the site may have changed its layout; use that service’s export instead.' };
     }
+    var stats = roleStatsOf(found);
+    var oneSided = found.length >= 2 && (stats.user === 0 || stats.assistant === 0);
     var idMatch = loc.pathname.match(site.idPattern);
     var title = clean(doc.title || '').replace(site.titleSuffix, '');
     if (!title || site.genericTitle.test(title)) title = found[0].text.replace(/\s+/g, ' ').slice(0, 80);
@@ -710,9 +858,14 @@
       ok: true, platform: site.platform, platformLabel: site.label || site.platform, title: title,
       sourceId: idMatch ? idMatch[1] : null, url: loc.origin + loc.pathname,
       messages: found,
+      userCount: stats.user,
+      assistantCount: stats.assistant,
+      oneSided: oneSided,
       wordCount: wordCountOf(found),
       charCount: charCountOf(found),
-      notice: 'Only the messages currently loaded on this page are included. Use Full-Thread Capture for lazy-loaded or virtualized threads.'
+      notice: oneSided
+        ? 'Warning: Only ' + (stats.assistant === 0 ? 'your messages' : (site.label || 'assistant') + ' replies') + ' were detected (' + stats.user + ' you · ' + stats.assistant + ' ' + (site.label || 'AI') + '). Click "Copy layout report" or use Print / Save PDF.'
+        : 'Only the messages currently loaded on this page are included. Use Full-Thread Capture for lazy-loaded or virtualized threads.'
     };
     if (extra) {
       for (var k in extra) if (Object.prototype.hasOwnProperty.call(extra, k)) res[k] = extra[k];
@@ -794,19 +947,40 @@
     }
   }
 
-  // Two-phase 100%-coverage collector for lazy-loaded (Gemini) and virtualized (ChatGPT/Claude/DeepSeek) threads.
-  // Phase 1 climbs UP to scrollTop=0 until older batches stop prepending.
-  // Phase 2 sweeps TOP -> BOTTOM in 65% overlapping viewport increments, stitching turns in exact order.
+  function isHistoryLoading(doc, container) {
+    try {
+      var scope = container && typeof container.querySelectorAll === 'function' ? container : doc;
+      if (scope && typeof scope.querySelectorAll === 'function') {
+        var busy = scope.querySelectorAll('[aria-busy="true"], [role="progressbar"]');
+        for (var i = 0; i < busy.length; i++) {
+          if (!isInsideChromeContainer(busy[i])) return true;
+        }
+      }
+      var textSource = (container && container.textContent) || (doc && doc.body && doc.body.textContent) || '';
+      if (textSource) {
+        var head = String(textSource).slice(0, 1200);
+        if (/\bloading\s+(older|earlier|previous|more)\s+(messages|turns|conversation|history)\b/i.test(head)) {
+          return true;
+        }
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  // Two-phase 100%-coverage collector for lazy-loaded (Gemini/ChatGPT) and virtualized (ChatGPT/Claude/DeepSeek) threads.
+  // Phase 1 climbs UP to scrollTop=0, waiting out "Loading older messages..." until older batches stop prepending.
+  // Phase 2 starts CLEAN from scrollTop=0 and sweeps TOP -> BOTTOM in overlapping viewport increments in exact order.
   async function collectFullThread(doc, loc, win, opts) {
     var options = opts || {};
     var site = siteFor(loc.hostname);
     if (!site) return { ok: false, reason: 'unsupported_site', message: 'This page is not a supported conversation page. Open a ChatGPT, Claude, Gemini, DeepSeek, Perplexity, or Grok thread and try again.' };
 
     var startedAt = Date.now();
-    var quietMs = options.quietMs != null ? options.quietMs : 150;
-    var maxWaitMs = options.maxWaitMs != null ? options.maxWaitMs : 700;
-    var maxUpSteps = options.maxUpSteps != null ? options.maxUpSteps : 60;
-    var maxDownSteps = options.maxDownSteps != null ? options.maxDownSteps : 900;
+    var quietMs = options.quietMs != null ? options.quietMs : 220;
+    var maxWaitMs = options.maxWaitMs != null ? options.maxWaitMs : 1400;
+    var maxUpSteps = options.maxUpSteps != null ? options.maxUpSteps : 120;
+    var maxDownSteps = options.maxDownSteps != null ? options.maxDownSteps : 2500;
+    var requiredTopStable = options.requiredTopStable != null ? options.requiredTopStable : 3;
     var onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
     var shouldCancel = typeof options.shouldCancel === 'function' ? options.shouldCancel : function () { return false; };
 
@@ -824,7 +998,7 @@
     var cancelled = false;
     if (onProgress) onProgress({ phase: 'climbing', count: collected.length, words: wordCountOf(collected), step: 0 });
 
-    // Phase 1: Climb UP to the very top so lazy-loaded threads (e.g. Gemini) prepend all older turns.
+    // Phase 1: Climb UP to the very top so lazy-loaded threads (e.g. ChatGPT "Loading older messages...", Gemini) prepend all older turns.
     var upSteps = 0;
     var stableTopChecks = 0;
     var reachedTop = false;
@@ -835,17 +1009,19 @@
     while (upSteps < maxUpSteps) {
       if (shouldCancel()) { cancelled = true; break; }
       scrollToPos(container, 0, win);
-      await waitForSettle(container, win, quietMs, maxWaitMs);
+      var loadingNow = isHistoryLoading(doc, container);
+      await waitForSettle(container, win, loadingNow ? Math.max(quietMs, 350) : quietMs, loadingNow ? Math.max(maxWaitMs, 2200) : maxWaitMs);
       upSteps++;
       var snapUp = snapshotItems(site, doc);
       if (snapUp.length) collected = mergeOrderedSnapshots(collected, snapUp, 'up');
       var newHeight = Number(container.scrollHeight || 0);
       var newTopSig = snapUp.length ? snapUp[0].sig : prevTopSig;
       var atZero = Number(container.scrollTop || 0) <= 6;
-      if (onProgress) onProgress({ phase: 'climbing', count: collected.length, words: wordCountOf(collected), step: upSteps });
-      if (atZero && Math.abs(newHeight - prevHeight) <= 24 && newTopSig === prevTopSig && collected.length === prevUpCount) {
+      var stillLoading = isHistoryLoading(doc, container);
+      if (onProgress) onProgress({ phase: stillLoading ? 'loading_older' : 'climbing', count: collected.length, words: wordCountOf(collected), step: upSteps });
+      if (!stillLoading && atZero && Math.abs(newHeight - prevHeight) <= 24 && newTopSig === prevTopSig && collected.length === prevUpCount) {
         stableTopChecks++;
-        if (stableTopChecks >= 2) { reachedTop = true; break; }
+        if (stableTopChecks >= requiredTopStable) { reachedTop = true; break; }
       } else {
         stableTopChecks = 0;
       }
@@ -854,26 +1030,24 @@
       prevUpCount = collected.length;
     }
 
-    // Phase 2: Sweep TOP -> BOTTOM in overlapping viewport windows so virtualized turns are captured before unmounting.
+    // Phase 2: Start CLEAN at scrollTop=0 and sweep TOP -> BOTTOM in overlapping viewport windows.
+    // Never pre-splice Phase 1's bottom starting turns ahead of the top-to-bottom sweep (prevents scrambled order/duplicates).
     if (!cancelled) {
       scrollToPos(container, 0, win);
       await waitForSettle(container, win, quietMs, maxWaitMs);
     }
     var ordered = snapshotItems(site, doc);
-    if (collected.length && ordered.length) {
-      ordered = mergeOrderedSnapshots(ordered, collected, 'down');
-    } else if (!ordered.length) {
-      ordered = collected.slice();
-    }
+    if (!ordered.length) ordered = collected.slice();
 
     var downSteps = 0;
     var reachedBottom = false;
     var stableBottomChecks = 0;
     var stallChecks = 0;
     var clientH = Math.max(200, Number(container.clientHeight || (win && win.innerHeight) || 700));
-    var stepPx = Math.max(240, Math.floor(clientH * 0.72));
+    var stepPx = Math.max(240, Math.floor(clientH * 0.68));
     var pos = 0;
     var prevActualTop = -1;
+    var prevMaxScroll = Math.max(0, Number(container.scrollHeight || 0) - clientH);
     var prevOrderedCount = ordered.length;
     var prevBottomSig = ordered.length ? ordered[ordered.length - 1].sig : '';
 
@@ -892,15 +1066,18 @@
       var updatedMax = Math.max(0, Number(container.scrollHeight || 0) - clientH);
       var actualTop = Number(container.scrollTop || 0);
       var curBottomSig = ordered.length ? ordered[ordered.length - 1].sig : prevBottomSig;
-      if (pos >= updatedMax - 12 || actualTop >= updatedMax - 12) {
+      var maxGrew = (updatedMax - prevMaxScroll) > 40;
+      var loadingDown = isHistoryLoading(doc, container);
+
+      if (!loadingDown && !maxGrew && (pos >= updatedMax - 12 || actualTop >= updatedMax - 12)) {
         stableBottomChecks++;
         if (stableBottomChecks >= 2) { reachedBottom = true; break; }
       } else {
         stableBottomChecks = 0;
       }
-      if (Math.abs(actualTop - prevActualTop) <= 2 && ordered.length === prevOrderedCount && curBottomSig === prevBottomSig && downSteps >= 4) {
+      if (!loadingDown && !maxGrew && Math.abs(actualTop - prevActualTop) <= 2 && ordered.length === prevOrderedCount && curBottomSig === prevBottomSig && downSteps >= 6) {
         stallChecks++;
-        if (stallChecks >= 4) {
+        if (stallChecks >= 8) {
           if (actualTop >= updatedMax - Math.max(80, clientH * 0.25)) reachedBottom = true;
           break;
         }
@@ -908,8 +1085,14 @@
         stallChecks = 0;
       }
       prevActualTop = actualTop;
+      prevMaxScroll = updatedMax;
       prevOrderedCount = ordered.length;
       prevBottomSig = curBottomSig;
+    }
+
+    // If user cancelled immediately before Phase 2 collected as much as Phase 1, keep the fuller snapshot
+    if (cancelled && collected.length > ordered.length) {
+      ordered = collected;
     }
 
     // Restore the user's original scroll position cleanly
@@ -917,12 +1100,18 @@
 
     var extraLoaded = Math.max(0, ordered.length - initialCount);
     var durationMs = Date.now() - startedAt;
+    var finalStats = roleStatsOf(ordered);
+    var oneSided = ordered.length >= 2 && (finalStats.user === 0 || finalStats.assistant === 0);
+    var completeCoverage = !cancelled && reachedTop && reachedBottom && !oneSided;
+    var label = site.label || site.platform || 'AI';
     var coverageLabel = cancelled
       ? 'Stopped early by user — ' + ordered.length + ' messages collected so far'
-      : (reachedTop && reachedBottom)
-        ? 'Full-thread coverage verified (top to bottom)'
-        : 'Partial scroll sweep reached step limit — re-run from the remaining section if needed';
-    if (extraLoaded > 0) {
+      : oneSided
+        ? 'Incomplete capture: only ' + (finalStats.assistant === 0 ? 'your messages' : label + ' replies') + ' were read (' + finalStats.user + ' you · ' + finalStats.assistant + ' ' + label + '). Click "Copy layout report" or use Print / Save PDF.'
+        : completeCoverage
+          ? 'Full-thread coverage verified (top to bottom)'
+          : 'Partial scroll sweep — ' + (!reachedTop ? 'older messages may still be loading at the top' : 'reached step limit before bottom') + '. Re-run or use Print / Save PDF.';
+    if (extraLoaded > 0 && !oneSided) {
       coverageLabel += ' · +' + extraLoaded + ' lazy/virtualized message' + (extraLoaded === 1 ? '' : 's') + ' recovered';
     }
 
@@ -932,6 +1121,8 @@
       extraLoaded: extraLoaded,
       reachedTop: reachedTop,
       reachedBottom: reachedBottom,
+      completeCoverage: completeCoverage,
+      oneSided: oneSided,
       cancelled: cancelled,
       upSteps: upSteps,
       downSteps: downSteps,
@@ -1025,15 +1216,25 @@
       }
     }
     var pathShape = String((loc && loc.pathname) || '').replace(/[0-9a-f]{8,}|[0-9a-zA-Z_-]{16,}/g, '<id>');
+    var site = siteFor(loc.hostname);
+    var chatgptTierSummary = null;
+    if (site && site.platform === 'chatgpt') {
+      try {
+        chatgptTierSummary = collectChatGptCandidates(doc).map(function (c) {
+          return { tier: c.name, count: c.stats.count, user: c.stats.user, assistant: c.stats.assistant, chars: c.stats.chars };
+        });
+      } catch (e) {}
+    }
     var report = {
-      version: '0.5.2',
+      version: '0.5.3',
       host: loc.hostname,
       pathShape: pathShape,
-      supported: !!siteFor(loc.hostname),
+      supported: !!site,
       totalElements: all.length,
       shadowHosts: shadowHosts,
       iframes: iframes,
       turnHeadingHints: { youSaid: youSaidCount, assistantSaid: assistantSaidCount },
+      chatgptTierSummary: chatgptTierSummary,
       readerProbes: probes.map(function (q) { return q + ' => ' + queryAllDeep(doc, q).length; }),
       dataAttrs: tally(dataAttrNames, 30),
       roleAttrs: tally(roleValues, 20),
@@ -1100,10 +1301,19 @@
       var stats = state.count > 0
         ? state.count + ' messages · ' + Number(state.words || 0).toLocaleString() + ' words'
         : 'Scanning conversation…';
-      line.textContent = stats + ' — Stay on this tab until capture completes.';
+      var phaseNote = state.phase === 'loading_older'
+        ? 'Waiting for older messages to load… '
+        : '';
+      line.textContent = phaseNote + stats + ' — Stay on this tab until capture completes.';
     } else if (state.status === 'done' && state.result && state.result.ok) {
       var r = state.result;
-      line.textContent = 'Captured ' + r.messages.length + ' messages (' + Number(r.wordCount || 0).toLocaleString() + ' words). Click the SeedReflections toolbar icon to Save or Download.';
+      if (r.oneSided) {
+        title.textContent = '⚠ SeedReflections Capture · Incomplete';
+        title.style.color = '#f59e0b';
+        line.textContent = 'Only ' + (r.userCount || 0) + ' your / ' + (r.assistantCount || 0) + ' ' + (r.platformLabel || 'AI') + ' messages detected. Open SeedReflections icon to Copy layout report or Print page to PDF.';
+      } else {
+        line.textContent = 'Captured ' + r.messages.length + ' messages (' + Number(r.wordCount || 0).toLocaleString() + ' words). Click the SeedReflections toolbar icon to Save, Print PDF, or Download.';
+      }
     } else {
       line.textContent = state.error || (state.result && state.result.message) || 'Capture finished.';
     }

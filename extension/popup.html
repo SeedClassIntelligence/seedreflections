@@ -12,8 +12,9 @@
 
     <section id="pair" hidden>
       <div class="local-box" style="margin-top:0;margin-bottom:14px;padding-top:0;border-top:none">
-        <p class="local-label">Capture this AI chat as clean Markdown right now (no account needed)</p>
+        <p class="local-label">Capture this AI chat as clean Markdown or PDF right now (no account needed)</p>
         <button id="read-local" class="primary" type="button">Capture thread as Markdown</button>
+        <button id="print-page-local" class="link" type="button">Print / Save this page as PDF</button>
       </div>
       <div style="margin-bottom:10px">
         <p class="lead" style="margin-bottom:8px">Optional: connect your SeedReflections account in one click (no API token copy-paste).</p>
@@ -41,6 +42,7 @@
       <p class="lead" id="paired-to"></p>
       <button id="read" class="primary" type="button">Capture full thread (100%)</button>
       <button id="read-quick" class="link" type="button">Quick snapshot (skip auto-scroll)</button>
+      <button id="print-page" class="link" type="button">Print / Save this page as PDF</button>
       <button id="disconnect" class="link" type="button">Disconnect this browser</button>
     </section>
 
@@ -62,6 +64,7 @@
           <button id="copy-md" class="secondary" type="button">Copy Markdown</button>
           <button id="download-md" class="secondary" type="button">Download .md</button>
         </div>
+        <button id="print-md" class="secondary" type="button">Print / Save clean PDF</button>
         <button id="preview-diag" class="link" type="button" style="margin-top:4px;margin-bottom:0;font-size:11px;opacity:.75">Missing turns? Copy layout report</button>
       </div>
     </div>

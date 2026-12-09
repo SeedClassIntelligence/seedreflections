@@ -65,6 +65,24 @@ class DocumentIngestTests(unittest.TestCase):
         self.assertEqual(len(ledger), 1)
         self.assertEqual(ledger[0]["coverage"]["status"], "complete")
 
+    def test_chatgpt_printed_pdf_cover_page_is_skipped_not_unreadable(self):
+        from tests.test_clipper_v2_and_long_docs import _make_text_pdf_bytes
+
+        pdf_bytes = _make_text_pdf_bytes([
+            "Take your curiosity further\nScan to get the ChatGPT app",
+            "2 / 3\nMIKH\nYou\nWhat does OBI represent?\nTake your curiosity further\nScan to get the ChatGPT app",
+            "3 / 3\nChatGPT\nOBI is the Ontology for Biomedical Investigations.\nTake your curiosity further\nScan to get the ChatGPT app",
+        ])
+        extracted = document_ingest.extract_document(pdf_bytes, "MIKH.pdf")
+        cov = extracted["coverage"]
+        self.assertEqual(cov["status"], "complete")
+        self.assertEqual(cov["unreadable"], [])
+        self.assertEqual(cov["skipped_print_chrome_pages"], [1])
+        self.assertEqual(cov["detected"], 2)
+        self.assertEqual(cov["processed"], 2)
+        self.assertNotIn("Take your curiosity further", extracted["text"])
+        self.assertIn("Ontology for Biomedical Investigations", extracted["text"])
+
 
 if __name__ == "__main__":
     unittest.main()

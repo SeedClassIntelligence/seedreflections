@@ -70,14 +70,26 @@ def _pdf(content):
     strip_chrome = banner_hits >= 2
     pages = []
     unreadable = []
+    chrome_only_pages = []
     for index, raw_text in raw_pages:
         text = _clean_pdf_page_text(raw_text, strip_print_chrome=strip_chrome)
         if text:
             pages.append(f"[Page {index}]\n{text}")
+        elif strip_chrome and raw_text.strip():
+            # Page only contained repeating ChatGPT print cover/footer chrome (e.g. page 1 QR banner)
+            chrome_only_pages.append(index)
         else:
             unreadable.append(index)
-    coverage = {"unit": "pages", "detected": len(reader.pages), "processed": len(reader.pages) - len(unreadable),
-                "unreadable": unreadable, "status": "complete" if not unreadable else "partial"}
+    detected_content_pages = len(reader.pages) - len(chrome_only_pages)
+    coverage = {
+        "unit": "pages",
+        "detected": detected_content_pages,
+        "processed": detected_content_pages - len(unreadable),
+        "unreadable": unreadable,
+        "status": "complete" if not unreadable else "partial",
+    }
+    if chrome_only_pages:
+        coverage["skipped_print_chrome_pages"] = chrome_only_pages
     return "\n\n".join(pages), coverage
 
 

@@ -36,24 +36,44 @@
     var label = result.platformLabel || result.platform;
     var words = result.wordCount != null ? ' · ' + result.wordCount.toLocaleString() + ' words' : '';
     var roleText = ' (' + roles.user + ' you · ' + roles.assistant + ' ' + label + ')';
+    var oneSided = !!(result.oneSided || (result.messages.length >= 2 && (roles.user === 0 || roles.assistant === 0)));
     $('p-title').textContent = result.title;
     $('p-meta').textContent = result.messages.length + ' messages' + roleText + words;
     var covEl = $('p-coverage');
-    if (result.captureMode === 'full_thread') {
-      var badge = (result.reachedTop && result.reachedBottom ? '✓ 100% top-to-bottom sweep' : (result.cancelled ? 'Stopped early' : '⚠ Partial sweep'));
-      if (result.extraLoaded > 0) badge += ' (+' + result.extraLoaded + ' recovered)';
+    if (result.captureMode === 'full_thread' || oneSided) {
+      var badge;
+      var warn = false;
+      if (oneSided) {
+        warn = true;
+        badge = '⚠ Incomplete: ' + (roles.assistant === 0 ? '0 ' + label + ' replies read' : '0 user prompts read');
+      } else if (result.reachedTop && result.reachedBottom && !result.cancelled) {
+        badge = '✓ 100% top-to-bottom sweep';
+        if (result.extraLoaded > 0) badge += ' (+' + result.extraLoaded + ' recovered)';
+      } else if (result.cancelled) {
+        warn = true;
+        badge = 'Stopped early';
+      } else {
+        warn = true;
+        badge = '⚠ Partial sweep';
+        if (result.extraLoaded > 0) badge += ' (+' + result.extraLoaded + ' recovered)';
+      }
       covEl.textContent = badge;
+      covEl.className = warn ? 'coverage-pill warn' : 'coverage-pill';
       show('p-coverage', true);
     } else {
+      covEl.className = 'coverage-pill';
       show('p-coverage', false);
     }
+    if (oneSided) show('diag-box', true);
     $('p-first').textContent = result.messages[0].text.slice(0, 220);
     $('p-notice').textContent = extraNotice ? (extraNotice + ' · ' + result.notice) : result.notice;
     show('send', isPaired);
     show('preview', true);
     show('sweep-banner', false);
     setReadingBusy(false);
-    setStatus(result.captureMode === 'full_thread' ? 'Full thread ready (' + result.messages.length + ' messages).' : 'Snapshot ready.');
+    setStatus(oneSided
+      ? 'Warning: Only one side of this chat was read. Click "Copy layout report" or use Print / Save page as PDF.'
+      : (result.captureMode === 'full_thread' ? 'Full thread ready (' + result.messages.length + ' messages).' : 'Snapshot ready.'));
   }
 
   async function saveLastCapture(result) {
@@ -133,7 +153,8 @@
           return;
         }
         if (job.status === 'running') {
-          $('sweep-title').textContent = 'Sweeping full thread… (' + (job.count || 0) + ' messages · ' + Number(job.words || 0).toLocaleString() + ' words)';
+          var prefix = job.phase === 'loading_older' ? 'Waiting for older messages… ' : 'Sweeping full thread… ';
+          $('sweep-title').textContent = prefix + '(' + (job.count || 0) + ' messages · ' + Number(job.words || 0).toLocaleString() + ' words)';
           return;
         }
         stopCapturePolling();
@@ -350,6 +371,41 @@
   $('read').addEventListener('click', function () { readCurrentTab(true); });
   $('read-local').addEventListener('click', function () { readCurrentTab(true); });
   $('read-quick').addEventListener('click', function () { readCurrentTab(false); });
+
+  async function printCurrentTabPage() {
+    setError('');
+    setStatus('Opening Chrome Print / Save as PDF dialog on this tab…');
+    try {
+      var tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+      var tab = tabs && tabs[0];
+      if (!tab || !tab.id) throw new Error('No active tab.');
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: function () {
+          setTimeout(function () { window.print(); }, 60);
+        }
+      });
+      window.close();
+    } catch (e) {
+      setStatus('');
+      setError('Could not open Print on this page. Press Ctrl+P on the conversation tab to Save as PDF.');
+    }
+  }
+  if ($('print-page')) $('print-page').addEventListener('click', printCurrentTabPage);
+  if ($('print-page-local')) $('print-page-local').addEventListener('click', printCurrentTabPage);
+
+  if ($('print-md')) {
+    $('print-md').addEventListener('click', async function () {
+      if (!captured) return;
+      setError('');
+      try {
+        await store().set({ printCapture: captured });
+        chrome.tabs.create({ url: chrome.runtime.getURL('print.html') });
+      } catch (e) {
+        setError('Could not open clean print view.');
+      }
+    });
+  }
 
   $('copy-md').addEventListener('click', async function () {
     if (!captured) return;

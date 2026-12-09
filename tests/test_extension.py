@@ -221,7 +221,129 @@ if (!job || job.status !== 'running' || !E.getTabCapture(fakeWin)) {
   process.exit(1);
 }
 
-console.log('OK', r1.messages.length, r2.messages.length, r3.messages[0].text.length);
+// Case 5 (MIKH regression): User bubbles have [data-message-author-role="user"], assistant turns DO NOT have [data-message-author-role]
+// Tier 1 MUST NOT short-circuit and drop all assistant replies!
+const mikhTurn1 = makeEl('article', { 'data-testid': 'conversation-turn-1', 'data-turn': 'user' }, [
+  makeEl('div', { 'data-message-author-role': 'user' }, [], 'What does OBI and PROV-O represent?')
+]);
+const mikhTurn2 = makeEl('article', { 'data-testid': 'conversation-turn-2', 'data-turn': 'assistant' }, [
+  makeEl('h6', { class: 'sr-only' }, [], 'ChatGPT said:'),
+  makeEl('div', { class: 'markdown' }, [
+    makeEl('h2', {}, [], 'ACES RM Master Development Specification — Version 1.0'),
+    makeEl('p', {}, [], 'OBI and PROV-O represent organized bodies of formal human understanding.')
+  ])
+]);
+const mikhTurn3 = makeEl('article', { 'data-testid': 'conversation-turn-3', 'data-turn': 'user' }, [
+  makeEl('div', { 'data-message-author-role': 'user' }, [], 'Create modules of intelligence.')
+]);
+const mikhTurn4 = makeEl('article', { 'data-testid': 'conversation-turn-4', 'data-turn': 'assistant' }, [
+  makeEl('h6', { class: 'sr-only' }, [], 'ChatGPT said:'),
+  makeEl('div', { class: 'markdown' }, [makeEl('p', {}, [], '10-phase revised ACES RM construction plan.')])
+]);
+const root5 = makeEl('div', {}, [mikhTurn1, mikhTurn2, mikhTurn3, mikhTurn4]);
+const doc5 = { title: 'MIKH - ChatGPT', querySelectorAll: sel => root5.querySelectorAll(sel) };
+const r5 = E.extract(doc5, { hostname: 'chatgpt.com', origin: 'https://chatgpt.com', pathname: '/c/6aaf4c35-9348-83e8-ad82-5c1c5b7265fe' });
+if (!r5.ok || r5.messages.length !== 4 || r5.userCount !== 2 || r5.assistantCount !== 2 || r5.oneSided !== false || !r5.messages[1].text.includes('Master Development Specification')) {
+  console.error('CASE 5 FAILED:', JSON.stringify(r5));
+  process.exit(1);
+}
+
+// Case 6 (Hybrid split DOM): User bubbles only have [data-message-author-role="user"] and assistant blocks ONLY have .markdown-new-styling (no <article>, no heading)
+const hybU1 = makeEl('div', { 'data-message-author-role': 'user' }, [], 'First user question');
+const hybA1 = makeEl('div', { class: 'markdown-new-styling' }, [makeEl('p', {}, [], 'First detailed ChatGPT answer about OBI.')]);
+const hybU2 = makeEl('div', { 'data-message-author-role': 'user' }, [], 'Second user question');
+const hybA2 = makeEl('div', { class: 'markdown-new-styling' }, [makeEl('p', {}, [], 'Second detailed ChatGPT answer about ACES RM.')]);
+const root6 = makeEl('div', {}, [hybU1, hybA1, hybU2, hybA2]);
+const doc6 = { title: 'MIKH - ChatGPT', querySelectorAll: sel => root6.querySelectorAll(sel) };
+const r6 = E.extract(doc6, { hostname: 'chatgpt.com', origin: 'https://chatgpt.com', pathname: '/c/6aaf4c35-9348-83e8-ad82-5c1c5b7265fe' });
+if (!r6.ok || r6.messages.length !== 4 || r6.messages[0].role !== 'user' || r6.messages[1].role !== 'assistant' || r6.messages[2].role !== 'user' || r6.messages[3].role !== 'assistant') {
+  console.error('CASE 6 FAILED:', JSON.stringify(r6));
+  process.exit(1);
+}
+
+// Case 7 (Honest one-sided warning): If a page genuinely only yields user prompts, oneSided MUST be true
+const onlyU1 = makeEl('div', { 'data-message-author-role': 'user' }, [], 'Prompt one');
+const onlyU2 = makeEl('div', { 'data-message-author-role': 'user' }, [], 'Prompt two');
+const root7 = makeEl('div', {}, [onlyU1, onlyU2]);
+const doc7 = { title: 'MIKH - ChatGPT', querySelectorAll: sel => root7.querySelectorAll(sel) };
+const r7 = E.extract(doc7, { hostname: 'chatgpt.com', origin: 'https://chatgpt.com', pathname: '/c/6aaf4c35-9348-83e8-ad82-5c1c5b7265fe' });
+if (!r7.ok || r7.oneSided !== true || r7.userCount !== 2 || r7.assistantCount !== 0) {
+  console.error('CASE 7 FAILED:', JSON.stringify(r7));
+  process.exit(1);
+}
+
+// Case 8 ("Loading older messages..." wait + strict top-to-bottom chronological order when starting near bottom)
+(async () => {
+  const allTurns = [
+    { id: 't1', role: 'user', text: 'Turn 1: OBI and PROV-O' },
+    { id: 't2', role: 'assistant', text: 'Turn 2: Detailed OBI response' },
+    { id: 't3', role: 'user', text: 'Turn 3: ACES RM standalone' },
+    { id: 't4', role: 'assistant', text: 'Turn 4: ACES RM standalone reply' },
+    { id: 't5', role: 'user', text: 'Turn 5: Body to business' },
+    { id: 't6', role: 'assistant', text: 'Turn 6: Bionetiks reply' },
+    { id: 't7', role: 'user', text: 'Turn 7: Master specification' },
+    { id: 't8', role: 'assistant', text: 'Turn 8: Master specification v1.0 Sections 01-33' }
+  ];
+  let loadedFrom = 4; // starts with only turns 5..8 mounted, user scrolled near bottom
+  let loadingTicks = 0;
+  let scrollTopVal = 1200;
+  const scroller = makeEl('div', { id: 'scroller' }, []);
+  scroller.clientHeight = 400;
+  Object.defineProperty(scroller, 'scrollHeight', { get() { return (allTurns.length - loadedFrom) * 350; } });
+  Object.defineProperty(scroller, 'scrollTop', {
+    get() { return scrollTopVal; },
+    set(v) {
+      scrollTopVal = Math.max(0, v);
+      if (scrollTopVal === 0 && loadedFrom > 0) {
+        loadingTicks++;
+        if (loadingTicks >= 2) { loadedFrom = Math.max(0, loadedFrom - 2); loadingTicks = 0; }
+      }
+      renderWindow();
+    }
+  });
+  function renderWindow() {
+    scroller.children = [];
+    scroller.childNodes = [];
+    if (loadedFrom > 0 && scrollTopVal === 0) {
+      const loader = makeEl('div', { 'aria-busy': 'true' }, [], 'Loading older messages…');
+      loader.parentElement = scroller;
+      scroller.children.push(loader);
+      scroller.childNodes.push(loader);
+    }
+    const startIdx = Math.max(loadedFrom, loadedFrom + Math.floor(scrollTopVal / 350));
+    const endIdx = Math.min(allTurns.length, startIdx + 3);
+    for (let i = startIdx; i < endIdx; i++) {
+      const t = allTurns[i];
+      const node = makeEl('article', { 'data-testid': 'conversation-turn-' + (i + 1), 'data-turn': t.role, 'data-turn-id': t.id }, [
+        makeEl('div', { class: t.role === 'assistant' ? 'markdown' : 'whitespace-pre-wrap' }, [], t.text)
+      ]);
+      node.parentElement = scroller;
+      scroller.children.push(node);
+      scroller.childNodes.push(node);
+    }
+  }
+  renderWindow();
+  const doc8 = {
+    title: 'MIKH - ChatGPT',
+    body: scroller,
+    documentElement: scroller,
+    scrollingElement: scroller,
+    querySelectorAll: sel => scroller.querySelectorAll(sel)
+  };
+  const r8 = await E.collectFullThread(
+    doc8,
+    { hostname: 'chatgpt.com', origin: 'https://chatgpt.com', pathname: '/c/6aaf4c35-9348-83e8-ad82-5c1c5b7265fe' },
+    { innerHeight: 400, getComputedStyle: () => ({ overflowY: 'auto' }) },
+    { quietMs: 5, maxWaitMs: 15, requiredTopStable: 2 }
+  );
+  const gotTexts = (r8.messages || []).map(m => m.text);
+  const expectedTexts = allTurns.map(t => t.text);
+  if (!r8.ok || !r8.completeCoverage || JSON.stringify(gotTexts) !== JSON.stringify(expectedTexts)) {
+    console.error('CASE 8 FAILED:', JSON.stringify({ ok: r8.ok, completeCoverage: r8.completeCoverage, reachedTop: r8.reachedTop, reachedBottom: r8.reachedBottom, gotTexts }));
+    process.exit(1);
+  }
+  console.log('OK', r1.messages.length, r2.messages.length, r3.messages[0].text.length, r5.messages.length, r6.messages.length, r8.messages.length);
+})();
 """
         done = subprocess.run([node, "-e", script], cwd=str(ROOT), capture_output=True, text=True, timeout=30)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

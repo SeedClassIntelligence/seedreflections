@@ -66,7 +66,7 @@ def _make_text_pdf_bytes(pages: list[str]) -> bytes:
 class ClipperV2AndLongDocsTests(unittest.TestCase):
     def test_clipper_v2_markdown_serializer_and_manifest(self):
         manifest = json.loads((ROOT / "extension/manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.5.2")
+        self.assertEqual(manifest["version"], "0.5.3")
         self.assertEqual(sorted(manifest["permissions"]), ["activeTab", "scripting", "storage"])
         self.assertNotIn("host_permissions", manifest)
         self.assertNotIn("content_scripts", manifest)
@@ -75,7 +75,11 @@ class ClipperV2AndLongDocsTests(unittest.TestCase):
         popup_html = (ROOT / "extension/popup.html").read_text(encoding="utf-8")
         self.assertIn('id="copy-md"', popup_html)
         self.assertIn('id="download-md"', popup_html)
+        self.assertIn('id="print-md"', popup_html)
+        self.assertIn('id="print-page"', popup_html)
         self.assertIn('id="read-local"', popup_html)
+        self.assertTrue((ROOT / "extension/print.html").exists())
+        self.assertTrue((ROOT / "extension/print.js").exists())
 
         node = shutil.which("node")
         self.assertIsNotNone(node, "Node.js is required to test extension/lib/extract.js")
