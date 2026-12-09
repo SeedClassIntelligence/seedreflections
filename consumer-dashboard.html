@@ -34,7 +34,7 @@ html.aw-booting #section-workspace .cockpit-chat {
   border-color: transparent !important;
   background: transparent !important;
 }
-@import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap');
 /* ── Reset & Variables ──────────────────────────────────────────────── */
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -1581,17 +1581,18 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):
   --pg-green: #16794b;
   --pg-green-ink: #ffffff;
   --pg-green-dim: #ebf7f0;
-  --pg-shadow: 0 2px 10px rgba(23, 29, 27, 0.04);
+  --pg-shadow: 0 1px 2px rgba(18, 25, 22, 0.04), 0 10px 28px -14px rgba(18, 25, 22, 0.08);
+  --pg-font-display: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   --bg-deep: #fbfcfd;
   --bg-card: #ffffff;
-  --bg-elevated: #f4f5f9;
+  --bg-elevated: #f4f6f8;
   --surface: #ffffff;
-  --surface-raised: #f4f5f9;
+  --surface-raised: #f4f6f8;
   --border: #e4e6ef;
-  --border-bright: #cdd1e0;
-  --text: #171d1b;
-  --text-secondary: #4a5551;
-  --text-muted: #68736f;
+  --border-bright: #cdd2df;
+  --text: #121916;
+  --text-secondary: #475550;
+  --text-muted: #6b7974;
   --text-dim: #8a8a98;
   --accent: #16794b;
   --green: #16794b;
@@ -1646,12 +1647,43 @@ body {
 }
 .section-title,
 .journey-title,
-.tools-manager-head h2 {
+.tools-manager-head h2,
+.card-header h3 {
+  font-family: var(--pg-font-display, 'Plus Jakarta Sans', 'Inter', sans-serif) !important;
   color: var(--pg-text) !important;
-  font-size: clamp(22px, 2vw, 28px) !important;
-  font-weight: 700 !important;
   letter-spacing: -0.03em !important;
-  line-height: 1.2 !important;
+}
+.section-title,
+.journey-title,
+.tools-manager-head h2 {
+  font-size: clamp(22px, 2.2vw, 30px) !important;
+  font-weight: 800 !important;
+  line-height: 1.15 !important;
+}
+.card-header h3 {
+  font-size: 14.5px !important;
+  font-weight: 700 !important;
+}
+.nav-brand-mark {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: linear-gradient(145deg, #16794b 0%, #0f5f3b 100%);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 1px 2px rgba(18, 25, 22, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  margin-right: 9px;
+  flex-shrink: 0;
+}
+:root:not([data-theme="dark"]) .mcp-code-block {
+  background: #f6f8fa !important;
+  color: #121916 !important;
+  border-color: var(--pg-border) !important;
+}
+:root:not([data-theme="dark"]) .workspace-source-overlay {
+  box-shadow: 0 24px 64px -20px rgba(18, 25, 22, 0.18) !important;
 }
 .workspace-intro,
 .journey-copy,
@@ -1754,22 +1786,32 @@ body {
   background: var(--pg-green) !important;
   color: var(--pg-green-ink) !important;
   border: 1px solid var(--pg-green) !important;
-  border-radius: 9px !important;
+  border-radius: 999px !important;
   min-height: 36px !important;
+  padding-left: 16px !important;
+  padding-right: 16px !important;
   font-weight: 600 !important;
-  box-shadow: none !important;
+  box-shadow: 0 1px 2px rgba(18, 25, 22, 0.10), 0 4px 12px -4px rgba(22, 121, 75, 0.32) !important;
+  transition: background 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease !important;
 }
 .btn-primary:hover {
-  filter: brightness(1.06) !important;
+  background: #11623c !important;
+  transform: translateY(-0.5px);
 }
 .section input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=hidden]):not(.aw-lib-search-input),
 .section select,
 .section textarea:not(.aw-textarea) {
-  background: var(--pg-surface) !important;
+  background: var(--pg-card) !important;
   color: var(--pg-text) !important;
   border: 1px solid var(--pg-border-strong) !important;
-  border-radius: 9px !important;
+  border-radius: 10px !important;
   min-height: 38px !important;
+}
+.section input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=hidden]):not(.aw-lib-search-input):focus,
+.section select:focus,
+.section textarea:not(.aw-textarea):focus {
+  border-color: var(--pg-green) !important;
+  box-shadow: 0 0 0 3px rgba(22, 121, 75, 0.12) !important;
 }
 .aw-root .aw-textarea,
 .aw-root .aw-textarea:focus,
@@ -1864,26 +1906,34 @@ body {
 @media (min-width: 721px) {
   body {
     padding-left: 0 !important;
-    padding-top: 56px !important;
+    padding-top: 60px !important;
   }
   .navbar {
     position: fixed !important;
     top: 0;
     left: 0;
     right: 0;
-    height: 56px !important;
-    padding: 0 16px !important;
-    gap: 10px;
-    background: var(--pg-card) !important;
+    height: 60px !important;
+    padding: 0 22px !important;
+    gap: 12px;
+    background: rgba(251, 252, 253, 0.90) !important;
+    backdrop-filter: saturate(180%) blur(18px) !important;
+    -webkit-backdrop-filter: saturate(180%) blur(18px) !important;
     border-bottom: 1px solid var(--pg-border) !important;
-    box-shadow: none !important;
+    box-shadow: 0 1px 2px rgba(18, 25, 22, 0.03) !important;
     z-index: 200;
+  }
+  :root[data-theme="dark"] .navbar {
+    background: rgba(23, 23, 33, 0.90) !important;
   }
   .nav-brand {
     width: auto !important;
     flex-shrink: 0;
-    margin-right: 4px;
-    font-size: 16.5px !important;
+    margin-right: 6px;
+    font-family: var(--pg-font-display, 'Plus Jakarta Sans', 'Inter', sans-serif) !important;
+    font-weight: 700 !important;
+    font-size: 16px !important;
+    letter-spacing: -0.03em !important;
   }
   .nav-brand-sub {
     display: none;
@@ -1983,23 +2033,26 @@ body {
     background: var(--pg-surface-hover) !important;
   }
   .navbar .nav-new-btn {
-    height: 32px !important;
-    min-height: 32px !important;
-    padding: 0 11px !important;
-    border-radius: 8px !important;
+    height: 33px !important;
+    min-height: 33px !important;
+    padding: 0 14px !important;
+    border-radius: 999px !important;
     background: var(--pg-green) !important;
     color: var(--pg-green-ink) !important;
     border: 1px solid var(--pg-green) !important;
     font-size: 12.5px !important;
     font-weight: 600 !important;
+    box-shadow: 0 1px 2px rgba(18, 25, 22, 0.10) !important;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
     white-space: nowrap;
+    transition: background 0.15s ease, transform 0.15s ease;
   }
   .navbar .nav-new-btn:hover {
-    filter: brightness(1.07);
+    background: #11623c !important;
+    transform: translateY(-0.5px);
   }
   .nav-account-wrap {
     position: relative;
@@ -2081,7 +2134,7 @@ body {
   /* Sleek horizontal Library sub-bar below navbar ONLY when Library is active */
   .library-subnav {
     position: sticky !important;
-    top: 56px !important;
+    top: 60px !important;
     left: auto !important;
     width: 100% !important;
     max-width: none !important;
@@ -2125,8 +2178,8 @@ body {
     max-width: none !important;
     width: 100% !important;
     padding: 10px 14px 12px !important;
-    height: calc(100vh - 56px) !important;
-    max-height: calc(100vh - 56px) !important;
+    height: calc(100vh - 60px) !important;
+    max-height: calc(100vh - 60px) !important;
     min-height: 0 !important;
     overflow: hidden !important;
     background: var(--pg-bg) !important;
@@ -2134,7 +2187,7 @@ body {
   }
   #section-workspace.playground-active {
     position: fixed !important;
-    top: 56px !important;
+    top: 60px !important;
     left: 0 !important;
     right: 0 !important;
     bottom: 0 !important;
@@ -2222,9 +2275,33 @@ body {
   }
 }
 @media (max-width: 720px) {
+  .navbar {
+    background: var(--pg-card) !important;
+    border-bottom: 1px solid var(--pg-border) !important;
+  }
   .navbar .app-primary-nav {
     position: fixed;
     inset: auto 0 0 0;
+    background: var(--pg-card) !important;
+    border-top: 1px solid var(--pg-border) !important;
+  }
+  .navbar .app-primary-tab {
+    color: var(--pg-text-secondary) !important;
+  }
+  .navbar .app-primary-tab.active {
+    color: var(--pg-green) !important;
+    background: var(--pg-green-dim) !important;
+  }
+  .library-subnav {
+    background: var(--pg-card) !important;
+    border-bottom: 1px solid var(--pg-border) !important;
+  }
+  .library-subnav .library-view-tab {
+    color: var(--pg-text-secondary) !important;
+  }
+  .library-subnav .library-view-tab.active {
+    color: var(--pg-green) !important;
+    background: var(--pg-green-dim) !important;
   }
   .navbar .nav-new-btn span {
     display: none;
@@ -2239,6 +2316,7 @@ body {
 <!-- ── Navbar (Unified Full-Width Top Navigation) ─────────────────── -->
 <nav class="navbar">
   <a href="index.html" class="nav-brand">
+    <span class="nav-brand-mark" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22V12"/><path d="M12 12C12 7 7 4 3 5c0 5 3 9 9 7Z"/><path d="M12 12c0-5 5-8 9-7 0 5-3 9-9 7Z"/></svg></span>
     Seed<em>Reflections</em>
     <span class="nav-brand-sub">Idea Intelligence</span>
   </a>
@@ -9019,13 +9097,13 @@ async function mountAgentWorkspaceIfAvailable() {
       var link = document.createElement('link');
       link.id = 'seed-agent-workspace-css';
       link.rel = 'stylesheet';
-      link.href = '/assets/agent-workspace.css?v=20261209-06';
+      link.href = '/assets/agent-workspace.css?v=20261209-07';
       document.head.appendChild(link);
     }
     await new Promise(function(resolve, reject) {
       if (window.SeedAgentWorkspace) { resolve(); return; }
       var script = document.createElement('script');
-      script.src = '/assets/agent-workspace.js?v=20261209-06';
+      script.src = '/assets/agent-workspace.js?v=20261209-07';
       script.onload = resolve;
       script.onerror = reject;
       document.body.appendChild(script);
