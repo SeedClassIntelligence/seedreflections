@@ -7,9 +7,11 @@ of the box with $0 extra subscriptions. All URL reads go through `web_fetch.fetc
 """
 from __future__ import annotations
 
+import base64
 import os
 import re
 import urllib.parse
+import xml.etree.ElementTree as ET
 from html import unescape
 from typing import Any
 
@@ -160,6 +162,60 @@ def _search_wikipedia_fallback(query: str, max_results: int) -> list[dict[str, s
     return out
 
 
+_BROWSER_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+
+def _unwrap_bing_url(href: str) -> str:
+    raw = unescape((href or "").strip())
+    parsed = urllib.parse.urlsplit(raw)
+    if "bing.com" in (parsed.hostname or "").lower() and parsed.path.startswith("/ck/a"):
+        qs = urllib.parse.parse_qs(parsed.query)
+        u_val = (qs.get("u") or [""])[0]
+        if u_val.startswith("a1"):
+            try:
+                b64 = u_val[2:] + "=" * (-len(u_val[2:]) % 4)
+                decoded = base64.urlsafe_b64decode(b64.encode("ascii")).decode("utf-8", "ignore")
+                if decoded.startswith(("http://", "https://")):
+                    return decoded
+            except Exception:
+                pass
+    return raw
+
+
+def _search_bing_rss(query: str, max_results: int) -> list[dict[str, str]]:
+    """Zero-config Bing RSS search (reliable from cloud datacenter IPs where DDG returns 202 CAPTCHA)."""
+    with httpx.Client(timeout=10.0, follow_redirects=True) as client:
+        resp = client.get(
+            "https://www.bing.com/search",
+            params={"format": "rss", "q": query},
+            headers={
+                "User-Agent": _BROWSER_UA,
+                "Accept": "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+                "Accept-Language": "en-US,en;q=0.9",
+            },
+        )
+        if resp.status_code != 200 or not resp.text.lstrip().startswith("<"):
+            return []
+        root = ET.fromstring(resp.text)
+
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in root.findall(".//item"):
+        url = _unwrap_bing_url(item.findtext("link") or "")
+        if not url.startswith(("http://", "https://")) or url in seen:
+            continue
+        seen.add(url)
+        title = _clean_html(item.findtext("title") or "") or url
+        snippet = _clean_html(item.findtext("description") or "")
+        out.append({"title": title[:180], "url": url, "snippet": snippet[:360], "source": "bing"})
+        if len(out) >= max_results:
+            break
+    return out
+
+
 def search_web(query: str, *, max_results: int = 5) -> dict[str, Any]:
     """Run a live public web search and return untrusted results with titles, URLs, and snippets."""
     q = (query or "").strip()[:300]
@@ -169,24 +225,32 @@ def search_web(query: str, *, max_results: int = 5) -> dict[str, Any]:
 
     results: list[dict[str, str]] = []
     provider_used = "none"
+    last_err = ""
     brave_key = (os.environ.get("BRAVE_SEARCH_API_KEY") or "").strip()
     tavily_key = (os.environ.get("TAVILY_API_KEY") or "").strip()
 
-    try:
-        if brave_key:
-            results = _search_brave(q, limit, brave_key)
-            provider_used = "brave"
-        if not results and tavily_key:
-            results = _search_tavily(q, limit, tavily_key)
-            provider_used = "tavily"
-        if not results:
-            results = _search_ddg_html(q, limit)
-            provider_used = "duckduckgo"
-        if not results:
-            results = _search_wikipedia_fallback(q, limit)
-            provider_used = "wikipedia"
-    except Exception as exc:
-        return {"error": f"Live web search failed: {exc}"}
+    chain: list[tuple[str, Any]] = []
+    if brave_key:
+        chain.append(("brave", lambda: _search_brave(q, limit, brave_key)))
+    if tavily_key:
+        chain.append(("tavily", lambda: _search_tavily(q, limit, tavily_key)))
+    chain.append(("bing", lambda: _search_bing_rss(q, limit)))
+    chain.append(("duckduckgo", lambda: _search_ddg_html(q, limit)))
+    chain.append(("wikipedia", lambda: _search_wikipedia_fallback(q, limit)))
+
+    for name, fn in chain:
+        try:
+            found = fn()
+            if found:
+                results = found
+                provider_used = name
+                break
+        except Exception as exc:
+            last_err = str(exc)
+            continue
+
+    if not results and last_err:
+        return {"error": f"Live web search failed: {last_err}"}
 
     return {
         "query": q,

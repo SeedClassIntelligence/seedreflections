@@ -400,6 +400,23 @@ function extractHtmlPreview(text: string | null | undefined): string | null {
   return null;
 }
 
+interface DeepWorkJobRecord {
+  id: string;
+  session_id: string;
+  status: "queued" | "running" | "completed" | "failed" | "cancelled";
+  prompt: string;
+  steps?: StepItem[];
+  tools?: Array<{ id?: string; tool: string; ok?: boolean | null; summary?: string }>;
+  plan?: Array<{ title: string; status: string }>;
+  files?: Array<{ file_id: string; filename: string; mime_type?: string; size_bytes?: number; download_url?: string }>;
+  final_text?: string;
+  error?: string;
+  routing?: { provider?: string; model?: string; lane_label?: string; zdr?: boolean };
+  usage?: { prompt_tokens?: number; completion_tokens?: number; cost_usd?: number };
+  created_at?: string;
+  completed_at?: string;
+}
+
 interface SuggestedSeedItem {
   id: string;
   title: string;
@@ -612,6 +629,10 @@ export const AgentWorkspace: React.FC<{
   const [savingSkill, setSavingSkill] = useState(false);
   const [skillError, setSkillError] = useState<string | null>(null);
 
+  // Background Autonomous Deep Work (persists across tab switches / refreshes)
+  const [deepWorkMode, setDeepWorkMode] = useState(false);
+  const [activeDeepJob, setActiveDeepJob] = useState<DeepWorkJobRecord | null>(null);
+
   // Slide-open Right Canvas (CLOSED by default)
   const [canvasOpen, setCanvasOpen] = useState(false);
   const [canvasTab, setCanvasTab] = useState<CanvasTab>("preview");
@@ -640,6 +661,56 @@ export const AgentWorkspace: React.FC<{
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const mediaChunksRef = useRef<Blob[]>([]);
   const recordTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/v2/work/jobs?limit=3", { headers: authHeaders(), credentials: "same-origin" });
+        if (!res.ok || !active) return;
+        const data = await res.json();
+        const jobs = (data.jobs || []) as DeepWorkJobRecord[];
+        const running = jobs.find((j) => j.status === "queued" || j.status === "running");
+        if (running && active) setActiveDeepJob(running);
+      } catch {
+        // non-blocking
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!activeDeepJob || (activeDeepJob.status !== "queued" && activeDeepJob.status !== "running")) return;
+    const jobId = activeDeepJob.id;
+    let cancelled = false;
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await fetch(`/api/v2/work/jobs/${encodeURIComponent(jobId)}`, {
+          headers: authHeaders(),
+          credentials: "same-origin",
+        });
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        const job = data.job as DeepWorkJobRecord | undefined;
+        if (!job || cancelled) return;
+        setActiveDeepJob(job);
+        if (job.status === "completed" || job.status === "failed" || job.status === "cancelled") {
+          window.clearInterval(timer);
+          if (job.session_id) {
+            void loadSessionById(job.session_id);
+          }
+        }
+      } catch {
+        // retry next tick
+      }
+    }, 2200);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeDeepJob?.id, activeDeepJob?.status]);
 
   useEffect(() => {
     return () => {
@@ -1641,6 +1712,60 @@ export const AgentWorkspace: React.FC<{
       return;
     }
 
+    if (deepWorkMode && runnerId === "builtin") {
+      try {
+        const resp = await fetch("/api/v2/work/jobs", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...authHeaders() },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            prompt: text,
+            session_id: sessionId,
+            provider: provider || (billed === "own_key" ? "gemini" : "openrouter"),
+            model: model || MODEL_PRESETS[provider || (billed === "own_key" ? "gemini" : "openrouter")]?.defaultModel || "auto",
+            billed,
+            tool_mode: scope === "read_only" ? "read_only" : "draft_and_propose",
+            runner_id: runnerId,
+            workspace_path: workspacePath,
+            seed_id: focusSeed?.seed_id || null,
+            attached_conversation_ids: currentConvs.map((c) => c.conversation_id),
+            skill_ids: activeSkillIds,
+            attached_files: currentFiles.map((f) => ({
+              filename: f.filename,
+              kind: f.kind,
+              mime_type: f.mime_type,
+              data_b64: f.data_b64,
+              text: f.text,
+              preview: f.preview,
+              conversation_id: f.conversation_id,
+              total_chars: f.total_chars,
+              total_chunks: f.total_chunks,
+              truncated: f.truncated,
+            })),
+          }),
+        });
+        if (!resp.ok) {
+          const errText = await resp.text();
+          throw new Error(errText || `HTTP ${resp.status}`);
+        }
+        const data = await resp.json();
+        const job = data.job as DeepWorkJobRecord;
+        setActiveDeepJob(job);
+        if (job.session_id) setSessionId(job.session_id);
+        setTurns((prev) => [...prev, userTurn]);
+        void loadSessions();
+      } catch (err) {
+        setActiveDeepJob({
+          id: "",
+          session_id: sessionId || "",
+          status: "failed",
+          prompt: text,
+          error: err instanceof Error ? err.message : "Failed to launch background Deep Work job.",
+        });
+      }
+      return;
+    }
+
     const assistantId = `a-${Date.now()}`;
     const assistantTurn: ThreadTurn = {
       id: assistantId,
@@ -2304,6 +2429,19 @@ export const AgentWorkspace: React.FC<{
 
           <button
             type="button"
+            className={`aw-ctrl-pill ${deepWorkMode ? "open" : ""}`}
+            title="Run multi-step research, Python/Excel builds, and drafting in the background (up to 20 steps — keeps running if you leave the tab)"
+            aria-pressed={deepWorkMode}
+            onClick={() => setDeepWorkMode((v) => !v)}
+          >
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+              <OpIcon name="compass" size={13} />
+              {deepWorkMode ? "Deep Work · On" : "Deep Work"}
+            </span>
+          </button>
+
+          <button
+            type="button"
             className={`aw-ctrl-pill ${openPopover === "skills" || activeSkillIds.length > 0 ? "open" : ""}`}
             data-aw-pop-trigger="skills"
             title="Activate specialist Skills (UI & Web Design, Code Architect, Strategy, Custom SKILL.md)"
@@ -2935,6 +3073,106 @@ export const AgentWorkspace: React.FC<{
           )}
         </div>
       </div>
+
+      {/* Live Background Deep Work Banner */}
+      {activeDeepJob && (
+        <div
+          style={{
+            margin: "8px 20px 0",
+            padding: "10px 14px",
+            borderRadius: 10,
+            border: "1px solid var(--aw-border-strong)",
+            background: activeDeepJob.status === "failed" ? "var(--aw-red-dim)" : "var(--aw-green-dim)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 6,
+            fontSize: 12.5,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <strong style={{ color: "var(--aw-text)" }}>
+                Deep Work · {activeDeepJob.status === "running" || activeDeepJob.status === "queued" ? "Running in background" : activeDeepJob.status === "completed" ? "Completed" : activeDeepJob.status === "cancelled" ? "Cancelled" : "Failed"}
+              </strong>
+              <span style={{ color: "var(--aw-text-secondary)" }}>
+                {activeDeepJob.steps && activeDeepJob.steps.length > 0
+                  ? activeDeepJob.steps[activeDeepJob.steps.length - 1].label
+                  : activeDeepJob.prompt.slice(0, 72)}
+                {activeDeepJob.tools && activeDeepJob.tools.length > 0 ? ` · ${activeDeepJob.tools.length} tool step(s)` : ""}
+              </span>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              {(activeDeepJob.status === "queued" || activeDeepJob.status === "running") ? (
+                <button
+                  type="button"
+                  className="aw-lib-action-btn"
+                  onClick={async () => {
+                    try {
+                      const res = await fetch(`/api/v2/work/jobs/${encodeURIComponent(activeDeepJob.id)}/cancel`, {
+                        method: "POST",
+                        headers: authHeaders(),
+                        credentials: "same-origin",
+                      });
+                      if (res.ok) {
+                        const d = await res.json();
+                        if (d.job) setActiveDeepJob(d.job);
+                      }
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                >
+                  Cancel
+                </button>
+              ) : (
+                <>
+                  {activeDeepJob.session_id && activeDeepJob.session_id !== sessionId && (
+                    <button
+                      type="button"
+                      className="aw-lib-action-btn primary"
+                      onClick={() => void loadSessionById(activeDeepJob.session_id)}
+                    >
+                      Open Thread
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="aw-lib-action-btn"
+                    onClick={() => setActiveDeepJob(null)}
+                  >
+                    Dismiss
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+          {activeDeepJob.error && (
+            <div style={{ color: "var(--aw-red)", fontSize: 12 }}>{activeDeepJob.error}</div>
+          )}
+          {activeDeepJob.files && activeDeepJob.files.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {activeDeepJob.files.map((f) => (
+                <button
+                  key={f.file_id}
+                  type="button"
+                  className="aw-lib-action-btn primary"
+                  onClick={() =>
+                    void downloadGeneratedFile({
+                      file_id: f.file_id,
+                      filename: f.filename,
+                      mime_type: f.mime_type || "application/octet-stream",
+                      size_bytes: f.size_bytes || 0,
+                      download_url: f.download_url || `/api/v2/work/files/${f.file_id}`,
+                    })
+                  }
+                >
+                  Download {f.filename}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Main Split: Centered AI Playground OR Active Thread + Slide-Open Right Canvas */}
       <div className="aw-body">
