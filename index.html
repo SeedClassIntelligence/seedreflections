@@ -1,1389 +1,1167 @@
 <!DOCTYPE html>
-<!-- saved from url=(0066).index.html -->
-<html lang="en"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
-  
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SeedReflections — Organize and Continue Your AI Work</title>
-  <meta name="description" content="Bring AI conversations, documents, and project history into one evidence-backed workspace. Find what matters, verify the source, and continue the work.">
-  <meta property="og:title" content="Organize and Continue Your AI Work — SeedReflections">
-  <meta property="og:description" content="Turn scattered AI conversations and documents into a searchable Library, reviewable project memory, and usable work artifacts.">
+  <title>SeedReflections — Your Sovereign AI Headquarters</title>
+  <meta name="description" content="Unify ChatGPT, Claude, Codex, Antigravity, and Google Takeout into isolated Projects, route across frontier Zero Data Retention models, and code directly in your local repos with explicit Permission Cards.">
+  <meta property="og:title" content="SeedReflections — Your Sovereign AI Headquarters">
+  <meta property="og:description" content="Bring every AI conversation, document, and local repository into one evidence-backed workspace with Isolated Projects, 4-Lane ZDR routing, and SeedCoder.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/shell.css">
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500&display=swap');
-    *{margin:0;padding:0;box-sizing:border-box}
-    :root{
-      --bg:#fbfcfd;--bg-card:#ffffff;--bg-surface:#f4f5f9;--bg-raised:#eceef5;
-      --border:#e4e6ef;--border-light:#cdd1e0;
-      --text:#171d1b;--text2:#4a5551;--text3:#68736f;
-      --blue:#16794b;--cyan:#0f6b46;--teal:#0f766e;
-      --green:#16794b;--green-dim:#ebf7f0;
-      --amber:#b45309;--red:#c23030;--purple:#6d5ce7;
-      --font-head:'Inter',sans-serif;
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #fbfcfd;
+      --surface: #ffffff;
+      --surface-soft: #f4f6f8;
+      --surface-tint: #ebf7f0;
+      --border: #e4e6ef;
+      --border-strong: #cdd2df;
+      --text: #121916;
+      --text-2: #475550;
+      --text-3: #6b7974;
+      --green: #16794b;
+      --green-hover: #11623c;
+      --green-soft: #ebf7f0;
+      --green-line: rgba(22, 121, 75, 0.22);
+      --teal: #0f6b46;
+      --amber: #b45309;
+      --amber-soft: #fef6e7;
+      --red: #c23030;
+      --red-soft: #fef2f2;
+      --font-display: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      --shadow-sm: 0 1px 2px rgba(18, 25, 22, 0.04);
+      --shadow-md: 0 1px 2px rgba(18, 25, 22, 0.04), 0 12px 32px -12px rgba(18, 25, 22, 0.09);
+      --shadow-lg: 0 2px 4px rgba(18, 25, 22, 0.04), 0 24px 56px -20px rgba(18, 25, 22, 0.14);
     }
-    body{font-family:'Inter',sans-serif;background:var(--bg);color:var(--text);line-height:1.6;overflow-x:hidden}
-    a{color:var(--blue);text-decoration:none}
-    a:hover{text-decoration:underline}
 
-    /* ── NAV ── */
-    nav{position:sticky;top:0;z-index:100;background:rgba(251,252,253,.94);backdrop-filter:blur(20px);
-        border-bottom:1px solid var(--border);padding:0 5%;height:58px;
-        display:flex;align-items:center;justify-content:space-between;gap:20px}
-    .nav-logo{font-weight:900;font-size:17px;color:var(--green);letter-spacing:-.5px;white-space:nowrap;display:inline-flex;align-items:center}
-    .nav-logo em{color:inherit;font-style:normal}
-    .nav-links{display:flex;gap:24px;font-size:13px}
-    .nav-links a{color:var(--text3);font-weight:500}
-    .nav-links a:hover{color:var(--text);text-decoration:none}
-    .nav-links a.hi{color:var(--green);font-weight:600}
-    .nav-right{display:flex;align-items:center;gap:10px;flex-shrink:0}
-    .btn-nav-ghost{border:1px solid var(--border-light);color:var(--text2);padding:6px 14px;
-                   border-radius:6px;font-weight:600;font-size:13px;display:inline-block}
-    .btn-nav-ghost:hover{border-color:var(--blue);color:var(--blue);text-decoration:none}
-    .btn-nav-cta{background:var(--green);color:#ffffff;padding:7px 16px;border-radius:6px;font-weight:700;font-size:13px;display:inline-block}
-    .btn-nav-cta:hover{background:#11623c;text-decoration:none}
-    @media(max-width:640px){.nav-links{display:none}}
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: var(--font-body);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+    ::selection { background: rgba(22, 121, 75, 0.16); color: var(--text); }
+    a { color: var(--green); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    :focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+
+    .skip-link {
+      position: absolute; left: 16px; top: -64px; z-index: 300;
+      background: var(--green); color: #ffffff; font-weight: 600; font-size: 13px;
+      padding: 10px 18px; border-radius: 999px;
+    }
+    .skip-link:focus { top: 14px; text-decoration: none; }
+
+    .container { max-width: 1180px; margin: 0 auto; padding: 0 28px; }
+    @media (max-width: 640px) { .container { padding: 0 18px; } }
 
     /* ── BUTTONS ── */
-    .btn{display:inline-flex;align-items:center;gap:7px;padding:13px 24px;border-radius:9px;
-         font-weight:700;font-size:15px;cursor:pointer;border:none;font-family:inherit;
-         text-decoration:none;transition:filter .15s,background .15s,border-color .15s;white-space:nowrap}
-    .btn:hover{text-decoration:none;filter:brightness(1.1)}
-    .btn-green{background:var(--green);color:#ffffff}
-    .btn-blue{background:var(--blue);color:#ffffff}
-    .btn-outline{border:1px solid var(--border-light);background:transparent;color:var(--text2)}
-    .btn-outline:hover{border-color:var(--green);color:var(--green);filter:none}
-    .btn-outline-blue{border:1px solid var(--border-light);background:transparent;color:var(--text2)}
-    .btn-outline-blue:hover{border-color:var(--blue);color:var(--blue);filter:none}
-    .btn-sm{padding:8px 16px;font-size:13px}
-    .btn-ghost-sm{background:transparent;border:1px solid var(--border);color:var(--text3);
-                  padding:6px 12px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit}
-    .btn-ghost-sm:hover{border-color:var(--border-light);color:var(--text)}
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      font-family: var(--font-body); font-size: 14.5px; font-weight: 600;
+      padding: 12px 22px; border-radius: 999px; border: 1px solid transparent;
+      cursor: pointer; text-decoration: none; white-space: nowrap;
+      transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+    }
+    .btn:hover { text-decoration: none; }
+    .btn-primary {
+      background: var(--green); color: #ffffff;
+      box-shadow: 0 1px 2px rgba(18, 25, 22, 0.14), 0 6px 18px -6px rgba(22, 121, 75, 0.42);
+    }
+    .btn-primary:hover {
+      background: var(--green-hover);
+      transform: translateY(-1px);
+      box-shadow: 0 2px 4px rgba(18, 25, 22, 0.14), 0 10px 24px -8px rgba(22, 121, 75, 0.48);
+    }
+    .btn-secondary {
+      background: var(--surface); color: var(--text);
+      border-color: var(--border-strong);
+      box-shadow: var(--shadow-sm);
+    }
+    .btn-secondary:hover {
+      border-color: var(--green); color: var(--green);
+      background: #f9fcfa;
+    }
+    .btn-sm { padding: 9px 16px; font-size: 13.5px; }
 
     /* ── HERO ── */
-    .hero{padding:96px 5% 80px;text-align:center;
-          background:radial-gradient(ellipse at 50% -10%,rgba(22,121,75,.08) 0%,transparent 55%),
-                      radial-gradient(ellipse at 80% 60%,rgba(88,166,255,.05) 0%,transparent 40%)}
-    .hero-badge{display:inline-flex;align-items:center;gap:7px;background:var(--green-dim);
-                border:1px solid rgba(22,121,75,.24);color:var(--green);padding:5px 14px;
-                border-radius:20px;font-size:12px;font-weight:700;letter-spacing:.3px;margin-bottom:28px}
-    .hero-badge-dot{width:6px;height:6px;border-radius:50%;background:var(--green);
-                    animation:pulse 2s ease-in-out infinite}
-    @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.5;transform:scale(.85)}}
-    .hero h1{font-size:clamp(38px,6.5vw,76px);font-weight:900;line-height:1.08;
-             letter-spacing:-2.5px;margin-bottom:24px;max-width:900px;margin-left:auto;margin-right:auto}
-    .hero h1 .hl{color:var(--green)}
-    .hero-sub{font-size:clamp(16px,2vw,20px);color:var(--text2);max-width:640px;
-              margin:0 auto 44px;line-height:1.65;font-weight:400}
-    .hero-btns{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-bottom:20px}
-    .hero-footnote{font-size:13px;color:var(--text3)}
-    .hero-footnote a{color:var(--text3);text-decoration:underline}
+    .hero {
+      position: relative;
+      padding: 84px 0 72px;
+      background:
+        radial-gradient(ellipse 72% 48% at 50% -6%, rgba(22, 121, 75, 0.085) 0%, transparent 70%),
+        linear-gradient(180deg, #f8fbf9 0%, var(--bg) 55%);
+      border-bottom: 1px solid var(--border);
+    }
+    .hero-grid-bg {
+      position: absolute; inset: 0; pointer-events: none; opacity: 0.42;
+      background-image: radial-gradient(rgba(22, 121, 75, 0.16) 1px, transparent 1px);
+      background-size: 28px 28px;
+      mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.65) 0%, transparent 72%);
+      -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.65) 0%, transparent 72%);
+    }
+    .hero-inner { position: relative; z-index: 1; text-align: center; }
 
-    /* ── PLATFORMS ROW ── */
-    .platforms{padding:36px 5%;border-top:1px solid var(--border);border-bottom:1px solid var(--border);
-               text-align:center}
-    .platforms-label{font-size:12px;color:var(--text3);text-transform:uppercase;letter-spacing:.1em;
-                     font-weight:600;margin-bottom:20px}
-    .platforms-row{display:flex;justify-content:center;align-items:center;gap:40px;flex-wrap:wrap}
-    .platform-item{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;
-                   color:var(--text3)}
-    .platform-item:hover{color:var(--text2)}
-    .platform-icon{font-size:20px}
+    .hero-pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      background: var(--surface); border: 1px solid var(--green-line);
+      color: var(--green); padding: 6px 14px; border-radius: 999px;
+      font-size: 12px; font-weight: 600; letter-spacing: 0.01em;
+      box-shadow: var(--shadow-sm); margin-bottom: 26px;
+    }
+    .hero-pill-dot {
+      width: 7px; height: 7px; border-radius: 50%; background: var(--green);
+      box-shadow: 0 0 0 3px rgba(22, 121, 75, 0.16);
+    }
 
-    /* ── PROOF STRIP ── */
-    .proof{display:flex;justify-content:center;gap:0;border-bottom:1px solid var(--border);overflow:hidden}
-    .proof-item{flex:1;max-width:200px;text-align:center;padding:28px 16px;border-right:1px solid var(--border)}
-    .proof-item:last-child{border-right:none}
-    .proof-num{font-size:30px;font-weight:900;color:var(--green);line-height:1}
-    .proof-label{font-size:12px;color:var(--text3);margin-top:5px}
+    .hero h1 {
+      font-family: var(--font-display);
+      font-size: clamp(38px, 5.8vw, 66px);
+      font-weight: 800; line-height: 1.05; letter-spacing: -0.04em;
+      color: var(--text); max-width: 860px; margin: 0 auto 22px;
+    }
+    .hero h1 em { color: var(--green); font-style: normal; }
 
-    /* ── SECTION COMMON ── */
-    .section{padding:96px 5%}
-    .section-inner{max-width:1100px;margin:0 auto}
-    .eyebrow{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.15em;
-             text-transform:uppercase;color:var(--green);margin-bottom:14px}
-    .section-h2{font-size:clamp(28px,4vw,46px);font-weight:900;letter-spacing:-1.5px;
-                line-height:1.12;margin-bottom:16px}
-    .section-h2 .hl{color:var(--green)}
-    .section-h2 .hlb{color:var(--blue)}
-    .section-p{font-size:17px;color:var(--text2);line-height:1.7;max-width:580px}
+    .hero-lead {
+      font-size: clamp(16.5px, 1.85vw, 19.5px);
+      color: var(--text-2); max-width: 680px; margin: 0 auto 34px;
+      line-height: 1.62; font-weight: 400;
+    }
 
-    /* ── FEATURE SPLIT ── */
-    .split{display:grid;grid-template-columns:1fr 1fr;gap:80px;align-items:center}
-    .split.flip{direction:rtl}
-    .split.flip > *{direction:ltr}
-    @media(max-width:768px){.split,.split.flip{grid-template-columns:1fr;gap:40px}}
+    .hero-actions {
+      display: flex; align-items: center; justify-content: center;
+      gap: 12px; flex-wrap: wrap; margin-bottom: 18px;
+    }
 
-    /* ── FEATURE CARDS ── */
-    .cards-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-top:48px}
-    .fcard{background:var(--bg-card);border:1px solid var(--border);border-radius:14px;padding:28px;
-           transition:border-color .2s,transform .2s}
-    .fcard:hover{border-color:var(--border-light);transform:translateY(-2px)}
-    .fcard-icon{width:40px;height:40px;border-radius:10px;background:#ebf7f0;display:inline-flex;align-items:center;justify-content:center;margin-bottom:16px}
-    .fcard h3{font-size:15px;font-weight:700;margin-bottom:8px;line-height:1.3}
-    .fcard p{font-size:13px;color:var(--text3);line-height:1.65}
-    .fcard-accent-green{border-top:2px solid var(--green)}
-    .fcard-accent-blue{border-top:2px solid var(--blue)}
-    .fcard-accent-purple{border-top:2px solid var(--purple)}
-    .fcard-accent-amber{border-top:2px solid var(--amber)}
+    .hero-meta {
+      display: flex; align-items: center; justify-content: center;
+      gap: 18px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-3);
+      margin-bottom: 48px;
+    }
+    .hero-meta span { display: inline-flex; align-items: center; gap: 6px; }
+    .hero-meta svg { color: var(--green); flex-shrink: 0; }
 
-    /* ── DEMO SCREEN ── */
-    .demo-wrap{position:relative}
-    .demo-screen{background:var(--bg-card);border:1px solid var(--border-light);border-radius:14px;
-                 overflow:hidden;box-shadow:0 18px 44px rgba(23,29,27,.10)}
-    .demo-bar{background:var(--bg-surface);border-bottom:1px solid var(--border);padding:10px 16px;
-              display:flex;align-items:center;gap:8px}
-    .demo-dot{width:10px;height:10px;border-radius:50%}
-    .demo-url{margin-left:8px;font-size:11px;color:var(--text3);font-family:'JetBrains Mono',monospace}
-    .demo-body{padding:20px;display:flex;flex-direction:column;gap:12px}
-    .demo-row{display:grid;gap:10px}
+    /* ── HERO INTERACTIVE PRODUCT STAGE ── */
+    .stage-shell {
+      max-width: 1040px; margin: 0 auto; text-align: left;
+      background: var(--surface); border: 1px solid var(--border-strong);
+      border-radius: 18px; overflow: hidden; box-shadow: var(--shadow-lg);
+    }
+    .stage-topbar {
+      background: #f7f9fb; border-bottom: 1px solid var(--border);
+      padding: 12px 18px; display: flex; align-items: center; justify-content: space-between;
+      gap: 14px; flex-wrap: wrap;
+    }
+    .stage-window-left { display: flex; align-items: center; gap: 10px; }
+    .stage-dots { display: flex; gap: 6px; }
+    .stage-dots i { width: 10px; height: 10px; border-radius: 50%; display: block; background: #d8dce6; }
+    .stage-url {
+      font-family: var(--font-mono); font-size: 11.5px; color: var(--text-3);
+      background: var(--surface); border: 1px solid var(--border);
+      padding: 3px 10px; border-radius: 6px;
+    }
+    .stage-tabs {
+      display: flex; gap: 4px; background: #eef1f5; padding: 3px;
+      border-radius: 10px; overflow-x: auto; max-width: 100%;
+    }
+    .stage-tab {
+      border: none; background: transparent; color: var(--text-2);
+      font-family: var(--font-body); font-size: 12.5px; font-weight: 600;
+      padding: 6px 12px; border-radius: 7px; cursor: pointer; white-space: nowrap;
+      transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .stage-tab:hover { color: var(--text); }
+    .stage-tab.active {
+      background: var(--surface); color: var(--green);
+      box-shadow: 0 1px 3px rgba(18, 25, 22, 0.08);
+    }
 
-    /* Conversation Recovery mock */
-    .conv-msg{background:var(--bg-surface);border:1px solid var(--border);border-radius:10px;padding:12px 14px}
-    .conv-role{font-size:10px;font-weight:700;color:var(--text3);letter-spacing:.08em;text-transform:uppercase;margin-bottom:5px}
-    .conv-text{font-size:12px;color:var(--text2);line-height:1.55}
-    .seed-found{background:rgba(22,121,75,.07);border:1px solid rgba(22,121,75,.22);border-radius:10px;
-                padding:12px 14px;display:flex;align-items:flex-start;gap:10px}
-    .seed-found .seed-icon{font-size:16px;flex-shrink:0}
-    .seed-title{font-size:12px;font-weight:700;color:var(--green);margin-bottom:2px}
-    .seed-desc{font-size:11px;color:var(--text3)}
+    .stage-body { padding: 26px; min-height: 332px; background: var(--bg); }
+    .stage-panel { display: none; }
+    .stage-panel.active { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 22px; align-items: stretch; }
+    @media (max-width: 820px) {
+      .stage-body { padding: 18px; }
+      .stage-panel.active { grid-template-columns: 1fr; }
+    }
 
-    /* Snippets mock */
-    .snippet-item{background:var(--bg-surface);border:1px solid var(--border);border-radius:8px;
-                  padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:12px}
-    .snip-label{font-size:12px;font-weight:600;color:var(--text2)}
-    .snip-platforms{font-size:10px;color:var(--text3);margin-top:2px}
-    .snip-copy{font-size:10px;font-weight:600;color:var(--blue);background:rgba(88,166,255,.1);
-               border:1px solid rgba(88,166,255,.2);padding:4px 8px;border-radius:4px;cursor:pointer;
-               white-space:nowrap;flex-shrink:0}
-    .snip-copy:hover{background:rgba(88,166,255,.2)}
+    .mock-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 13px; padding: 18px 20px; box-shadow: var(--shadow-sm);
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .mock-kicker {
+      font-family: var(--font-mono); font-size: 10.5px; font-weight: 600;
+      letter-spacing: 0.08em; text-transform: uppercase; color: var(--green);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .mock-chip {
+      display: inline-flex; align-items: center; gap: 5px;
+      font-family: var(--font-mono); font-size: 11px; font-weight: 500;
+      padding: 3px 9px; border-radius: 999px;
+      background: var(--green-soft); color: var(--green); border: 1px solid var(--green-line);
+    }
+    .mock-chip.amber { background: var(--amber-soft); color: var(--amber); border-color: rgba(180, 83, 9, 0.22); }
+    .mock-chip.muted { background: var(--surface-soft); color: var(--text-2); border-color: var(--border); }
 
-    /* Mobile seed mock */
-    .phone-mock{background:var(--bg-card);border:2px solid var(--border-light);border-radius:20px;
-                padding:16px;max-width:240px;margin:0 auto}
-    .phone-time{font-size:11px;color:var(--text3);text-align:center;margin-bottom:14px;font-family:'JetBrains Mono',monospace}
-    .phone-rec{background:rgba(22,121,75,.09);border:1px solid rgba(22,121,75,.24);border-radius:12px;
-               padding:16px;text-align:center;margin-bottom:12px}
-    .phone-rec-icon{font-size:24px;margin-bottom:6px}
-    .phone-rec-label{font-size:11px;color:var(--green);font-weight:700}
-    .phone-rec-wave{height:24px;display:flex;align-items:center;justify-content:center;gap:2px;margin:8px 0}
-    .wave-bar{width:3px;border-radius:2px;background:var(--green);animation:wave .8s ease-in-out infinite}
-    @keyframes wave{0%,100%{height:4px}50%{height:20px}}
-    .phone-seed{background:var(--bg-surface);border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:11px;color:var(--text2)}
-    .phone-seed-title{font-weight:700;color:var(--text);margin-bottom:3px}
-    .phone-seed-status{font-size:10px;color:var(--green)}
+    .mock-prompt {
+      background: var(--surface-soft); border: 1px solid var(--border);
+      border-radius: 10px; padding: 11px 14px; font-size: 13px; color: var(--text);
+      font-weight: 500;
+    }
+    .mock-reply {
+      font-size: 13px; color: var(--text-2); line-height: 1.62;
+    }
+    .mock-reply strong { color: var(--text); }
+    .mock-diff {
+      font-family: var(--font-mono); font-size: 11.5px; line-height: 1.65;
+      background: #f8fafb; border: 1px solid var(--border); border-radius: 9px;
+      padding: 12px 14px; overflow-x: auto;
+    }
+    .mock-diff .d-del { display: block; background: #fef2f2; color: #b91c1c; padding: 1px 6px; border-radius: 3px; }
+    .mock-diff .d-add { display: block; background: #ecfdf3; color: #166534; padding: 1px 6px; border-radius: 3px; }
+    .mock-diff .d-ctx { display: block; color: var(--text-3); padding: 1px 6px; }
 
-    /* Cross-platform mock */
-    .platform-row{background:var(--bg-surface);border:1px solid var(--border);border-radius:8px;
-                  padding:10px 14px;display:flex;align-items:center;gap:10px}
-    .platform-avatar{width:28px;height:28px;border-radius:6px;display:flex;align-items:center;
-                     justify-content:center;font-size:14px;flex-shrink:0}
-    .plat-info{flex:1}
-    .plat-name{font-size:11px;font-weight:700;color:var(--text)}
-    .plat-meta{font-size:10px;color:var(--text3)}
-    .plat-seeds{font-size:12px;font-weight:700;color:var(--cyan)}
+    .mock-btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+    .mock-btn {
+      font-size: 12px; font-weight: 600; padding: 7px 14px; border-radius: 8px;
+      border: 1px solid var(--border-strong); background: var(--surface); color: var(--text-2);
+    }
+    .mock-btn.allow { background: var(--green); border-color: var(--green); color: #ffffff; }
+    .mock-btn.deny { background: var(--red-soft); border-color: rgba(194, 48, 48, 0.25); color: var(--red); }
 
-    /* ── SNIPPETS SECTION ── */
-    .snippets-showcase{background:var(--bg-card);border:1px solid var(--border);border-radius:16px;
-                       padding:32px;margin-top:48px}
-    .snippet-grid{display:flex;flex-direction:column;gap:10px}
-    .snippet-card{background:var(--bg-surface);border:1px solid var(--border);border-radius:10px;
-                  padding:14px 18px;display:flex;align-items:center;gap:16px;cursor:pointer;
-                  transition:border-color .15s}
-    .snippet-card:hover{border-color:var(--border-light)}
-    .snippet-card.active{border-color:var(--green);background:rgba(22,121,75,.05)}
-    .snippet-num{width:26px;height:26px;border-radius:50%;background:rgba(22,121,75,.09);
-                 border:1px solid rgba(22,121,75,.24);color:var(--green);font-size:11px;font-weight:700;
-                 display:flex;align-items:center;justify-content:center;flex-shrink:0}
-    .snippet-info{flex:1}
-    .snippet-name{font-size:14px;font-weight:600;color:var(--text);margin-bottom:2px}
-    .snippet-desc{font-size:12px;color:var(--text3)}
-    .snippet-badge-row{display:flex;gap:5px;flex-wrap:wrap}
-    .plat-badge{background:var(--bg-raised);border:1px solid var(--border);color:var(--text3);
-                font-size:10px;padding:2px 7px;border-radius:4px;font-weight:600}
-    .snippet-cta{flex-shrink:0}
+    .mock-list { display: flex; flex-direction: column; gap: 8px; }
+    .mock-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 9px 12px; border-radius: 9px; background: var(--surface-soft);
+      border: 1px solid var(--border); font-size: 12.5px;
+    }
+    .mock-row strong { color: var(--text); font-weight: 600; }
+    .mock-row span { color: var(--text-3); font-family: var(--font-mono); font-size: 11.5px; }
+    .mock-row.active { background: var(--green-soft); border-color: var(--green-line); }
+    .mock-row.active strong, .mock-row.active span { color: var(--green); }
 
-    /* ── DEVELOPER GATEWAY ── */
-    .dev-gateway{border-top:1px solid var(--border);border-bottom:1px solid var(--border);padding:80px 5%;
-                 background:linear-gradient(180deg,var(--bg-card) 0%,rgba(88,166,255,.03) 50%,var(--bg-card) 100%)}
-    .dev-gateway-inner{max-width:1100px;margin:0 auto}
-    .dev-gateway-top{text-align:center;margin-bottom:52px}
-    .dev-gateway-label{display:inline-flex;align-items:center;gap:7px;background:rgba(88,166,255,.1);
-                       border:1px solid rgba(88,166,255,.25);color:var(--blue);font-size:11px;font-weight:700;
-                       letter-spacing:.1em;text-transform:uppercase;padding:5px 14px;border-radius:20px;margin-bottom:20px}
-    .dev-gateway-h2{font-size:clamp(26px,4vw,44px);font-weight:900;letter-spacing:-1.5px;
-                    line-height:1.12;margin-bottom:16px}
-    .dev-gateway-h2 .hlb{color:var(--blue)}
-    .dev-gateway-hook{font-size:17px;color:var(--text2);max-width:640px;margin:0 auto;line-height:1.7}
-    /* comparison grid */
-    .dev-compare{display:grid;grid-template-columns:1fr 1fr 1fr;gap:20px;align-items:start;margin-bottom:40px}
-    @media(max-width:768px){.dev-compare{grid-template-columns:1fr;gap:12px}}
-    .dev-col-without{background:rgba(248,81,73,.05);border:1px solid rgba(248,81,73,.2);border-radius:14px;padding:24px}
-    .dev-col-with{background:rgba(22,121,75,.05);border:1px solid rgba(22,121,75,.18);border-radius:14px;padding:24px}
-    .dev-col-mid{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:16px 8px}
-    @media(max-width:768px){.dev-col-mid{flex-direction:row;padding:0 0 4px}}
-    .dev-col-title{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;margin-bottom:16px}
-    .dev-col-without .dev-col-title{color:var(--red)}
-    .dev-col-with .dev-col-title{color:var(--green)}
-    .dev-compare-row{display:flex;align-items:flex-start;gap:10px;font-size:13px;color:var(--text2);
-                     padding:10px 0;border-bottom:1px solid rgba(255,255,255,.06)}
-    .dev-compare-row:last-child{border-bottom:none;padding-bottom:0}
-    .dev-compare-icon{font-size:14px;flex-shrink:0;margin-top:1px}
-    .dev-vs{font-size:20px;font-weight:900;color:var(--text3);opacity:.5}
-    /* stat callout */
-    .dev-stat-row{display:flex;justify-content:center;gap:40px;flex-wrap:wrap;
-                  margin-bottom:36px;padding:24px;background:var(--bg-surface);
-                  border:1px solid var(--border);border-radius:12px}
-    .dev-stat-item{text-align:center}
-    .dev-stat-num{font-size:28px;font-weight:900;color:var(--blue);line-height:1;font-family:'JetBrains Mono',monospace}
-    .dev-stat-lbl{font-size:12px;color:var(--text3);margin-top:4px}
-    /* bullets */
-    .dev-bullets-row{display:flex;justify-content:center;gap:32px;flex-wrap:wrap;margin-bottom:32px}
-    .dev-bullet-item{display:flex;align-items:flex-start;gap:9px;font-size:14px;color:var(--text2);max-width:280px}
-    .dev-bullet-item::before{content:'→';color:var(--blue);font-weight:800;flex-shrink:0;margin-top:1px}
-    /* CTA box */
-    .dev-cta-box{background:rgba(88,166,255,.07);border:1px solid rgba(88,166,255,.25);border-radius:14px;
-                 padding:28px 32px;display:flex;align-items:center;justify-content:space-between;
-                 gap:24px;flex-wrap:wrap}
-    .dev-cta-copy h4{font-size:17px;font-weight:800;margin-bottom:4px}
-    .dev-cta-copy p{font-size:13px;color:var(--text3)}
-    .dev-cta-right{display:flex;flex-direction:column;align-items:flex-end;gap:8px;flex-shrink:0}
-    @media(max-width:600px){.dev-cta-right{align-items:flex-start}}
-    .dev-positioning{margin-top:20px;text-align:center;font-size:13px;color:var(--text3);font-style:italic}
-    .dev-positioning strong{color:var(--blue);font-style:normal}
+    .mock-foot {
+      margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      font-family: var(--font-mono); font-size: 11px; color: var(--text-3);
+      flex-wrap: wrap;
+    }
 
-    /* ── CONSUMER PRICING ── */
-    .pricing-section{padding:96px 5%;text-align:center;
-                     background:radial-gradient(ellipse at 50% 100%,rgba(22,121,75,.05) 0%,transparent 60%)}
-    .pricing-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));
-                  gap:20px;margin-top:56px;max-width:900px;margin-left:auto;margin-right:auto}
-    .pcard{background:var(--bg-card);border:1px solid var(--border);border-radius:16px;
-           padding:36px 28px;text-align:left;position:relative}
-    .pcard.featured{border-color:var(--green);
-                    background:linear-gradient(180deg,rgba(22,121,75,.06) 0%,var(--bg-card) 100%)}
-    .pcard-label{font-size:11px;font-weight:700;letter-spacing:.15em;text-transform:uppercase;
-                 color:var(--text3);margin-bottom:14px}
-    .pcard.featured .pcard-label{color:var(--green)}
-    .pcard-popular{position:absolute;top:-12px;left:50%;transform:translateX(-50%);
-                   background:var(--green);color:#ffffff;font-size:11px;font-weight:700;
-                   padding:4px 12px;border-radius:20px;white-space:nowrap}
-    .pcard-price{font-size:44px;font-weight:900;letter-spacing:-2px;line-height:1;margin-bottom:4px}
-    .pcard-price sub{font-size:16px;font-weight:400;color:var(--text3);letter-spacing:0;vertical-align:middle}
-    .pcard-tagline{font-size:13px;color:var(--text3);margin-bottom:24px}
-    .pcard-features{list-style:none;margin-bottom:28px}
-    .pcard-features li{font-size:13px;color:var(--text2);padding:7px 0;border-bottom:1px solid var(--border);
-                       display:flex;align-items:center;gap:9px}
-    .pcard-features li:last-child{border-bottom:none}
-    .pcard-features li::before{content:'✓';color:var(--green);font-weight:700;flex-shrink:0}
-    .pcard-features li.dim{color:var(--text3)}
-    .pcard-features li.dim::before{content:'—';color:var(--border-light)}
-    .pcard-btn{display:block;text-align:center;padding:13px;border-radius:9px;font-weight:700;
-               font-size:14px;border:1px solid var(--border-light);color:var(--text2);
-               cursor:pointer;background:none;font-family:inherit;width:100%;transition:all .15s}
-    .pcard-btn:hover{border-color:var(--green);color:var(--green)}
-    .pcard-btn.primary{background:var(--green);color:#ffffff;border-color:var(--green)}
-    .pcard-btn.primary:hover{background:#11623c;filter:none}
-    .pcard-btn[aria-disabled="true"]{cursor:default;opacity:.65}
-    .pricing-note{margin-top:24px;font-size:13px;color:var(--text3)}
-    .pricing-note a{color:var(--text3);text-decoration:underline}
+    /* ── PLATFORM INTEROP STRIP ── */
+    .interop {
+      background: var(--surface); border-bottom: 1px solid var(--border);
+      padding: 28px 0;
+    }
+    .interop-label {
+      text-align: center; font-size: 11.5px; font-weight: 600; letter-spacing: 0.1em;
+      text-transform: uppercase; color: var(--text-3); margin-bottom: 18px;
+    }
+    .interop-row {
+      display: flex; align-items: center; justify-content: center;
+      gap: 10px; flex-wrap: wrap;
+    }
+    .interop-pill {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 7px 14px; border-radius: 999px; background: var(--bg);
+      border: 1px solid var(--border); font-size: 13px; font-weight: 500; color: var(--text-2);
+    }
+    .interop-pill svg { color: var(--green); flex-shrink: 0; }
 
-    /* ── TESTIMONIAL / SOCIAL PROOF ── */
-    .social-section{padding:80px 5%;border-top:1px solid var(--border)}
-    .testimonials{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin-top:48px}
-    .tcard{background:var(--bg-card);border:1px solid var(--border);border-radius:12px;padding:24px}
-    .tcard-quote{font-size:15px;color:var(--text2);line-height:1.7;margin-bottom:16px}
-    .tcard-author{display:flex;align-items:center;gap:12px}
-    .tcard-avatar{width:36px;height:36px;border-radius:50%;background:var(--bg-surface);
-                  border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:16px}
-    .tcard-name{font-size:14px;font-weight:600}
-    .tcard-meta{font-size:12px;color:var(--text3)}
+    /* ── SECTION SHELL ── */
+    .section { padding: 88px 0; }
+    .section--tinted { background: #f4f7f5; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+    .section--white { background: var(--surface); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+    @media (max-width: 640px) { .section { padding: 62px 0; } }
 
-    /* ── HOW IT WORKS ── */
-    .how-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:24px;margin-top:56px}
-    .how-step{text-align:center;padding:8px}
-    .how-num{width:48px;height:48px;border-radius:50%;background:rgba(22,121,75,.09);
-             border:2px solid rgba(22,121,75,.24);display:flex;align-items:center;justify-content:center;
-             font-weight:900;font-size:15px;color:var(--green);margin:0 auto 16px}
-    .how-step h3{font-size:14px;font-weight:700;margin-bottom:6px}
-    .how-step p{font-size:13px;color:var(--text3);line-height:1.6}
-    .how-connector{height:2px;background:linear-gradient(90deg,var(--green),transparent);
-                   margin-top:-32px;margin-bottom:24px;display:none}
-    @media(min-width:769px){.how-connector{display:block}}
+    .section-head { max-width: 700px; margin-bottom: 48px; }
+    .section-head--center { margin: 0 auto 48px; text-align: center; }
+    .eyebrow {
+      display: inline-block; font-family: var(--font-mono);
+      font-size: 11px; font-weight: 600; letter-spacing: 0.12em;
+      text-transform: uppercase; color: var(--green); margin-bottom: 12px;
+    }
+    .section-title {
+      font-family: var(--font-display);
+      font-size: clamp(28px, 3.8vw, 44px);
+      font-weight: 800; line-height: 1.1; letter-spacing: -0.035em;
+      color: var(--text); margin-bottom: 14px;
+    }
+    .section-title em { color: var(--green); font-style: normal; }
+    .section-desc { font-size: 16.5px; color: var(--text-2); line-height: 1.68; }
+
+    /* ── BENTO GRID ── */
+    .bento {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+    }
+    @media (max-width: 960px) { .bento { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 640px) { .bento { grid-template-columns: 1fr; } }
+
+    .bcard {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 16px; padding: 28px;
+      box-shadow: var(--shadow-sm);
+      transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .bcard:hover {
+      border-color: var(--green-line);
+      box-shadow: var(--shadow-md);
+      transform: translateY(-2px);
+    }
+    .bcard-icon {
+      width: 40px; height: 40px; border-radius: 10px;
+      background: var(--green-soft); border: 1px solid var(--green-line);
+      color: var(--green); display: inline-flex; align-items: center; justify-content: center;
+    }
+    .bcard h3 {
+      font-family: var(--font-display); font-size: 17px; font-weight: 700;
+      letter-spacing: -0.02em; color: var(--text);
+    }
+    .bcard p { font-size: 14px; color: var(--text-2); line-height: 1.65; }
+    .bcard-tag {
+      margin-top: auto; padding-top: 8px;
+      font-family: var(--font-mono); font-size: 11.5px; color: var(--green); font-weight: 500;
+    }
+
+    /* ── SPLIT FEATURE ── */
+    .split {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 56px; align-items: center;
+    }
+    @media (max-width: 860px) { .split { grid-template-columns: 1fr; gap: 36px; } }
+
+    .check-list { list-style: none; display: flex; flex-direction: column; gap: 13px; margin: 26px 0 30px; }
+    .check-list li {
+      display: flex; align-items: flex-start; gap: 11px;
+      font-size: 14.5px; color: var(--text-2); line-height: 1.6;
+    }
+    .check-list li strong { color: var(--text); }
+    .check-badge {
+      width: 20px; height: 20px; border-radius: 50%; flex-shrink: 0; margin-top: 2px;
+      background: var(--green-soft); color: var(--green);
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+
+    /* ── EVIDENCE RECEIPT (DAYLIGHT EDITION) ── */
+    .receipt {
+      background: var(--surface); border: 1px solid var(--border-strong);
+      border-top: 3px solid var(--green); border-radius: 16px;
+      padding: 24px 26px; box-shadow: var(--shadow-md);
+      font-family: var(--font-mono);
+    }
+    .receipt-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--border);
+      font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
+    }
+    .receipt-title { color: var(--green); font-weight: 700; display: flex; align-items: center; gap: 8px; }
+    .receipt-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+    .receipt-row {
+      display: flex; justify-content: space-between; align-items: baseline; gap: 16px;
+      padding: 8px 0; border-bottom: 1px dashed var(--border); font-size: 12.5px;
+    }
+    .receipt-row:last-of-type { border-bottom: none; }
+    .receipt-k { color: var(--text-3); }
+    .receipt-v { color: var(--text); font-weight: 500; text-align: right; }
+    .receipt-v.green { color: var(--green); font-weight: 600; }
+    .receipt-foot {
+      margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border);
+      font-size: 11.5px; color: var(--green); display: flex; align-items: center; gap: 8px;
+    }
+
+    /* ── WORKFLOW STEPS ── */
+    .steps-grid {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px;
+    }
+    @media (max-width: 920px) { .steps-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 560px) { .steps-grid { grid-template-columns: 1fr; } }
+
+    .step-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; padding: 24px 22px; box-shadow: var(--shadow-sm);
+    }
+    .step-num {
+      width: 30px; height: 30px; border-radius: 8px;
+      background: var(--green-soft); border: 1px solid var(--green-line);
+      color: var(--green); font-family: var(--font-mono); font-size: 12.5px; font-weight: 700;
+      display: inline-flex; align-items: center; justify-content: center; margin-bottom: 14px;
+    }
+    .step-card h3 {
+      font-family: var(--font-display); font-size: 16px; font-weight: 700;
+      color: var(--text); margin-bottom: 8px;
+    }
+    .step-card p { font-size: 13.5px; color: var(--text-2); line-height: 1.62; }
+
+    /* ── CLIPPER INSTALL CARD ── */
+    .install-card {
+      background: var(--surface); border: 1px solid var(--border-strong);
+      border-radius: 16px; padding: 28px; box-shadow: var(--shadow-md);
+    }
+    .install-card ol {
+      margin: 14px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 12px;
+      font-size: 14px; color: var(--text-2); line-height: 1.6;
+    }
+    .install-card li strong { color: var(--text); }
+    .install-card code {
+      font-family: var(--font-mono); font-size: 12px;
+      background: var(--surface-soft); border: 1px solid var(--border);
+      padding: 2px 6px; border-radius: 5px; color: var(--text);
+    }
+
+    /* ── SECURITY BAND ── */
+    .trust-grid {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px;
+    }
+    @media (max-width: 900px) { .trust-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 540px) { .trust-grid { grid-template-columns: 1fr; } }
+    .trust-item {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; padding: 22px;
+    }
+    .trust-item strong { display: block; font-size: 14.5px; color: var(--text); margin-bottom: 6px; }
+    .trust-item p { font-size: 13px; color: var(--text-2); line-height: 1.6; }
+
+    /* ── PRICING ── */
+    .pricing-grid {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px;
+      align-items: stretch;
+    }
+    @media (max-width: 880px) { .pricing-grid { grid-template-columns: 1fr; max-width: 460px; margin: 0 auto; } }
+
+    .pcard {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 18px; padding: 30px 26px; box-shadow: var(--shadow-sm);
+      display: flex; flex-direction: column; position: relative;
+    }
+    .pcard.featured {
+      border-color: var(--green); box-shadow: 0 1px 3px rgba(22, 121, 75, 0.12), 0 18px 40px -18px rgba(22, 121, 75, 0.28);
+      background: linear-gradient(180deg, #f9fdfa 0%, #ffffff 36%);
+    }
+    .pcard-badge {
+      position: absolute; top: -12px; left: 26px;
+      background: var(--green); color: #ffffff; font-size: 11px; font-weight: 600;
+      letter-spacing: 0.04em; text-transform: uppercase; padding: 4px 11px; border-radius: 999px;
+    }
+    .pcard-label { font-family: var(--font-display); font-size: 16px; font-weight: 700; color: var(--text); }
+    .pcard-price {
+      font-family: var(--font-display); font-size: 40px; font-weight: 800;
+      letter-spacing: -0.04em; color: var(--text); margin: 12px 0 6px; line-height: 1;
+      font-variant-numeric: tabular-nums;
+    }
+    .pcard-price sub { font-size: 15px; font-weight: 500; color: var(--text-3); vertical-align: baseline; margin-left: 2px; }
+    .pcard-tagline { font-size: 13.5px; color: var(--text-2); margin-bottom: 22px; min-height: 42px; }
+    .pcard-features {
+      list-style: none; display: flex; flex-direction: column; gap: 10px;
+      margin-bottom: 26px; padding-top: 18px; border-top: 1px solid var(--border);
+      font-size: 13.5px; color: var(--text-2); flex: 1;
+    }
+    .pcard-features li { display: flex; align-items: flex-start; gap: 9px; }
+    .pcard-features li::before { content: '✓'; color: var(--green); font-weight: 700; flex-shrink: 0; }
+    .pcard-btn {
+      display: inline-flex; align-items: center; justify-content: center; width: 100%;
+      padding: 12px 18px; border-radius: 999px; font-size: 14px; font-weight: 600;
+      text-decoration: none; border: 1px solid var(--border-strong);
+      background: var(--surface); color: var(--text); transition: all 0.15s ease;
+    }
+    .pcard-btn:hover:not([aria-disabled="true"]) { border-color: var(--green); color: var(--green); text-decoration: none; }
+    .pcard-btn.primary { background: var(--green); border-color: var(--green); color: #ffffff; }
+    .pcard-btn.primary:hover { background: var(--green-hover); color: #ffffff; }
+    .pcard-btn[aria-disabled="true"] {
+      background: var(--surface-soft); border-color: var(--border); color: var(--text-3); cursor: default;
+    }
+    .pricing-note {
+      text-align: center; font-size: 13px; color: var(--text-3);
+      max-width: 660px; margin: 24px auto 0;
+    }
+
+    /* ── CLOSING CTA ── */
+    .closing-cta {
+      background: linear-gradient(135deg, #ebf7f0 0%, #f5fbf7 60%, #ffffff 100%);
+      border: 1px solid var(--green-line); border-radius: 22px;
+      padding: 56px 40px; text-align: center; box-shadow: var(--shadow-md);
+    }
+    .closing-cta h2 {
+      font-family: var(--font-display); font-size: clamp(26px, 3.6vw, 40px);
+      font-weight: 800; letter-spacing: -0.035em; color: var(--text); margin-bottom: 12px;
+    }
+    .closing-cta p {
+      font-size: 16px; color: var(--text-2); max-width: 580px; margin: 0 auto 28px;
+    }
+    @media (max-width: 640px) { .closing-cta { padding: 36px 22px; } }
 
     /* ── FOOTER ── */
-    footer{padding:48px 5% 32px;border-top:1px solid var(--border)}
-    .footer-grid{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:48px;margin-bottom:48px}
-    @media(max-width:768px){.footer-grid{grid-template-columns:1fr 1fr;gap:32px}}
-    @media(max-width:480px){.footer-grid{grid-template-columns:1fr}}
-    .footer-brand p{font-size:13px;color:var(--text3);line-height:1.7;margin-top:10px;max-width:280px}
-    .footer-col-title{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;
-                      color:var(--text3);margin-bottom:14px}
-    .footer-links{display:flex;flex-direction:column;gap:8px}
-    .footer-links a{font-size:13px;color:var(--text3)}
-    .footer-links a:hover{color:var(--text);text-decoration:none}
-    .footer-bottom{display:flex;justify-content:space-between;align-items:center;
-                   flex-wrap:wrap;gap:12px;padding-top:24px;border-top:1px solid var(--border);
-                   font-size:12px;color:var(--text3)}
-  
-    /* ── PROMPT WIZARD WORKSPACE ── */
-    .wiz-progress-bar { background: var(--border); height: 6px; border-radius: 3px; overflow: hidden; margin-top: 8px; }
-    .wiz-progress-fill { background: var(--green); height: 100%; width: 25%; transition: width .3s ease; }
-    .wiz-step { display: none; margin-top: 20px; animation: wizFadeIn .3s ease; }
-    .wiz-step.active { display: block; }
-    @keyframes wizFadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
-    
-    .wiz-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 14px; }
-    @media (max-width: 800px) { .wiz-cards { grid-template-columns: repeat(2, 1fr); } }
-    @media (max-width: 500px) { .wiz-cards { grid-template-columns: 1fr; } }
-    
-    .wiz-card { background: var(--bg); border: 1.5px solid var(--border); border-radius: 12px; padding: 20px; cursor: pointer; transition: all .2s; position: relative; }
-    .wiz-card:hover { border-color: var(--border-hi); }
-    .wiz-card.active { border-color: var(--green); background: var(--green-dim); }
-    .wiz-card-icon { font-size: 28px; margin-bottom: 12px; }
-    .wiz-card-title { font-size: 14px; font-weight: 700; color: var(--text); }
-    .wiz-card-desc { font-size: 11px; color: var(--text3); margin-top: 4px; line-height: 1.4; }
-    
-    /* Snippet specific grid sub-selection */
-    .snippets-subgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 20px; grid-column: 1 / -1; }
-    @media (max-width: 768px) { .snippets-subgrid { grid-template-columns: repeat(2, 1fr); } }
-    @media (max-width: 480px) { .snippets-subgrid { grid-template-columns: 1fr; } }
-    
-    .snippet-select-card { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; cursor: pointer; transition: all .15s; }
-    .snippet-select-card:hover { border-color: var(--border-hi); }
-    .snippet-select-card.active { border-color: var(--green); background: var(--green-dim); }
-    .snippet-select-title { font-size: 12px; font-weight: 700; color: var(--text); }
-    .snippet-select-desc { font-size: 10px; color: var(--text3); margin-top: 2px; }
-    
-    .wiz-footer { display: flex; justify-content: space-between; margin-top: 24px; padding-top: 16px; border-top: 1.5px solid var(--border); }
-    
-    /* Output Console styling */
-    .output-console { background: #171721; color: #ededf3; border: 1px solid var(--border); border-radius: 8px; font-family: var(--font-mono); font-size: 12.5px; color: var(--text2); line-height: 1.7; overflow: hidden; margin-top: 14px; }
-    .output-console-header { background: #1e1e2a; color: #ededf3; border-bottom: 1px solid var(--border); padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; }
-    .output-console-body { padding: 16px; max-height: 400px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; }
-
-    /* ── PROMPT GENERATOR INCORPORATION ── */
-    .gen-layout { display: flex; gap: 32px; max-width: 1100px; margin: 24px auto 0; align-items: flex-start; text-align: left; }
-    .gen-form-col { flex: 1.2; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
-    .gen-output-col { flex: 1; min-width: 0; position: sticky; top: 100px; }
-    @media (max-width: 900px) {
-      .gen-layout { flex-direction: column; }
-      .gen-output-col { position: static; }
+    footer {
+      background: var(--surface); border-top: 1px solid var(--border);
+      padding: 56px 0 36px;
     }
-    .form-section { background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
-    .form-section-title { font-size: 13px; font-weight: 700; color: var(--text3); text-transform: uppercase; letter-spacing: .8px; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; }
-    .form-section-title span { font-size: 16px; }
-    .intent-input { width: 100%; min-height: 80px; resize: vertical; font-size: 14px; line-height: 1.5; background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 10px 12px; outline: none; font-family: inherit; }
-    .intent-input:focus { border-color: var(--green); }
-    .intent-hint { font-size: 11px; color: var(--text3); margin-top: 6px; }
-    .platform-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-    @media (max-width: 500px) { .platform-grid { grid-template-columns: repeat(2, 1fr); } }
-    .platform-option { display: none; }
-    .platform-option + label { display: flex; flex-direction: column; align-items: center; gap: 6px; background: var(--bg); border: 1.5px solid var(--border); border-radius: 8px; padding: 10px 6px; cursor: pointer; font-size: 11px; font-weight: 600; color: var(--text3); transition: all .15s; text-align: center; }
-    .platform-option + label:hover { border-color: var(--border-hi); color: var(--text); }
-    .platform-option:checked + label { border-color: var(--green); color: var(--green); background: var(--green-dim); }
-    .length-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-    @media (max-width: 500px) { .length-grid { grid-template-columns: repeat(2, 1fr); } }
-    .length-option { display: none; }
-    .length-option + label { display: flex; flex-direction: column; align-items: center; gap: 4px; background: var(--bg); border: 1.5px solid var(--border); border-radius: 8px; padding: 10px 6px; cursor: pointer; font-size: 11px; font-weight: 600; color: var(--text3); transition: all .15s; text-align: center; }
-    .length-option + label .len-icon { font-size: 16px; }
-    .length-option + label .len-sub { font-size: 8px; opacity: .7; font-weight: 400; margin-top: 2px; }
-    .length-option + label:hover { border-color: var(--border-hi); color: var(--text); }
-    .length-option:checked + label { border-color: var(--green); color: var(--green); background: var(--green-dim); }
-    .chunking-note { background: rgba(245,158,11,.08); border: 1px solid rgba(245,158,11,.3); border-radius: 8px; padding: 12px; margin-top: 10px; font-size: 12px; color: var(--amber); display: none; gap: 8px; align-items: flex-start; }
-    .chunking-note.visible { display: flex; }
-    .focus-grid { display: grid; grid-template-columns: 1fr; gap: 8px; }
-    .focus-item { display: flex; align-items: center; gap: 10px; background: var(--bg); border: 1px solid var(--border); padding: 10px 14px; border-radius: 8px; cursor: pointer; transition: all .15s; font-size: 12px; }
-    .focus-item input[type="checkbox"] { width: 14px; height: 14px; accent-color: var(--green); cursor: pointer; }
-    .focus-item:hover { border-color: var(--border-hi); }
-    .focus-item.checked { border-color: var(--green); background: var(--green-dim); }
-    .focus-text { flex: 1; color: var(--text2); }
-    .focus-item.checked .focus-text { color: var(--green); font-weight: 600; }
-    .generate-btn-wrap { margin-top: 12px; }
-    .generate-btn { width: 100%; padding: 12px 24px; font-size: 15px; font-weight: 700; background: var(--green); color: #000; border: none; border-radius: 8px; cursor: pointer; font-family: inherit; transition: all .15s; display: flex; align-items: center; justify-content: center; gap: 10px; }
-    .generate-btn:hover { filter: brightness(1.1); transform: translateY(-1px); box-shadow: 0 4px 16px var(--green-dim); }
-    .output-shell { background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
-    .output-header { padding: 14px 18px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
-    .output-title { font-size: 13px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 8px; }
-    .output-prompt { padding: 18px; font-family: var(--font-mono); font-size: 12px; color: var(--text2); white-space: pre-wrap; line-height: 1.7; max-height: 480px; overflow-y: auto; min-height: 180px; }
-    .output-placeholder { padding: 48px 20px; text-align: center; color: var(--text3); display: flex; flex-direction: column; align-items: center; gap: 12px; }
-    .output-placeholder .ph-icon { font-size: 36px; opacity: .4; }
-    .output-placeholder p { font-size: 13px; max-width: 260px; line-height: 1.5; }
-    .sig-block { padding: 14px 18px; border-top: 1px solid var(--border); background: var(--bg); font-family: var(--font-mono); font-size: 11px; color: var(--text3); line-height: 1.7; }
-    .sig-block .sig-label { color: var(--green); font-weight: 700; font-size: 9px; letter-spacing: 1px; text-transform: uppercase; margin-bottom: 4px; }
+    .footer-grid {
+      display: grid; grid-template-columns: 1.6fr 1fr 1fr 1fr; gap: 36px;
+      padding-bottom: 36px; border-bottom: 1px solid var(--border);
+    }
+    @media (max-width: 820px) { .footer-grid { grid-template-columns: 1fr 1fr; } }
+    @media (max-width: 520px) { .footer-grid { grid-template-columns: 1fr; } }
+    .footer-brand p { font-size: 13.5px; color: var(--text-3); max-width: 300px; margin-top: 10px; line-height: 1.6; }
+    .footer-col-title {
+      font-size: 11.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--text); margin-bottom: 14px;
+    }
+    .footer-links { display: flex; flex-direction: column; gap: 9px; font-size: 13.5px; }
+    .footer-links a { color: var(--text-2); }
+    .footer-links a:hover { color: var(--green); text-decoration: none; }
+    .footer-bottom {
+      padding-top: 24px; display: flex; align-items: center; justify-content: space-between;
+      gap: 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-3);
+    }
+    .footer-bottom-links { display: flex; gap: 18px; flex-wrap: wrap; }
+    .footer-bottom-links a { color: var(--text-3); }
+    .footer-bottom-links a:hover { color: var(--text); text-decoration: none; }
 
-    /* ── UNIFIED CONSOLE CARD ── */
-    .console-card { background: var(--bg-card); border: 1.5px solid var(--border); border-radius: 16px; overflow: hidden; max-width: 1040px; margin: 32px auto 0; box-shadow: 0 16px 48px rgba(0,0,0,.4); text-align: left; }
-    .console-tabs { display: flex; background: var(--bg-raised); border-bottom: 1.5px solid var(--border); padding: 0 16px; gap: 8px; overflow-x: auto; white-space: nowrap; }
-    .console-tab { background: transparent; border: none; border-bottom: 2.5px solid transparent; color: var(--text3); padding: 14px 20px; font-size: 13.5px; font-weight: 600; cursor: pointer; font-family: inherit; outline: none; transition: all .2s; display: flex; align-items: center; gap: 8px; }
-    .console-tab:hover { color: var(--text); }
-    .console-tab.active { color: var(--green); border-bottom-color: var(--green); }
-    .console-body { padding: 24px; }
-    .console-panel { display: none; }
-    .console-panel.active { display: block; }
-
-    /* ── SEED SIGNATURE RECEIPT VISUAL ── */
-    .sig-receipt-card { background: #1e1e2a; color: #ededf3; border: 1.5px solid var(--border); border-radius: 12px; font-family: var(--font-mono); padding: 24px; box-shadow: 0 16px 40px rgba(0,0,0,.5); border-left: 3px solid var(--green); position: relative; overflow: hidden; }
-    .sig-receipt-card::before { content: ''; position: absolute; top: 0; right: 0; width: 80px; height: 80px; background: radial-gradient(circle, rgba(63,185,80,0.08) 0%, transparent 70%); pointer-events: none; }
-    .sig-receipt-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,.05); padding-bottom: 12px; margin-bottom: 16px; font-size: 11px; letter-spacing: .5px; }
-    .sig-receipt-title { color: var(--green); font-weight: 700; display: flex; align-items: center; gap: 8px; }
-    .sig-receipt-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); animation: sigPulse 2s infinite; }
-    @keyframes sigPulse { 0%, 100% { opacity: .5; } 50% { opacity: 1; } }
-    .sig-receipt-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px dashed rgba(255,255,255,.03); font-size: 12px; }
-    .sig-receipt-row:last-of-type { border-bottom: none; }
-    .sig-receipt-label { color: var(--text3); }
-    .sig-receipt-val { color: var(--text2); text-align: right; }
-    .sig-receipt-footer { margin-top: 16px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.05); font-size: 11px; display: flex; align-items: center; gap: 8px; color: var(--green); }
-    /* Accessibility: skip link, reduced motion, comfortable tap targets on public nav and footer */
-    .skip-link{position:absolute;left:12px;top:-60px;z-index:1000;background:var(--green);color:#ffffff;font-weight:700;padding:10px 16px;border-radius:8px}
-    .skip-link:focus{top:12px;text-decoration:none}
-    @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}}
-    .site-header a,.nav-links a,footer a{display:inline-flex;align-items:center;min-height:44px}
-</style>
-  <!-- PWA restricted to Developer + Enterprise tiers -->
-  <meta name="theme-color" content="#fbfcfd">
-<link rel="stylesheet" href="assets/shell.css">
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { transition: none !important; animation: none !important; }
+    }
+  </style>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to main content</a>
 
-<!-- ── NAV ── -->
-<style>
-
-    /* ── PROMPT GENERATOR INCORPORATION ── */
-    .gen-layout { display: flex; gap: 32px; max-width: 1100px; margin: 24px auto 0; align-items: flex-start; text-align: left; }
-    .gen-form-col { flex: 1.2; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
-    .gen-output-col { flex: 1; min-width: 0; position: sticky; top: 100px; }
-    @media (max-width: 900px) {
-      .gen-layout { flex-direction: column; }
-      .gen-output-col { position: static; }
-    }
-    .form-section { background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
-    .form-section-title { font-size: 13px; font-weight: 700; color: var(--text3); text-transform: uppercase; letter-spacing: .8px; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; }
-    .form-section-title span { font-size: 16px; }
-    .intent-input { width: 100%; min-height: 80px; resize: vertical; font-size: 14px; line-height: 1.5; background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 10px 12px; outline: none; font-family: inherit; }
-    .intent-input:focus { border-color: var(--green); }
-    .intent-hint { font-size: 11px; color: var(--text3); margin-top: 6px; }
-    .platform-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-    @media (max-width: 500px) { .platform-grid { grid-template-columns: repeat(2, 1fr); } }
-    .platform-option { display: none; }
-    .platform-option + label { display: flex; flex-direction: column; align-items: center; gap: 6px; background: var(--bg); border: 1.5px solid var(--border); border-radius: 8px; padding: 10px 6px; cursor: pointer; font-size: 11px; font-weight: 600; color: var(--text3); transition: all .15s; text-align: center; }
-    .platform-option + label:hover { border-color: var(--border-hi); color: var(--text); }
-    .platform-option:checked + label { border-color: var(--green); color: var(--green); background: var(--green-dim); }
-    .length-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-    @media (max-width: 500px) { .length-grid { grid-template-columns: repeat(2, 1fr); } }
-    .length-option { display: none; }
-    .length-option + label { display: flex; flex-direction: column; align-items: center; gap: 4px; background: var(--bg); border: 1.5px solid var(--border); border-radius: 8px; padding: 10px 6px; cursor: pointer; font-size: 11px; font-weight: 600; color: var(--text3); transition: all .15s; text-align: center; }
-    .length-option + label .len-icon { font-size: 16px; }
-    .length-option + label .len-sub { font-size: 8px; opacity: .7; font-weight: 400; margin-top: 2px; }
-    .length-option + label:hover { border-color: var(--border-hi); color: var(--text); }
-    .length-option:checked + label { border-color: var(--green); color: var(--green); background: var(--green-dim); }
-    .chunking-note { background: rgba(245,158,11,.08); border: 1px solid rgba(245,158,11,.3); border-radius: 8px; padding: 12px; margin-top: 10px; font-size: 12px; color: var(--amber); display: none; gap: 8px; align-items: flex-start; }
-    .chunking-note.visible { display: flex; }
-    .focus-grid { display: grid; grid-template-columns: 1fr; gap: 8px; }
-    .focus-item { display: flex; align-items: center; gap: 10px; background: var(--bg); border: 1px solid var(--border); padding: 10px 14px; border-radius: 8px; cursor: pointer; transition: all .15s; font-size: 12px; }
-    .focus-item input[type="checkbox"] { width: 14px; height: 14px; accent-color: var(--green); cursor: pointer; }
-    .focus-item:hover { border-color: var(--border-hi); }
-    .focus-item.checked { border-color: var(--green); background: var(--green-dim); }
-    .focus-text { flex: 1; color: var(--text2); }
-    .focus-item.checked .focus-text { color: var(--green); font-weight: 600; }
-    .generate-btn-wrap { margin-top: 12px; }
-    .generate-btn { width: 100%; padding: 12px 24px; font-size: 15px; font-weight: 700; background: var(--green); color: #000; border: none; border-radius: 8px; cursor: pointer; font-family: inherit; transition: all .15s; display: flex; align-items: center; justify-content: center; gap: 10px; }
-    .generate-btn:hover { filter: brightness(1.1); transform: translateY(-1px); box-shadow: 0 4px 16px var(--green-dim); }
-    .output-shell { background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
-    .output-header { padding: 14px 18px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
-    .output-title { font-size: 13px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 8px; }
-    .output-prompt { padding: 18px; font-family: var(--font-mono); font-size: 12px; color: var(--text2); white-space: pre-wrap; line-height: 1.7; max-height: 480px; overflow-y: auto; min-height: 180px; }
-    .output-placeholder { padding: 48px 20px; text-align: center; color: var(--text3); display: flex; flex-direction: column; align-items: center; gap: 12px; }
-    .output-placeholder .ph-icon { font-size: 36px; opacity: .4; }
-    .output-placeholder p { font-size: 13px; max-width: 260px; line-height: 1.5; }
-    .sig-block { padding: 14px 18px; border-top: 1px solid var(--border); background: var(--bg); font-family: var(--font-mono); font-size: 11px; color: var(--text3); line-height: 1.7; }
-    .sig-block .sig-label { color: var(--green); font-weight: 700; font-size: 9px; letter-spacing: 1px; text-transform: uppercase; margin-bottom: 4px; }
-
-    /* ── UNIFIED CONSOLE CARD ── */
-    .console-card { background: var(--bg-card); border: 1.5px solid var(--border); border-radius: 16px; overflow: hidden; max-width: 1040px; margin: 32px auto 0; box-shadow: 0 16px 48px rgba(0,0,0,.4); text-align: left; }
-    .console-tabs { display: flex; background: var(--bg-raised); border-bottom: 1.5px solid var(--border); padding: 0 16px; gap: 8px; overflow-x: auto; white-space: nowrap; }
-    .console-tab { background: transparent; border: none; border-bottom: 2.5px solid transparent; color: var(--text3); padding: 14px 20px; font-size: 13.5px; font-weight: 600; cursor: pointer; font-family: inherit; outline: none; transition: all .2s; display: flex; align-items: center; gap: 8px; }
-    .console-tab:hover { color: var(--text); }
-    .console-tab.active { color: var(--green); border-bottom-color: var(--green); }
-    .console-body { padding: 24px; }
-    .console-panel { display: none; }
-    .console-panel.active { display: block; }
-
-    /* ── SEED SIGNATURE RECEIPT VISUAL ── */
-    .sig-receipt-card { background: #1e1e2a; color: #ededf3; border: 1.5px solid var(--border); border-radius: 12px; font-family: var(--font-mono); padding: 24px; box-shadow: 0 16px 40px rgba(0,0,0,.5); border-left: 3px solid var(--green); position: relative; overflow: hidden; }
-    .sig-receipt-card::before { content: ''; position: absolute; top: 0; right: 0; width: 80px; height: 80px; background: radial-gradient(circle, rgba(63,185,80,0.08) 0%, transparent 70%); pointer-events: none; }
-    .sig-receipt-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,.05); padding-bottom: 12px; margin-bottom: 16px; font-size: 11px; letter-spacing: .5px; }
-    .sig-receipt-title { color: var(--green); font-weight: 700; display: flex; align-items: center; gap: 8px; }
-    .sig-receipt-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); animation: sigPulse 2s infinite; }
-    @keyframes sigPulse { 0%, 100% { opacity: .5; } 50% { opacity: 1; } }
-    .sig-receipt-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px dashed rgba(255,255,255,.03); font-size: 12px; }
-    .sig-receipt-row:last-of-type { border-bottom: none; }
-    .sig-receipt-label { color: var(--text3); }
-    .sig-receipt-val { color: var(--text2); text-align: right; }
-    .sig-receipt-footer { margin-top: 16px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.05); font-size: 11px; display: flex; align-items: center; gap: 8px; color: var(--green); }
-</style>
-<header class="site-header">
-  <div class="nav-top">
-    <a href="index.html" class="nav-logo" aria-label="SeedReflections home">Seed<em>Reflections</em></a>
+<header class="site-header site-header--unified">
+  <div class="nav-inner">
+    <a href="index.html" class="nav-brand" aria-label="SeedReflections home">
+      <span class="nav-brand-mark" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22V12"/><path d="M12 12C12 7 7 4 3 5c0 5 3 9 9 7Z"/><path d="M12 12c0-5 5-8 9-7 0 5-3 9-9 7Z"/></svg>
+      </span>
+      <span>Seed<em>Reflections</em></span>
+    </a>
+    <nav class="nav-center" aria-label="Primary">
+      <a href="#capabilities">Capabilities</a>
+      <a href="#workflow">How It Works</a>
+      <a href="#browser-clipper">Clipper</a>
+      <a href="comparison.html">Compare</a>
+      <a href="prompts.html">Prompt Engine</a>
+      <a href="#pricing">Pricing</a>
+    </nav>
     <div class="nav-top-right" id="nav-auth">
       <a href="auth.html?mode=login" class="signin">Sign In</a>
-      <a href="auth.html?mode=signup" class="signup">Sign Up</a>
+      <a href="auth.html?mode=signup" class="signup">Start Free</a>
     </div>
   </div>
-  <div class="nav-bottom" role="navigation" aria-label="Primary">
-    <a href="index.html" class="active" aria-current="page">Home</a>
-    <a href="/consumer">Go to Dashboard</a>
-    <a href="#browser-clipper"><svg class="nav-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/></svg>Browser Clipper</a>
-    <a href="prompts.html"><svg class="nav-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>Prompt Engine</a>
-    <a href="comparison.html"><svg class="nav-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>Compare</a>
-    <a href="auth.html?mode=admin"><svg class="nav-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Admin</a>
-  </div>
+  <nav class="nav-mobile-strip" aria-label="Mobile navigation">
+    <a href="#capabilities">Capabilities</a>
+    <a href="#workflow">How It Works</a>
+    <a href="#browser-clipper">Clipper</a>
+    <a href="comparison.html">Compare</a>
+    <a href="prompts.html">Prompt Engine</a>
+    <a href="#pricing">Pricing</a>
+  </nav>
 </header>
+
 <main id="main">
 
 <!-- ── HERO ── -->
 <section class="hero">
-  <div class="hero-badge">
-    <span class="hero-badge-dot"></span>
-    Seed-Class Intelligence Architecture
-  </div>
-  <h1>Your AI work is scattered.<br><span class="hl">Bring it back together.</span></h1>
-  <p class="hero-sub">Import AI conversations, documents, screenshots, and voice notes into one workspace. Find buried ideas and decisions, verify them against the original source, and continue the work without starting over.</p>
-  <div class="hero-btns">
-    <a href="auth.html?mode=signup" class="btn btn-green">Bring in my AI history</a>
-    <a href="#browser-clipper" class="btn btn-outline">Get Browser Clipper</a>
-    <a href="#demo-video" class="btn btn-outline" style="border-color:var(--cyan);color:var(--cyan);">See how it works →</a>
-  </div>
-  <p class="hero-footnote">Browser Clipper (ChatGPT, Claude, Gemini, DeepSeek, Perplexity, Grok), full exports, PDFs/DOCX, screenshots, voice notes, SeedBridge local sync, and MCP / CLI</p>
-</section>
-
-<!-- ── INTERACTIVE DEMO VIDEO ── -->
-<section class="section" id="demo-video" style="padding:64px 5% 80px;background:radial-gradient(ellipse at 50% 80%,rgba(63,185,80,.06) 0%,transparent 55%);">
-  <div class="section-inner" style="max-width:900px;">
-    <div style="text-align:center;margin-bottom:36px;">
-      <div class="eyebrow">See It In Action</div>
-      <h2 class="section-h2">From scattered conversations to <span class="hl">organized, evidence-backed work.</span></h2>
-      <p class="section-p" style="margin:12px auto 0;text-align:center;">The product flow: bring work in, review what matters, and continue inside the Workspace. The animation uses illustrative sample data.</p>
+  <div class="hero-grid-bg" aria-hidden="true"></div>
+  <div class="container hero-inner">
+    <div class="hero-pill">
+      <span class="hero-pill-dot" aria-hidden="true"></span>
+      Isolated Projects · 4-Lane OpenRouter ZDR · SeedCoder Local Repo Companion
+    </div>
+    <h1>Your sovereign <em>AI headquarters.</em></h1>
+    <p class="hero-lead">
+      Unify every ChatGPT, Claude, Codex, Antigravity, and Google Takeout thread into hard-walled Projects, route across frontier Zero Data Retention models without rate-limit lockouts, and edit real local repos with explicit Permission Cards.
+    </p>
+    <div class="hero-actions">
+      <a href="auth.html?mode=signup" class="btn btn-primary">Start Free Workspace →</a>
+      <a href="/consumer" class="btn btn-secondary">Open Dashboard</a>
+      <a href="comparison.html" class="btn btn-secondary">See How It Compares</a>
+    </div>
+    <div class="hero-meta">
+      <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Zero Data Retention upstream</span>
+      <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> No AI training on your archive</span>
+      <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> MIT Local Companion &amp; full export anytime</span>
     </div>
 
-    <!-- Demo Player -->
-    <div class="demo-player" id="demoPlayer">
-      <!-- Progress bar -->
-      <div class="demo-progress">
-        <div class="demo-progress-bar" id="demoProgressBar"></div>
-      </div>
-      <!-- Browser chrome -->
-      <div class="demo-bar">
-        <div class="demo-dot" style="background:#ff5f57"></div>
-        <div class="demo-dot" style="background:#febc2e"></div>
-        <div class="demo-dot" style="background:#28c840"></div>
-        <span class="demo-url">SeedReflections — Workspace</span>
-        <div style="margin-left:auto;display:flex;gap:6px;align-items:center;">
-          <button class="demo-control" onclick="toggleDemoPause()" id="demoPauseBtn" title="Pause/Play">⏸</button>
+    <!-- Interactive Product Stage -->
+    <div class="stage-shell" id="live-architecture" aria-label="Interactive SeedReflections Workspace showcase">
+      <div class="stage-topbar">
+        <div class="stage-window-left">
+          <div class="stage-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="stage-url">seedreflections.com/consumer</div>
+        </div>
+        <div class="stage-tabs" role="tablist" aria-label="Workspace views">
+          <button type="button" class="stage-tab active" role="tab" aria-selected="true" onclick="showStage('projects', this)">Isolated Projects</button>
+          <button type="button" class="stage-tab" role="tab" aria-selected="false" onclick="showStage('routing', this)">4-Lane ZDR AI</button>
+          <button type="button" class="stage-tab" role="tab" aria-selected="false" onclick="showStage('seedcoder', this)">SeedCoder Repo</button>
+          <button type="button" class="stage-tab" role="tab" aria-selected="false" onclick="showStage('seedbridge', this)">SeedBridge v3.2</button>
         </div>
       </div>
-      <!-- Scene container: mirrors the real Workspace → Library → review → artifact flow -->
-      <div class="demo-scenes" id="demoScenes">
-        <div class="demo-scene active" data-scene="0">
-          <div class="ds-label">STEP 1 — BRING IN YOUR WORK</div>
-          <div class="ds-textarea"><div class="ds-typing" id="dsTyping"></div><div class="ds-cursor">|</div></div>
-          <div class="ds-btn-row"><div class="ds-action-btn">＋ Add or connect source</div></div>
-        </div>
-        <div class="demo-scene" data-scene="1">
-          <div class="ds-label">STEP 2 — BUILD ONE SEARCHABLE LIBRARY</div>
-          <div class="ds-results">
-            <div class="ds-seed ds-seed-pop" style="animation-delay:0s;"><div class="ds-seed-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--green)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div><div class="ds-seed-body"><div class="ds-seed-title">Product research conversations</div><div class="ds-seed-meta">ChatGPT &amp; Claude exports · 47 conversations · source preserved</div><div class="ds-seed-action">Full-text search across title, message, platform, and project</div></div></div>
-            <div class="ds-seed ds-seed-pop" style="animation-delay:.15s;"><div class="ds-seed-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--green)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div><div class="ds-seed-body"><div class="ds-seed-title">Documents, screenshots &amp; voice transcripts</div><div class="ds-seed-meta">PDF, DOCX, images, and Voice-to-Seed transcripts · normalized beside chats</div><div class="ds-seed-action">Transcript text, file metadata, and SHA-256 digest preserved</div></div></div>
-            <div class="ds-seed ds-seed-pop" style="animation-delay:.3s;"><div class="ds-seed-icon">↻</div><div class="ds-seed-body"><div class="ds-seed-title">Selected local AI history</div><div class="ds-seed-meta">SeedBridge Anywhere · read-only · user-authorized folder scope</div><div class="ds-seed-action">Incremental SHA-256 sync pushes only changed eligible sessions</div></div></div>
+
+      <div class="stage-body">
+        <!-- Tab 1: Isolated Projects -->
+        <div class="stage-panel active" id="stage-projects">
+          <div class="mock-card">
+            <div class="mock-kicker">
+              <span>Active Project Wall</span>
+              <span class="mock-chip">Project: SCIA · 12 chats isolated</span>
+            </div>
+            <div class="mock-prompt">What decisions have we locked in for SCIA manufacturing, and what is still unresolved?</div>
+            <div class="mock-reply">
+              <strong>Searched strictly inside Project SCIA (12 chats · 0 external threads read).</strong><br><br>
+              1. <strong>Architecture locked:</strong> 79-section blueprint finalized with human-approved diff revisions.<br>
+              2. <strong>Next action:</strong> Complete supplier spec table and attach verification checklist from message 18.<br>
+              <span style="color:var(--text-3);font-size:12px;">Standing project rules applied · Unrelated projects (ATMOSPHYRE, LegalTrigger) remain 100% walled off.</span>
+            </div>
+            <div class="mock-foot">
+              <span>Gemini 4 Neon · Deep Synthesis (ZDR)</span>
+              <span>3 verified citations · $0.0019</span>
+            </div>
+          </div>
+          <div class="mock-card">
+            <div class="mock-kicker">
+              <span>Project Switcher</span>
+              <span class="mock-chip muted">Hard Isolation</span>
+            </div>
+            <div class="mock-list">
+              <div class="mock-row active"><strong>SCIA Manufacturing</strong><span>12 chats · Active</span></div>
+              <div class="mock-row"><strong>SeedReflections Platform</strong><span>48 chats · Walled</span></div>
+              <div class="mock-row"><strong>ATMOSPHYRE</strong><span>9 chats · Walled</span></div>
+              <div class="mock-row"><strong>LegalTrigger</strong><span>6 chats · Walled</span></div>
+            </div>
+            <div class="mock-foot">
+              <span>Dedicated instructions per project</span>
+              <span>1-click + Project filing</span>
+            </div>
           </div>
         </div>
-        <div class="demo-scene" data-scene="2">
-          <div class="ds-label">STEP 3 — REVIEW WHAT THE SYSTEM FOUND</div>
-          <div class="ds-drift-timeline"><div class="ds-drift-line"></div>
-            <div class="ds-drift-node ds-drift-pop" style="animation-delay:0s;"><div class="ds-drift-dot green"></div><div class="ds-drift-info"><div class="ds-drift-time">CANDIDATE IDEA</div><div class="ds-drift-text">Create a provider-neutral archive for AI work.</div></div></div>
-            <div class="ds-drift-node ds-drift-pop" style="animation-delay:.2s;"><div class="ds-drift-dot green"></div><div class="ds-drift-info"><div class="ds-drift-time">SOURCE EVIDENCE</div><div class="ds-drift-text">Claude · “Architecture planning” · message 18</div></div></div>
-            <div class="ds-drift-node ds-drift-pop" style="animation-delay:.4s;"><div class="ds-drift-dot amber"></div><div class="ds-drift-info"><div class="ds-drift-time">YOUR DECISION</div><div class="ds-drift-text">Accept · Defer · Reject · Inspect evidence</div></div></div>
-            <div class="ds-drift-node ds-drift-pop" style="animation-delay:.6s;"><div class="ds-drift-dot green"></div><div class="ds-drift-info"><div class="ds-drift-time">CONFIRMED PROJECT MEMORY</div><div class="ds-drift-text">Only reviewed findings become durable workspace knowledge.</div></div></div>
+
+        <!-- Tab 2: 4-Lane ZDR Routing -->
+        <div class="stage-panel" id="stage-routing">
+          <div class="mock-card">
+            <div class="mock-kicker">
+              <span>Automatic 4-Lane Router</span>
+              <span class="mock-chip">Zero Data Retention</span>
+            </div>
+            <div class="mock-list">
+              <div class="mock-row active"><strong>Deep Synthesis &amp; Strategy</strong><span>Gemini 4 Neon · ZDR</span></div>
+              <div class="mock-row"><strong>Code &amp; Build</strong><span>GLM-5.4 / GPT-5.3 Codex</span></div>
+              <div class="mock-row"><strong>Fast Triage &amp; Search</strong><span>DeepSeek V4.1 Flash / Qwen 4 35B</span></div>
+              <div class="mock-row"><strong>Private Offline Mode</strong><span>Local Ollama (Auto-detected)</span></div>
+            </div>
+            <div class="mock-foot">
+              <span>Permanent model attribution on every reply</span>
+              <span>Monthly spend cap + kill switch</span>
+            </div>
+          </div>
+          <div class="mock-card">
+            <div class="mock-kicker">
+              <span>Cost &amp; Continuity</span>
+              <span class="mock-chip muted">No 4-Account Juggling</span>
+            </div>
+            <div class="mock-reply">
+              Stop paying <strong>$200–$400/mo</strong> across four rate-limited AI subscriptions just to keep working when one platform locks you out for five days.<br><br>
+              Keep all your context in one place and switch between <strong>OpenRouter ZDR</strong>, <strong>your own API keys</strong>, or <strong>local Ollama</strong> without losing a single thread.
+            </div>
+            <div class="mock-foot">
+              <span>AES-GCM / DPAPI encrypted keys</span>
+              <span>Switch models mid-project</span>
+            </div>
           </div>
         </div>
-        <div class="demo-scene" data-scene="3">
-          <div class="ds-label">STEP 4 — CONTINUE INSIDE THE WORKSPACE</div>
-          <div class="ds-stamp">
-            <div class="ds-stamp-header">WORK ARTIFACT CREATED</div>
-            <div class="ds-stamp-row"><span class="ds-stamp-k">Artifact:</span><span class="ds-stamp-v" style="color:var(--green);font-weight:700;">Launch plan</span></div>
-            <div class="ds-stamp-row"><span class="ds-stamp-k">Status:</span><span class="ds-stamp-v">Active</span></div>
-            <div class="ds-stamp-row"><span class="ds-stamp-k">Linked:</span><span class="ds-stamp-v">3 conversations · 2 verified quotes</span></div>
-            <div class="ds-stamp-row"><span class="ds-stamp-k">Edits:</span><span class="ds-stamp-v">Line-by-line diff proposal (human approved)</span></div>
-            <div class="ds-stamp-row"><span class="ds-stamp-k">Version:</span><span class="ds-stamp-v">Saved to workspace history</span></div>
-            <div class="ds-stamp-row"><span class="ds-stamp-k">Export:</span><span class="ds-stamp-v">Markdown, focused context, or CLI JSON</span></div>
-            <div class="ds-stamp-footer">Continue the work without starting over.</div>
+
+        <!-- Tab 3: SeedCoder Local Repo -->
+        <div class="stage-panel" id="stage-seedcoder">
+          <div class="mock-card">
+            <div class="mock-kicker">
+              <span>Permission Card · Waiting For Approval</span>
+              <span class="mock-chip amber">edit_file · calc.py</span>
+            </div>
+            <div class="mock-diff">
+              <span class="d-ctx">@@ -1,2 +1,2 @@</span>
+              <span class="d-ctx"> def add(a, b):</span>
+              <span class="d-del">-    return a - b</span>
+              <span class="d-add">+    return a + b</span>
+            </div>
+            <div class="mock-btn-row">
+              <span class="mock-btn allow">Allow once</span>
+              <span class="mock-btn deny">Deny &amp; stop</span>
+            </div>
+            <div class="mock-foot">
+              <span>Sandboxed strictly inside authorized repo</span>
+              <span>.env &amp; keys blocked</span>
+            </div>
+          </div>
+          <div class="mock-card">
+            <div class="mock-kicker">
+              <span>SeedCoder Companion (MIT)</span>
+              <span class="mock-chip">Zero Local API Keys</span>
+            </div>
+            <div class="mock-list">
+              <div class="mock-row"><strong>1. Download SeedCoder (.zip)</strong><span>1-click auto-pair</span></div>
+              <div class="mock-row"><strong>2. Inspect &amp; search repo</strong><span>Read-only steps</span></div>
+              <div class="mock-row active"><strong>3. Approve diff &amp; run tests</strong><span>Human Permission Card</span></div>
+              <div class="mock-row"><strong>4. Unified diff delivered</strong><span>Saved in Workspace</span></div>
+            </div>
+            <div class="mock-foot">
+              <span>Uses your SeedReflections ZDR credits</span>
+              <span>Pure Python stdlib</span>
+            </div>
           </div>
         </div>
-      </div>
-      <div class="demo-steps">
-        <button class="demo-step active" onclick="goToScene(0)"><span>1</span> Connect</button>
-        <button class="demo-step" onclick="goToScene(1)"><span>2</span> Organize</button>
-        <button class="demo-step" onclick="goToScene(2)"><span>3</span> Review</button>
-        <button class="demo-step" onclick="goToScene(3)"><span>4</span> Continue</button>
+
+        <!-- Tab 4: SeedBridge v3.2 -->
+        <div class="stage-panel" id="stage-seedbridge">
+          <div class="mock-card">
+            <div class="mock-kicker">
+              <span>SeedBridge v3.2 Universal Discovery</span>
+              <span class="mock-chip">Read-Only · SHA-256</span>
+            </div>
+            <div class="mock-list">
+              <div class="mock-row active"><strong>Antigravity Chats &amp; Docs</strong><span>Chats + Markdown blueprints</span></div>
+              <div class="mock-row"><strong>Codex Desktop &amp; CLI</strong><span>.jsonl + .jsonl.zst archives</span></div>
+              <div class="mock-row"><strong>Claude Code, Cowork &amp; Exports</strong><span>Full project transcripts</span></div>
+              <div class="mock-row"><strong>Google Takeout (2–50 GB)</strong><span>Gemini, AI Studio, Gmail, Calendar</span></div>
+            </div>
+            <div class="mock-foot">
+              <span>Auto-cleans messy titles on import</span>
+              <span>A–Z &amp; platform sorting</span>
+            </div>
+          </div>
+          <div class="mock-card">
+            <div class="mock-kicker">
+              <span>Zero-Friction Setup</span>
+              <span class="mock-chip muted">You Choose Every Source</span>
+            </div>
+            <div class="mock-reply">
+              SeedBridge discovers local AI folders and multi-gigabyte exports read-only, streams Gmail <code>.mbox</code> and Google Takeout in constant RAM (skipping photos/videos automatically), and lets you authorize only the folders you want.<br><br>
+              Nothing is silently scraped, and you can pause or disconnect any computer in one click.
+            </div>
+            <div class="mock-foot">
+              <span>No raw API tokens pasted</span>
+              <span>Incremental sync</span>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </div>
 </section>
-<style>
-/* ── DEMO PLAYER ── */
-.demo-player{background:var(--bg-card);border:1px solid var(--border-light);border-radius:16px;overflow:hidden;box-shadow:0 40px 100px rgba(0,0,0,.55),0 0 0 1px rgba(22,121,75,.07);position:relative;}
-.demo-progress{height:3px;background:var(--border);position:relative;overflow:hidden;}
-.demo-progress-bar{height:100%;background:linear-gradient(90deg,var(--green),var(--cyan));width:0%;transition:width .1s linear;}
-.demo-player .demo-bar{background:var(--bg-surface);border-bottom:1px solid var(--border);padding:10px 16px;display:flex;align-items:center;gap:8px;}
-.demo-player .demo-dot{width:10px;height:10px;border-radius:50%;}
-.demo-player .demo-url{margin-left:8px;font-size:11px;color:var(--text3);font-family:'JetBrains Mono',monospace;}
-.demo-control{background:transparent;border:1px solid var(--border);color:var(--text3);width:26px;height:26px;border-radius:5px;cursor:pointer;font-size:12px;display:flex;align-items:center;justify-content:center;transition:all .15s;}
-.demo-control:hover{border-color:var(--green);color:var(--green);}
-.demo-scenes{min-height:320px;position:relative;overflow:hidden;}
-.demo-scene{position:absolute;inset:0;padding:28px 32px;opacity:0;transform:translateY(12px);transition:opacity .45s ease,transform .45s ease;pointer-events:none;}
-.demo-scene.active{opacity:1;transform:translateY(0);pointer-events:auto;position:relative;}
-.demo-steps{display:flex;border-top:1px solid var(--border);background:var(--bg-surface);}
-.demo-step{flex:1;padding:12px 8px;background:transparent;border:none;color:var(--text3);font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;display:flex;align-items:center;justify-content:center;gap:6px;transition:all .2s;border-right:1px solid var(--border);}
-.demo-step:last-child{border-right:none;}
-.demo-step:hover{background:rgba(255,255,255,.03);color:var(--text);}
-.demo-step.active{color:var(--green);background:rgba(63,185,80,.06);}
-.demo-step span{width:20px;height:20px;border-radius:50%;background:var(--border);display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:var(--text3);transition:all .2s;}
-.demo-step.active span{background:var(--green);color:#ffffff;}
 
-/* Scene styling */
-.ds-label{font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--green);margin-bottom:18px;}
-.ds-textarea{background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:18px 20px;min-height:140px;font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--text2);line-height:1.7;position:relative;overflow:hidden;}
-.ds-typing{white-space:pre-wrap;}
-.ds-cursor{display:inline;color:var(--green);animation:blink 1s step-end infinite;font-weight:100;}
-@keyframes blink{0%,100%{opacity:1}50%{opacity:0}}
-.ds-btn-row{margin-top:16px;display:flex;gap:10px;}
-.ds-action-btn{background:var(--green);color:#ffffff;font-weight:700;font-size:13px;padding:10px 20px;border-radius:8px;display:inline-flex;align-items:center;gap:6px;animation:btnPulse 2s ease-in-out infinite;}
-@keyframes btnPulse{0%,100%{box-shadow:0 0 0 0 rgba(22,121,75,.24)}50%{box-shadow:0 0 0 8px rgba(63,185,80,0)}}
-
-/* Seeds */
-.ds-results{display:flex;flex-direction:column;gap:10px;}
-.ds-seed{background:rgba(63,185,80,.06);border:1px solid rgba(22,121,75,.18);border-radius:10px;padding:14px 16px;display:flex;gap:12px;align-items:flex-start;}
-.ds-seed-icon{font-size:18px;flex-shrink:0;margin-top:2px;}
-.ds-seed-title{font-size:14px;font-weight:700;color:var(--text);margin-bottom:3px;}
-.ds-seed-meta{font-size:11px;color:var(--text3);margin-bottom:4px;}
-.ds-seed-action{font-size:12px;color:var(--cyan);font-family:'JetBrains Mono',monospace;}
-.ds-seed-pop{opacity:0;transform:translateX(-10px);animation:seedPop .4s ease forwards;}
-@keyframes seedPop{to{opacity:1;transform:translateX(0)}}
-
-/* Drift timeline */
-.ds-drift-timeline{position:relative;padding-left:20px;}
-.ds-drift-line{position:absolute;left:9px;top:8px;bottom:8px;width:2px;background:linear-gradient(180deg,var(--green),var(--amber),var(--red));}
-.ds-drift-node{display:flex;align-items:flex-start;gap:14px;padding:10px 0;position:relative;}
-.ds-drift-dot{width:18px;height:18px;border-radius:50%;flex-shrink:0;position:relative;z-index:1;}
-.ds-drift-dot.green{background:var(--green);box-shadow:0 0 8px rgba(63,185,80,.4);}
-.ds-drift-dot.amber{background:var(--amber);box-shadow:0 0 8px rgba(210,153,34,.4);}
-.ds-drift-dot.red{background:var(--red);box-shadow:0 0 8px rgba(248,81,73,.4);}
-.ds-drift-time{font-size:11px;font-weight:700;color:var(--text);margin-bottom:2px;}
-.ds-drift-text{font-size:12px;color:var(--text3);line-height:1.5;}
-.ds-drift-pop{opacity:0;transform:translateY(8px);animation:driftPop .35s ease forwards;}
-@keyframes driftPop{to{opacity:1;transform:translateY(0)}}
-
-/* Provenance stamp */
-.ds-stamp{background:var(--bg);border:1px solid var(--border-light);border-radius:12px;padding:24px;font-family:'JetBrains Mono',monospace;max-width:440px;margin:0 auto;box-shadow:0 0 30px rgba(188,140,255,.08);animation:stampAppear .5s ease;}
-@keyframes stampAppear{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:scale(1)}}
-.ds-stamp-header{font-size:14px;font-weight:700;color:var(--purple);margin-bottom:14px;letter-spacing:.05em;}
-.ds-stamp-row{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid rgba(255,255,255,.04);font-size:12px;}
-.ds-stamp-row:last-of-type{border-bottom:none;}
-.ds-stamp-k{color:var(--text3);}
-.ds-stamp-v{color:var(--text);}
-.ds-stamp-footer{margin-top:14px;padding-top:12px;border-top:1px solid rgba(22,121,75,.18);font-size:11px;color:var(--green);font-weight:600;text-align:center;}
-
-@media(max-width:640px){
-  .demo-scene{padding:18px 16px;}
-  .ds-stamp{padding:16px;}
-  .demo-step{font-size:11px;padding:10px 4px;}
-}
-
-    /* ── PROMPT GENERATOR INCORPORATION ── */
-    .gen-layout { display: flex; gap: 32px; max-width: 1100px; margin: 24px auto 0; align-items: flex-start; text-align: left; }
-    .gen-form-col { flex: 1.2; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
-    .gen-output-col { flex: 1; min-width: 0; position: sticky; top: 100px; }
-    @media (max-width: 900px) {
-      .gen-layout { flex-direction: column; }
-      .gen-output-col { position: static; }
-    }
-    .form-section { background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
-    .form-section-title { font-size: 13px; font-weight: 700; color: var(--text3); text-transform: uppercase; letter-spacing: .8px; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; }
-    .form-section-title span { font-size: 16px; }
-    .intent-input { width: 100%; min-height: 80px; resize: vertical; font-size: 14px; line-height: 1.5; background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 10px 12px; outline: none; font-family: inherit; }
-    .intent-input:focus { border-color: var(--green); }
-    .intent-hint { font-size: 11px; color: var(--text3); margin-top: 6px; }
-    .platform-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-    @media (max-width: 500px) { .platform-grid { grid-template-columns: repeat(2, 1fr); } }
-    .platform-option { display: none; }
-    .platform-option + label { display: flex; flex-direction: column; align-items: center; gap: 6px; background: var(--bg); border: 1.5px solid var(--border); border-radius: 8px; padding: 10px 6px; cursor: pointer; font-size: 11px; font-weight: 600; color: var(--text3); transition: all .15s; text-align: center; }
-    .platform-option + label:hover { border-color: var(--border-hi); color: var(--text); }
-    .platform-option:checked + label { border-color: var(--green); color: var(--green); background: var(--green-dim); }
-    .length-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-    @media (max-width: 500px) { .length-grid { grid-template-columns: repeat(2, 1fr); } }
-    .length-option { display: none; }
-    .length-option + label { display: flex; flex-direction: column; align-items: center; gap: 4px; background: var(--bg); border: 1.5px solid var(--border); border-radius: 8px; padding: 10px 6px; cursor: pointer; font-size: 11px; font-weight: 600; color: var(--text3); transition: all .15s; text-align: center; }
-    .length-option + label .len-icon { font-size: 16px; }
-    .length-option + label .len-sub { font-size: 8px; opacity: .7; font-weight: 400; margin-top: 2px; }
-    .length-option + label:hover { border-color: var(--border-hi); color: var(--text); }
-    .length-option:checked + label { border-color: var(--green); color: var(--green); background: var(--green-dim); }
-    .chunking-note { background: rgba(245,158,11,.08); border: 1px solid rgba(245,158,11,.3); border-radius: 8px; padding: 12px; margin-top: 10px; font-size: 12px; color: var(--amber); display: none; gap: 8px; align-items: flex-start; }
-    .chunking-note.visible { display: flex; }
-    .focus-grid { display: grid; grid-template-columns: 1fr; gap: 8px; }
-    .focus-item { display: flex; align-items: center; gap: 10px; background: var(--bg); border: 1px solid var(--border); padding: 10px 14px; border-radius: 8px; cursor: pointer; transition: all .15s; font-size: 12px; }
-    .focus-item input[type="checkbox"] { width: 14px; height: 14px; accent-color: var(--green); cursor: pointer; }
-    .focus-item:hover { border-color: var(--border-hi); }
-    .focus-item.checked { border-color: var(--green); background: var(--green-dim); }
-    .focus-text { flex: 1; color: var(--text2); }
-    .focus-item.checked .focus-text { color: var(--green); font-weight: 600; }
-    .generate-btn-wrap { margin-top: 12px; }
-    .generate-btn { width: 100%; padding: 12px 24px; font-size: 15px; font-weight: 700; background: var(--green); color: #000; border: none; border-radius: 8px; cursor: pointer; font-family: inherit; transition: all .15s; display: flex; align-items: center; justify-content: center; gap: 10px; }
-    .generate-btn:hover { filter: brightness(1.1); transform: translateY(-1px); box-shadow: 0 4px 16px var(--green-dim); }
-    .output-shell { background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
-    .output-header { padding: 14px 18px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
-    .output-title { font-size: 13px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 8px; }
-    .output-prompt { padding: 18px; font-family: var(--font-mono); font-size: 12px; color: var(--text2); white-space: pre-wrap; line-height: 1.7; max-height: 480px; overflow-y: auto; min-height: 180px; }
-    .output-placeholder { padding: 48px 20px; text-align: center; color: var(--text3); display: flex; flex-direction: column; align-items: center; gap: 12px; }
-    .output-placeholder .ph-icon { font-size: 36px; opacity: .4; }
-    .output-placeholder p { font-size: 13px; max-width: 260px; line-height: 1.5; }
-    .sig-block { padding: 14px 18px; border-top: 1px solid var(--border); background: var(--bg); font-family: var(--font-mono); font-size: 11px; color: var(--text3); line-height: 1.7; }
-    .sig-block .sig-label { color: var(--green); font-weight: 700; font-size: 9px; letter-spacing: 1px; text-transform: uppercase; margin-bottom: 4px; }
-
-    /* ── UNIFIED CONSOLE CARD ── */
-    .console-card { background: var(--bg-card); border: 1.5px solid var(--border); border-radius: 16px; overflow: hidden; max-width: 1040px; margin: 32px auto 0; box-shadow: 0 16px 48px rgba(0,0,0,.4); text-align: left; }
-    .console-tabs { display: flex; background: var(--bg-raised); border-bottom: 1.5px solid var(--border); padding: 0 16px; gap: 8px; overflow-x: auto; white-space: nowrap; }
-    .console-tab { background: transparent; border: none; border-bottom: 2.5px solid transparent; color: var(--text3); padding: 14px 20px; font-size: 13.5px; font-weight: 600; cursor: pointer; font-family: inherit; outline: none; transition: all .2s; display: flex; align-items: center; gap: 8px; }
-    .console-tab:hover { color: var(--text); }
-    .console-tab.active { color: var(--green); border-bottom-color: var(--green); }
-    .console-body { padding: 24px; }
-    .console-panel { display: none; }
-    .console-panel.active { display: block; }
-
-    /* ── SEED SIGNATURE RECEIPT VISUAL ── */
-    .sig-receipt-card { background: #1e1e2a; color: #ededf3; border: 1.5px solid var(--border); border-radius: 12px; font-family: var(--font-mono); padding: 24px; box-shadow: 0 16px 40px rgba(0,0,0,.5); border-left: 3px solid var(--green); position: relative; overflow: hidden; }
-    .sig-receipt-card::before { content: ''; position: absolute; top: 0; right: 0; width: 80px; height: 80px; background: radial-gradient(circle, rgba(63,185,80,0.08) 0%, transparent 70%); pointer-events: none; }
-    .sig-receipt-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,.05); padding-bottom: 12px; margin-bottom: 16px; font-size: 11px; letter-spacing: .5px; }
-    .sig-receipt-title { color: var(--green); font-weight: 700; display: flex; align-items: center; gap: 8px; }
-    .sig-receipt-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); animation: sigPulse 2s infinite; }
-    @keyframes sigPulse { 0%, 100% { opacity: .5; } 50% { opacity: 1; } }
-    .sig-receipt-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px dashed rgba(255,255,255,.03); font-size: 12px; }
-    .sig-receipt-row:last-of-type { border-bottom: none; }
-    .sig-receipt-label { color: var(--text3); }
-    .sig-receipt-val { color: var(--text2); text-align: right; }
-    .sig-receipt-footer { margin-top: 16px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.05); font-size: 11px; display: flex; align-items: center; gap: 8px; color: var(--green); }
-</style>
-<script>
-// ── Auto-playing Demo ──
-(function(){
-  const SCENE_DURATION = 5000;
-  let currentScene = 0;
-  let paused = false;
-  let timer = null;
-  let progressTimer = null;
-  let progressStart = 0;
-
-  const typingText = `ADD OR CONNECT\n\n▣ Upload export, document, image, or audio\n  JSON · PDF · DOCX · PNG · MP3 · M4A · ZIP and more\n\n▣ Record Voice-to-Seed or paste a thread\n  Dictate directly or bring in one conversation\n\n▣ SeedBridge Anywhere\n  Preview and authorize local Codex, Claude Code, or Cursor folders\n\n▣ Scoped MCP & CLI\n  Connect agents or scripts with revocable, least-privilege tokens`;
-
-  function typeText() {
-    const el = document.getElementById('dsTyping');
-    if (!el) return;
-    let i = 0;
-    el.textContent = '';
-    const speed = 18;
-    function tick() {
-      if (i < typingText.length && currentScene === 0) {
-        el.textContent += typingText[i];
-        i++;
-        setTimeout(tick, speed);
-      }
-    }
-    tick();
-  }
-
-  function goTo(idx) {
-    currentScene = idx;
-    const scenes = document.querySelectorAll('.demo-scene');
-    const steps = document.querySelectorAll('.demo-step');
-    scenes.forEach((s,i) => {
-      s.classList.toggle('active', i === idx);
-    });
-    steps.forEach((s,i) => {
-      s.classList.toggle('active', i === idx);
-    });
-    // Trigger scene-specific animations
-    if (idx === 0) typeText();
-    if (idx === 3) {
-      const ts = document.getElementById('stampTime');
-      if (ts) ts.textContent = new Date().toISOString().replace(/\.\d+Z/,'Z');
-    }
-    startProgress();
-  }
-
-  function startProgress() {
-    progressStart = Date.now();
-    const bar = document.getElementById('demoProgressBar');
-    if (progressTimer) cancelAnimationFrame(progressTimer);
-    function tick() {
-      if (paused) { progressTimer = requestAnimationFrame(tick); return; }
-      const elapsed = Date.now() - progressStart;
-      const pct = Math.min((elapsed / SCENE_DURATION) * 100, 100);
-      if (bar) bar.style.width = pct + '%';
-      if (pct >= 100) {
-        goTo((currentScene + 1) % 4);
-      } else {
-        progressTimer = requestAnimationFrame(tick);
-      }
-    }
-    progressTimer = requestAnimationFrame(tick);
-  }
-
-  window.goToScene = function(idx) {
-    goTo(idx);
-  };
-
-  window.toggleDemoPause = function() {
-    paused = !paused;
-    const btn = document.getElementById('demoPauseBtn');
-    if (btn) btn.textContent = paused ? '▶' : '⏸';
-    if (!paused) {
-      // Reset progress from current point
-      progressStart = Date.now() - (Date.now() - progressStart);
-    }
-  };
-
-  // Start on load
-  setTimeout(() => { goTo(0); }, 500);
-})();
-
-
-</script>
-
-<!-- ── PLATFORM ROW ── -->
-<div class="platforms">
-  <div class="platforms-label">Bring work in from the AI systems and tools you already use</div>
-  <div class="platforms-row">
-    <div class="platform-item"><span class="platform-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span> ChatGPT</div>
-    <div class="platform-item"><span class="platform-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15 9 22 12 15 15 12 22 9 15 2 12 9 9 12 2"/></svg></span> Claude</div>
-    <div class="platform-item"><span class="platform-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c.5 5 4 8.5 9 9-5 .5-8.5 4-9 9-.5-5-4-8.5-9-9 5-.5 8.5-4 9-9z"/></svg></span> Gemini</div>
-    <div class="platform-item"><span class="platform-icon">⌘</span> Codex</div>
-    <div class="platform-item"><span class="platform-icon">↻</span> Cursor</div>
-    <div class="platform-item"><span class="platform-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></span> Documents</div>
-    <div class="platform-item"><span class="platform-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="22"/></svg></span> Voice &amp; Images</div>
-    <div class="platform-item"><span class="platform-icon">⌨️</span> MCP &amp; CLI</div>
+<!-- ── PLATFORM INTEROPERABILITY ── -->
+<section class="interop" aria-label="Supported AI platforms and runtimes">
+  <div class="container">
+    <div class="interop-label">Built to unify the AI tools and local workflows you already use</div>
+    <div class="interop-row">
+      <span class="interop-pill"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg> ChatGPT</span>
+      <span class="interop-pill"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15 9 22 12 15 15 12 22 9 15 2 12 9 9 12 2"/></svg> Claude &amp; Claude Code</span>
+      <span class="interop-pill"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg> Codex (.jsonl &amp; .zst)</span>
+      <span class="interop-pill"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/><path d="M12 8v8"/></svg> Antigravity</span>
+      <span class="interop-pill"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c.5 5 4 8.5 9 9-5 .5-8.5 4-9 9-.5-5-4-8.5-9-9 5-.5 8.5-4 9-9z"/></svg> Gemini &amp; Takeout</span>
+      <span class="interop-pill"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4"/></svg> OpenRouter ZDR</span>
+      <span class="interop-pill"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg> Local Ollama</span>
+      <span class="interop-pill"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg> SeedCoder (MIT)</span>
+    </div>
   </div>
-</div>
+</section>
 
-<!-- ── PROOF STRIP ── -->
-<div class="proof">
-  <div class="proof-item"><div class="proof-num">1</div><div class="proof-label">workspace for conversations, sources, and artifacts</div></div>
-  <div class="proof-item"><div class="proof-num">4</div><div class="proof-label">ways to add work: upload, paste, bridge, or connect</div></div>
-  <div class="proof-item"><div class="proof-num">Linked</div><div class="proof-label">reviewed findings point back to their source evidence</div></div>
-  <div class="proof-item"><div class="proof-num">You</div><div class="proof-label">decide what becomes durable project memory</div></div>
-</div>
-<div style="text-align:center;padding:8px 5%;font-size:11px;color:var(--text3)">No universal cloud-history claim: access depends on exports, user-authorized local sources, or a permitted integration.</div>
+<!-- ── CORE CAPABILITIES BENTO ── -->
+<section class="section" id="capabilities">
+  <div class="container">
+    <div class="section-head">
+      <span class="eyebrow">Built For Real Builders</span>
+      <h2 class="section-title">Everything scattered across four AI tools — <em>engineered into one system.</em></h2>
+      <p class="section-desc">SeedReflections is not another note app or chat wrapper. It is a governed operating system for your entire AI history, project memory, model routing, and local repositories.</p>
+    </div>
 
-<!-- ── FEATURE 1: CONVERSATION RECOVERY ── -->
-<section class="section" style="background:var(--bg)">
-  <div class="section-inner">
+    <div class="bento">
+      <article class="bcard">
+        <div class="bcard-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        </div>
+        <h3>SeedBridge v3.2 Universal Sync</h3>
+        <p>Automatically discovers and ingests Antigravity chats &amp; docs, compressed Codex <code>.jsonl.zst</code> sessions, Claude Code, ChatGPT, Grok, multi-GB Google Takeout (Gemini, AI Studio, Gmail <code>.mbox</code>, Calendar <code>.ics</code>), and local work folders.</p>
+        <div class="bcard-tag">Read-only · SHA-256 incremental</div>
+      </article>
+
+      <article class="bcard">
+        <div class="bcard-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+        </div>
+        <h3>Real Isolated Projects</h3>
+        <p>File any thread or document into a hard-walled Project with 1 click. Each Project carries its own standing instructions, isolated chat history, and strictly scoped archive search — zero cross-project memory bleed.</p>
+        <div class="bcard-tag">Server-enforced project walls</div>
+      </article>
+
+      <article class="bcard">
+        <div class="bcard-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        </div>
+        <h3>4-Lane OpenRouter ZDR + Ollama</h3>
+        <p>Automatic lane routing pairs deep archive synthesis, code engineering, and fast triage with the strongest Zero Data Retention model — plus full Bring-Your-Own-Key and auto-detected local Ollama support.</p>
+        <div class="bcard-tag">Permanent AI model attribution</div>
+      </article>
+
+      <article class="bcard">
+        <div class="bcard-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+        </div>
+        <h3>SeedCoder Local Repo Companion</h3>
+        <p>Download a single zero-install ZIP to let SeedReflections inspect, edit, and test real local repositories on your computer. Every file write and shell command pauses for your explicit Allow / Deny Permission Card.</p>
+        <div class="bcard-tag">MIT licensed · Zero local API keys</div>
+      </article>
+
+      <article class="bcard">
+        <div class="bcard-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+        </div>
+        <h3>Evidence-Backed Human Review</h3>
+        <p>Candidate ideas, decisions, and line-by-line document revisions remain proposals anchored to verbatim source quotes until you accept, defer, or reject them. AI never silently rewrites your memory.</p>
+        <div class="bcard-tag">Span-verified provenance</div>
+      </article>
+
+      <article class="bcard">
+        <div class="bcard-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/></svg>
+        </div>
+        <h3>Browser Clipper &amp; Portable Exports</h3>
+        <p>Capture 100% of any open ChatGPT, Claude, Gemini, DeepSeek, Perplexity, or Grok thread as clean Markdown in one click, and export any artifact or focused context package whenever you want.</p>
+        <div class="bcard-tag">Zero vendor lock-in</div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ── EVIDENCE & HUMAN AUTHORITY SPLIT ── -->
+<section class="section section--white">
+  <div class="container">
     <div class="split">
       <div>
-        <div class="eyebrow">Bring In Your Work</div>
-        <h2 class="section-h2">One archive for work that lives<br><span class="hl">across too many places.</span></h2>
-        <p class="section-p">Start with one conversation or years of exported history. SeedReflections normalizes supported exports, documents, pasted content, selected local AI-work folders, and authorized integration deliveries into one readable Library.</p>
-        <div style="margin-top:32px;display:flex;flex-direction:column;gap:12px">
-          <div style="display:flex;align-items:flex-start;gap:12px;font-size:14px;color:var(--text2)">
-            <span style="color:var(--green);font-size:16px;flex-shrink:0">✓</span>
-            Upload AI exports, JSON, PDFs, DOCX, spreadsheets, screenshots, and audio memos (.mp3, .wav, .m4a, .webm)
-          </div>
-          <div style="display:flex;align-items:flex-start;gap:12px;font-size:14px;color:var(--text2)">
-            <span style="color:var(--green);font-size:16px;flex-shrink:0">✓</span>
-            Record a Voice-to-Seed clip in the Workspace (via OpenAI or Gemini API) or paste any single thread
-          </div>
-          <div style="display:flex;align-items:flex-start;gap:12px;font-size:14px;color:var(--text2)">
-            <span style="color:var(--green);font-size:16px;flex-shrink:0">✓</span>
-            Sync authorized local Codex, Claude Code, and Cursor folders read-only via SeedBridge Anywhere
-          </div>
-          <div style="display:flex;align-items:flex-start;gap:12px;font-size:14px;color:var(--text2)">
-            <span style="color:var(--green);font-size:16px;flex-shrink:0">✓</span>
-            Connect external agents, scripts, or the SeedReflections CLI over scoped, revocable tokens and MCP
-          </div>
-        </div>
-        <div style="margin-top:32px">
-          <a href="/consumer" class="btn btn-green btn-sm">Open the Workspace →</a>
-        </div>
+        <span class="eyebrow">Governed Memory</span>
+        <h2 class="section-title">An AI answer is only trustworthy <em>when you can inspect its source.</em></h2>
+        <p class="section-desc">
+          Every recovered idea, full-archive synthesis, and local code edit keeps an auditable trail back to the exact conversation, document, or diff that produced it.
+        </p>
+        <ul class="check-list">
+          <li>
+            <span class="check-badge" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+            <span><strong>SQL-backed full-archive inventory:</strong> Count and analyze across hundreds or thousands of threads without silent 10-hit truncation.</span>
+          </li>
+          <li>
+            <span class="check-badge" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+            <span><strong>Permanent AI attribution:</strong> Every Workspace response records and displays the exact model, lane, and token cost — surviving every reload.</span>
+          </li>
+          <li>
+            <span class="check-badge" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+            <span><strong>Clean human titles &amp; A–Z Library:</strong> Noisy export filenames and system prompt prefixes are automatically cleaned into scannable titles.</span>
+          </li>
+        </ul>
+        <a href="auth.html?mode=signup" class="btn btn-primary btn-sm">Create Your Workspace →</a>
       </div>
-      <div class="demo-wrap">
-        <div class="demo-screen">
-          <div class="demo-bar">
-            <div class="demo-dot" style="background:#ff5f57"></div>
-            <div class="demo-dot" style="background:#febc2e"></div>
-            <div class="demo-dot" style="background:#28c840"></div>
-            <span class="demo-url">SeedReflections — Add or connect</span>
-          </div>
-          <div class="demo-body">
-            <div style="font-size:10px;color:var(--text3);letter-spacing:.06em;text-transform:uppercase;font-weight:600">Choose how this source enters your workspace</div>
-            <div class="conv-msg">
-              <div class="conv-role">UPLOAD, PASTE, OR VOICE</div>
-              <div class="conv-text">Import JSON, PDF, DOCX, XLSX, PNG/JPG/WebP screenshots, ZIP archives, or transcribe voice memos.</div>
-            </div>
-            <div style="font-size:10px;color:var(--text3);margin:-4px 0;text-align:center">or capture any open chat in 1 click</div>
-            <div style="background:rgba(57,208,216,.07);border:1px solid rgba(57,208,216,.24);border-radius:8px;padding:10px 12px">
-              <div style="font-size:10px;font-weight:700;color:var(--cyan);margin-bottom:4px">BROWSER CLIPPER v0.3 · 100% FULL THREAD</div>
-              <div style="font-size:11px;color:var(--text3)">Auto-scrolls lazy-loaded Gemini &amp; virtualized ChatGPT/Claude threads to capture lossless Markdown — Save directly, Copy Markdown, or Download .md.</div>
-            </div>
-            <div style="background:rgba(210,153,34,.07);border:1px solid rgba(210,153,34,.2);border-radius:8px;padding:10px 12px">
-              <div style="font-size:10px;font-weight:700;color:var(--amber);margin-bottom:4px">SEEDBRIDGE ANYWHERE</div>
-              <div style="font-size:11px;color:var(--text3)">Preview and authorize local Codex, Claude Code, or Cursor folders. Read-only, SHA-256 incremental sync, HTTPS only.</div>
-            </div>
-            <div style="font-size:11px;font-weight:700;color:var(--text);margin-bottom:-4px">Every path enters the same governed archive:</div>
-            <div class="seed-found">
-              
-              <div>
-                <div class="seed-title">Source preserved</div>
-                <div class="seed-desc">Platform, file, conversation, message, and import context stay traceable.</div>
-              </div>
-            </div>
-            <div class="seed-found">
-              
-              <div>
-                <div class="seed-title">Duplicates reconciled</div>
-                <div class="seed-desc">Updated and repeated imports do not silently multiply the same evidence.</div>
-              </div>
-            </div>
-            <div class="seed-found">
-              
-              <div>
-                <div class="seed-title">Ready for review</div>
-                <div class="seed-desc">Readable conversations and documents become available in the Library.</div>
-              </div>
-            </div>
-          </div>
+
+      <div class="receipt" aria-label="Sample Evidence Record">
+        <div class="receipt-head">
+          <div class="receipt-title"><span class="receipt-dot"></span> EVIDENCE &amp; ATTRIBUTION RECORD</div>
+          <span style="color:var(--text-3)">VERIFIED</span>
+        </div>
+        <div class="receipt-row"><span class="receipt-k">Project scope</span><span class="receipt-v green">SCIA Manufacturing (Isolated)</span></div>
+        <div class="receipt-row"><span class="receipt-k">Source thread</span><span class="receipt-v">Architecture Planning · Msg #18</span></div>
+        <div class="receipt-row"><span class="receipt-k">Origin platform</span><span class="receipt-v">Claude Code · SeedBridge v3.2</span></div>
+        <div class="receipt-row"><span class="receipt-k">Model &amp; lane</span><span class="receipt-v">Gemini 4 Neon · Deep Synthesis (ZDR)</span></div>
+        <div class="receipt-row"><span class="receipt-k">Human review</span><span class="receipt-v green">Accepted by workspace owner</span></div>
+        <div class="receipt-row"><span class="receipt-k">Local code gate</span><span class="receipt-v green">Permission Card approved</span></div>
+        <div class="receipt-foot">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span>Verbatim source passage preserved on demand</span>
         </div>
       </div>
     </div>
   </div>
 </section>
 
+<!-- ── 4-STEP WORKFLOW ── -->
+<section class="section" id="workflow">
+  <div class="container">
+    <div class="section-head section-head--center">
+      <span class="eyebrow">How It Works</span>
+      <h2 class="section-title">From scattered exports to <em>shipping real work</em> in four steps.</h2>
+      <p class="section-desc">Start in under two minutes with a single export, pasted chat, Browser Clipper capture, or SeedBridge auto-scan.</p>
+    </div>
 
-<!-- ── BROWSER CLIPPER DOWNLOAD SECTION ── -->
-<section class="section" id="browser-clipper" style="padding:72px 5%;background:radial-gradient(ellipse at 20% 20%,rgba(57,208,216,.08) 0%,transparent 55%);border-top:1px solid var(--border)">
-  <div class="section-inner">
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:32px;align-items:center">
+    <div class="steps-grid">
+      <div class="step-card">
+        <div class="step-num">01</div>
+        <h3>Ingest everything</h3>
+        <p>Drop in ChatGPT/Claude exports, Google Takeout ZIPs, PDFs, DOCX, screenshots, voice notes, or run SeedBridge v3.2 to auto-sync your local AI folders.</p>
+      </div>
+      <div class="step-card">
+        <div class="step-num">02</div>
+        <h3>Isolate by Project</h3>
+        <p>Group related threads and docs into hard-walled Projects with custom rules so every mission stays crisp, focused, and completely separated.</p>
+      </div>
+      <div class="step-card">
+        <div class="step-num">03</div>
+        <h3>Synthesize &amp; review</h3>
+        <p>Work across frontier ZDR models or local Ollama in Workspace, inspect verbatim source quotes, and promote reviewed drafts into versioned artifacts.</p>
+      </div>
+      <div class="step-card">
+        <div class="step-num">04</div>
+        <h3>Code &amp; ship locally</h3>
+        <p>Switch Runtime to SeedCoder to edit files and run tests directly inside your authorized local folder — approving every change via Permission Cards.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ── BROWSER CLIPPER SECTION ── -->
+<section class="section section--tinted" id="browser-clipper">
+  <div class="container">
+    <div class="split">
       <div>
-        <div class="eyebrow">SeedReflections Capture · v0.3</div>
-        <h2 class="section-h2">Capture 100% of any open AI thread — <span class="hl">clean Markdown, 1 click.</span></h2>
-        <p class="section-p" style="margin-top:14px">Waiting on a stalled data export? Install the MIT-licensed Chrome &amp; Edge clipper to capture your open <strong>ChatGPT, Claude, Gemini, DeepSeek, Perplexity, or Grok</strong> conversation as lossless Markdown — preserving fenced code blocks, tables, and exact turn order.</p>
-        <div style="display:flex;flex-direction:column;gap:10px;margin-top:20px;font-size:14px;color:var(--text2)">
-          <div><span style="color:var(--green);font-weight:700;margin-right:8px">✓</span><strong>100% full-thread sweep:</strong> climbs up lazy-loaded Gemini chats and sweeps virtualized threads top-to-bottom</div>
-          <div><span style="color:var(--green);font-weight:700;margin-right:8px">✓</span><strong>3 instant outputs:</strong> Save straight to SeedReflections, Copy Markdown, or Download <code>.md</code> locally</div>
-          <div><span style="color:var(--green);font-weight:700;margin-right:8px">✓</span><strong>Privacy &amp; ToS first:</strong> runs only when you click — zero background scripts, zero tracking, minimal permissions</div>
-        </div>
-        <div style="display:flex;flex-wrap:wrap;gap:12px;margin-top:28px">
-          <a href="/api/v2/extension/download" download="seedreflections-browser-clipper.zip" class="btn btn-green">↓ Download Browser Clipper (.zip)</a>
-          <a href="/consumer" class="btn btn-outline">Open Dashboard →</a>
+        <span class="eyebrow">SeedReflections Capture · v0.3</span>
+        <h2 class="section-title">Capture any open AI thread — <em>lossless Markdown, 1 click.</em></h2>
+        <p class="section-desc">
+          Don't wait on a slow platform export. Use the MIT-licensed Chrome &amp; Edge extension to capture ChatGPT, Claude, Gemini, DeepSeek, Perplexity, or Grok threads with intact fenced code blocks, tables, and exact turn order.
+        </p>
+        <ul class="check-list">
+          <li>
+            <span class="check-badge" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+            <span><strong>Full-thread sweep:</strong> Auto-scrolls lazy-loaded Gemini and virtualized ChatGPT/Claude threads top-to-bottom.</span>
+          </li>
+          <li>
+            <span class="check-badge" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+            <span><strong>Three instant outputs:</strong> Save straight to your SeedReflections Library, Copy Markdown, or Download <code>.md</code> locally.</span>
+          </li>
+          <li>
+            <span class="check-badge" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+            <span><strong>Minimal permissions:</strong> Runs strictly on click — zero background trackers and zero standing site access.</span>
+          </li>
+        </ul>
+        <div style="display:flex;gap:12px;flex-wrap:wrap">
+          <a href="/api/v2/extension/download" download="seedreflections-browser-clipper.zip" class="btn btn-primary btn-sm">Download Browser Clipper (.zip)</a>
+          <a href="/consumer" class="btn btn-secondary btn-sm">Open Dashboard →</a>
         </div>
       </div>
-      <div style="background:var(--bg-card);border:1.5px solid var(--border);border-radius:16px;padding:24px;box-shadow:0 16px 40px rgba(0,0,0,.35)">
-        <div style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--cyan);margin-bottom:14px">30-Second Install (Chrome / Edge / Brave)</div>
-        <ol style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:12px;font-size:13.5px;line-height:1.55;color:var(--text2)">
+
+      <div class="install-card">
+        <span class="eyebrow" style="margin-bottom:6px">30-Second Install (Chrome / Edge / Brave)</span>
+        <ol>
           <li>Click <strong>Download Browser Clipper (.zip)</strong> and unzip the folder on your computer.</li>
-          <li>Open <code>chrome://extensions</code> (or <code>edge://extensions</code>), turn on <strong>Developer mode</strong> (top right), click <strong>Load unpacked</strong>, and select the unzipped folder.</li>
-          <li>Pin <strong>SeedReflections Capture</strong> to your toolbar. To save straight into your Library, create a token in <strong>Dashboard → Tools → Browser Clipper</strong> (or use <strong>Copy Markdown</strong> / <strong>Download .md</strong> right away without pairing).</li>
+          <li>Open <code>chrome://extensions</code> (or <code>edge://extensions</code>), enable <strong>Developer mode</strong>, click <strong>Load unpacked</strong>, and select the unzipped folder.</li>
+          <li>Pin <strong>SeedReflections Capture</strong> to your toolbar. Copy or download Markdown immediately, or pair once in <strong>Dashboard → Tools → Browser Clipper</strong> to save straight into your Library.</li>
         </ol>
-        <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);font-size:12px;color:var(--text3)">
-          Direct Manifest V3 package · <code>activeTab</code>, <code>scripting</code>, <code>storage</code> only · No standing site access.
+        <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);font-size:12px;color:var(--text-3);font-family:var(--font-mono)">
+          Manifest V3 · activeTab, scripting, storage only · MIT licensed
         </div>
       </div>
     </div>
   </div>
 </section>
 
-
-<!-- ── FEATURE 4: CROSS-PLATFORM TRACKING ── -->
-<section class="section" style="background:var(--bg-card);border-top:1px solid var(--border);border-bottom:1px solid var(--border)">
-  <div class="section-inner">
-    <div style="text-align:center;margin-bottom:48px">
-      <div class="eyebrow">Library + Human Review</div>
-      <h2 class="section-h2">The system can identify possibilities.<br><span class="hl">You decide what becomes truth.</span></h2>
-      <p class="section-p" style="margin:12px auto 0;text-align:center">Read complete conversations, search across supported sources, inspect evidence, and decide which findings become durable project memory.</p>
+<!-- ── SECURITY & SOVEREIGNTY ── -->
+<section class="section section--white">
+  <div class="container">
+    <div class="section-head section-head--center">
+      <span class="eyebrow">Security &amp; Sovereignty</span>
+      <h2 class="section-title">Your archive stays <em>yours.</em></h2>
+      <p class="section-desc">Built from day one so founders, researchers, and engineers never have to trade data sovereignty for AI speed.</p>
     </div>
-    <div class="cards-grid">
-      <div class="fcard fcard-accent-green">
-        <div class="fcard-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--green)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></div>
-        <h3>Readable Library</h3>
-        <p>Raw exports become searchable conversations and source records without discarding where the material came from.</p>
+    <div class="trust-grid">
+      <div class="trust-item">
+        <strong>Zero Data Retention (ZDR)</strong>
+        <p>Managed OpenRouter requests enforce ZDR &amp; deny-data-collection routing headers upstream. Your prompts are never used for AI training.</p>
       </div>
-      <div class="fcard fcard-accent-blue">
-        <div class="fcard-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--green)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg></div>
-        <h3>Evidence-Linked Findings</h3>
-        <p>Candidate ideas, decisions, tasks, constraints, and drift remain linked to the original message or document evidence.</p>
+      <div class="trust-item">
+        <strong>Encrypted Credentials</strong>
+        <p>BYOK API keys are encrypted at rest with AES-GCM on hosted deployments (DPAPI locally) and never echoed in logs or URLs.</p>
       </div>
-      <div class="fcard fcard-accent-purple">
-        <div class="fcard-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--green)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg></div>
-        <h3>Human Review</h3>
-        <p>Accept, defer, reject, or inspect a finding. Machine interpretation never silently becomes user authority.</p>
+      <div class="trust-item">
+        <strong>Strict Tenant &amp; Project Walls</strong>
+        <p>Every query, job, companion token, and isolated project enforces server-side workspace ownership with fail-closed 401/404 boundaries.</p>
       </div>
-      <div class="fcard fcard-accent-amber">
-        <div class="fcard-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--green)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg></div>
-        <h3>Focused Continuity</h3>
-        <p>Build a focused context package or export a work artifact without moving the entire archive into another AI session.</p>
-      </div>
-    </div>
-    <div style="margin-top:40px;background:var(--bg-surface);border:1px solid var(--border);border-radius:14px;padding:24px">
-      <div style="font-size:12px;font-weight:700;color:var(--text3);letter-spacing:.06em;text-transform:uppercase;margin-bottom:16px">Library source coverage — based on what you actually imported</div>
-      <div style="display:flex;flex-direction:column;gap:10px">
-        <div class="platform-row">
-          <div class="platform-avatar" style="background:#ebf7f0;color:var(--green)" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
-          <div class="plat-info">
-            <div class="plat-name">ChatGPT</div>
-            <div class="plat-meta">Export imported · conversations and messages indexed</div>
-          </div>
-          <div class="plat-seeds">Source preserved</div>
-        </div>
-        <div class="platform-row">
-          <div class="platform-avatar" style="background:#ebf7f0;color:var(--green)" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15 9 22 12 15 15 12 22 9 15 2 12 9 9 12 2"/></svg></div>
-          <div class="plat-info">
-            <div class="plat-name">Claude</div>
-            <div class="plat-meta">Document and conversation evidence available</div>
-          </div>
-          <div class="plat-seeds">Reviewable</div>
-        </div>
-        <div class="platform-row">
-          <div class="platform-avatar" style="background:#ebf7f0;color:var(--green)" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c.5 5 4 8.5 9 9-5 .5-8.5 4-9 9-.5-5-4-8.5-9-9 5-.5 8.5-4 9-9z"/></svg></div>
-          <div class="plat-info">
-            <div class="plat-name">Gemini</div>
-            <div class="plat-meta">Represented only when this workspace contains Gemini material</div>
-          </div>
-          <div class="plat-seeds">Dynamic coverage</div>
-        </div>
-      </div>
-      <div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between">
-        <div style="font-size:13px;color:var(--text3)">Overview reports <strong style="color:var(--text)">the sources actually present</strong> in your workspace.</div>
-        <a href="/consumer" class="btn btn-green btn-sm">Explore the Library</a>
-      </div>
-    </div>
-</section>
-
-<!-- ── FEATURE 5: PROVENANCE ── -->
-<section class="section" style="background:var(--bg)">
-  <div class="section-inner">
-    <div class="split">
-      <div>
-        <div class="eyebrow">Evidence + User Control</div>
-        <h2 class="section-h2">An interpretation is only useful<br><span class="hl">when you can inspect its source.</span></h2>
-        <p class="section-p">SeedReflections preserves the evidence behind its findings. You can inspect the original conversation or document, review how a finding was interpreted, and decide whether it belongs in your project memory.</p>
-        
-        <div style="margin-top:32px;display:flex;flex-direction:column;gap:12px">
-          <div style="display:flex;align-items:flex-start;gap:12px;font-size:14px;color:var(--text2)">
-            <span style="color:var(--green);font-size:16px;flex-shrink:0">✓</span>
-            Server-side span checks verify that every candidate quote exists verbatim in its source message before storage.
-          </div>
-          <div style="display:flex;align-items:flex-start;gap:12px;font-size:14px;color:var(--text2)">
-            <span style="color:var(--green);font-size:16px;flex-shrink:0">✓</span>
-            SeedReflections Agent Profiles govern optional local OpenCode companions over scoped read-only MCP with explicit Allow/Deny approval cards.
-          </div>
-          <div style="display:flex;align-items:flex-start;gap:12px;font-size:14px;color:var(--text2)">
-            <span style="color:var(--green);font-size:16px;flex-shrink:0">✓</span>
-            Bring your own OpenAI, Anthropic, Gemini, or local Ollama model — keys stay encrypted (DPAPI locally, AES-GCM hosted) with spend caps and a kill switch.
-          </div>
-        </div>
-
-        <div style="margin-top:24px;padding:16px;background:var(--bg-surface);border:1px solid var(--border);border-radius:10px;font-size:13px;color:var(--text2)">
-          <div style="font-weight:700;color:var(--text);margin-bottom:8px">What this means for you:</div>
-          <div style="display:flex;gap:16px;flex-wrap:wrap">
-            <span style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">✓</span> Human review</span>
-            <span style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">✓</span> Evidence lineage</span>
-            <span style="display:flex;align-items:center;gap:6px"><span style="color:var(--green)">✓</span> Verified backup and restore</span>
-          </div>
-        </div>
-      </div>
-      
-      <div style="display:flex;flex-direction:column;gap:24px;justify-content:center">
-         <div class="sig-receipt-card">
-           <div class="sig-receipt-header">
-             <div class="sig-receipt-title">
-               <span class="sig-receipt-dot"></span>
-               EVIDENCE RECORD
-             </div>
-             <div style="color:var(--text3);font-size:10px;">REVIEWABLE</div>
-           </div>
-           
-           <div class="sig-receipt-row">
-             <span class="sig-receipt-label">Finding</span>
-             <span class="sig-receipt-val" style="color:var(--purple);font-weight:700;">Provider-neutral archive</span>
-           </div>
-           <div class="sig-receipt-row">
-             <span class="sig-receipt-label">Source</span>
-             <span class="sig-receipt-val" style="color:var(--text);font-weight:600;">Architecture planning</span>
-           </div>
-           <div class="sig-receipt-row">
-             <span class="sig-receipt-label">Location</span>
-             <span class="sig-receipt-val">Claude · message 18</span>
-           </div>
-           <div class="sig-receipt-row">
-             <span class="sig-receipt-label">Review</span>
-             <span class="sig-receipt-val" style="color:var(--green)">Accepted by workspace owner</span>
-           </div>
-           <div class="sig-receipt-row">
-             <span class="sig-receipt-label">Source digest</span>
-             <span class="sig-receipt-val" style="color:var(--green)">Verified on import</span>
-           </div>
-           <div class="sig-receipt-row">
-             <span class="sig-receipt-label">Project link</span>
-             <span class="sig-receipt-val">Archive architecture</span>
-           </div>
-           
-           <div class="sig-receipt-footer">
-             <span>Source evidence remains available on demand</span>
-           </div>
-         </div>
-         
-         <div style="text-align:center;padding:10px 20px;">
-           <div style="font-size:16px;font-weight:800;color:var(--green);line-height:1.4">
-             Explicit ideas are flagged for review.<br>
-             <span style="color:var(--text);font-size:14px;font-weight:600;">You decide what becomes durable project memory.</span>
-           </div>
-         </div>
+      <div class="trust-item">
+        <strong>Full Export &amp; Instant Delete</strong>
+        <p>Export your work in clean Markdown or structured archives anytime, or permanently erase your entire account and workspace in one action.</p>
       </div>
     </div>
   </div>
 </section>
 
-<!-- ── HOW IT WORKS ── -->
-<section class="section">
-  <div class="section-inner" style="text-align:center">
-    <div class="eyebrow">How It Works</div>
-    <h2 class="section-h2">Three surfaces. <span class="hl">One continuous way of working.</span></h2>
-    <div class="how-steps">
-      <div class="how-step">
-        <div class="how-num">1</div>
-        <h3>Workspace</h3>
-        <p>Stream multi-provider AI sessions with @-cited sources, pasted screenshots, voice notes, line-by-line diff proposals, or drive the same workspace from the CLI.</p>
+<!-- ── PRICING ── -->
+<section class="section" id="pricing">
+  <div class="container">
+    <div class="section-head section-head--center">
+      <span class="eyebrow">Simple Pricing</span>
+      <h2 class="section-title">Start free with your real archive. <em>Scale when you're ready.</em></h2>
+      <p class="section-desc">Replace multiple $20–$200/mo rate-limited AI accounts with one clean headquarters. Bring your own keys or local Ollama on any tier.</p>
+    </div>
+
+    <div class="pricing-grid">
+      <div class="pcard">
+        <div class="pcard-label">Free</div>
+        <div class="pcard-price">$0</div>
+        <div class="pcard-tagline">Bring in your scattered AI history and organize your first Isolated Projects.</div>
+        <ul class="pcard-features">
+          <li>Workspace, Library, Review &amp; Overview</li>
+          <li>SeedBridge v3.2 &amp; Browser Clipper v0.3</li>
+          <li>Isolated Projects &amp; custom instructions</li>
+          <li>BYOK API keys &amp; local Ollama support</li>
+          <li>50 reflections / month · 20 confirmed seeds</li>
+        </ul>
+        <a href="auth.html?mode=signup&plan=free" class="pcard-btn">Create free account →</a>
       </div>
-      <div class="how-step">
-        <div class="how-num">2</div>
-        <h3>Library</h3>
-        <p>Read and search normalized conversations, documents, and voice memos; review candidate ideas and decisions; inspect verbatim source evidence.</p>
+
+      <div class="pcard featured">
+        <div class="pcard-badge">Most Popular</div>
+        <div class="pcard-label">Pro</div>
+        <div class="pcard-price">$19<sub>/mo</sub></div>
+        <div class="pcard-tagline">Your full daily AI headquarters with managed 4-Lane ZDR routing and SeedCoder.</div>
+        <ul class="pcard-features">
+          <li>Everything in Free</li>
+          <li>Managed 4-Lane OpenRouter ZDR models</li>
+          <li>250 reflections / month · unlimited seeds</li>
+          <li>Unlimited Isolated Projects &amp; versioned artifacts</li>
+          <li>SeedCoder Local Repo Companion (MIT)</li>
+          <li>Focused context packages &amp; Markdown export</li>
+        </ul>
+        <span class="pcard-btn" id="pro-checkout" aria-disabled="true">Paid checkout coming soon</span>
       </div>
-      <div class="how-step">
-        <div class="how-num">3</div>
-        <h3>Overview</h3>
-        <p>Track archive coverage, represented platforms, SeedBridge sync health, AI spend governance, and verified backup/restore status.</p>
+
+      <div class="pcard">
+        <div class="pcard-label">Master</div>
+        <div class="pcard-price">$49<sub>/mo</sub></div>
+        <div class="pcard-tagline">Built for founders and heavy builders replacing multiple flagship AI subscriptions.</div>
+        <ul class="pcard-features">
+          <li>Everything in Pro</li>
+          <li>Unlimited reflections &amp; confirmed seeds</li>
+          <li>Priority frontier coding &amp; deep synthesis lanes</li>
+          <li>Full MCP, CLI &amp; multi-repo SeedCoder workflows</li>
+          <li>Subject to fair-use infrastructure safeguards</li>
+        </ul>
+        <span class="pcard-btn" id="master-checkout" aria-disabled="true">Paid checkout coming soon</span>
       </div>
     </div>
-    <div style="margin-top:48px">
-      <a href="/consumer" class="btn btn-green">Open the Workspace</a>
+    <p class="pricing-note" id="pricing-availability">Paid checkout is not enabled on this deployment yet. Start free right now and bring your own key, local Ollama, or included workspace access.</p>
+  </div>
+</section>
+
+<!-- ── CLOSING CTA ── -->
+<section class="section" style="padding-top:0">
+  <div class="container">
+    <div class="closing-cta">
+      <h2>Stop starting over every time you switch AIs.</h2>
+      <p>Bring your history, isolate your projects, route across the best ZDR models, and code locally with full control.</p>
+      <div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap">
+        <a href="auth.html?mode=signup" class="btn btn-primary">Create Your Free Account →</a>
+        <a href="auth.html?mode=login" class="btn btn-secondary">Sign In</a>
+      </div>
     </div>
   </div>
 </section>
 
-
-
-<!-- ── SOCIAL PROOF ── -->
-<section class="social-section">
-  <div class="section-inner" style="text-align:center">
-    <div class="eyebrow">Continue the Work</div>
-    <h2 class="section-h2" style="margin-bottom:0">Recovery is only valuable when it becomes <span class="hl">usable work.</span></h2>
-    <div class="testimonials">
-      <div class="tcard">
-        <div class="tcard-quote">Create a plan, brief, report, task set, or note from selected sources — AI edits arrive as line-by-line diff proposals until you approve.</div>
-        <div class="tcard-author">
-          <div class="tcard-avatar">▤</div>
-          <div><div class="tcard-name">Durable artifacts</div><div class="tcard-meta">Draft · active · complete · archived · versioned</div></div>
-        </div>
-      </div>
-      <div class="tcard">
-        <div class="tcard-quote">Link artifacts to conversations, ideas, and projects so the work retains the context that produced it.</div>
-        <div class="tcard-author">
-          <div class="tcard-avatar">↔</div>
-          <div><div class="tcard-name">Connected context</div><div class="tcard-meta">Evidence available without cluttering the work surface</div></div>
-        </div>
-      </div>
-      <div class="tcard">
-        <div class="tcard-quote">Export Markdown or build a focused context package for another AI session without handing over your entire archive.</div>
-        <div class="tcard-author">
-          <div class="tcard-avatar">⇧</div>
-          <div><div class="tcard-name">Portable continuity</div><div class="tcard-meta">Take only the context the next session needs</div></div>
-        </div>
-      </div>
-    </div>
-    <div style="text-align:center;margin-top:18px"><a href="/consumer" class="btn btn-green btn-sm">Continue in the Workspace →</a></div>
-  </div>
-</section>
-
-<!-- ── CONSUMER PRICING ── -->
-<section class="pricing-section" id="pricing">
-  <div class="eyebrow">Pricing</div>
-  <h2 class="section-h2" style="letter-spacing:-1.5px">Start with the archive you have. Scale as it grows.</h2>
-  <p style="font-size:16px;color:var(--text3);max-width:620px;margin:12px auto 0">The current plans differ by confirmed-seed capacity and monthly reflections. Storage, upload, compute, and deployment safeguards still apply.</p>
-  <div class="pricing-grid">
-    <!-- Free -->
-    <div class="pcard">
-      <div class="pcard-label">Free Plan</div>
-      <div class="pcard-price">$0</div>
-      <div class="pcard-tagline">Explore the real Workspace and begin organizing your AI history.</div>
-      <ul class="pcard-features">
-        <li>50 reflections / month</li>
-        <li>20 seeds capacity</li>
-        <li>Workspace, Library, and Overview</li>
-        <li>Upload and paste supported sources</li>
-        <li>Prompt tools and focused handoffs</li>
-        <li class="dim">Unlimited seeds</li>
-        <li class="dim">More than 50 monthly reflections</li>
-      </ul>
-      <a href="auth.html?mode=signup&plan=free" class="pcard-btn">Create free account →</a>
-    </div>
-    <!-- Pro Tier — featured -->
-    <div class="pcard featured">
-      <div class="pcard-popular">Higher capacity</div>
-      <div class="pcard-label">Pro Tier</div>
-      <div class="pcard-price">$9<sub>/mo</sub></div>
-      <div class="pcard-tagline">More room to build durable project memory.</div>
-      <ul class="pcard-features">
-        <li>Everything in Free</li>
-        <li>250 reflections / month</li>
-        <li>Unlimited seeds</li>
-        <li>Workspace artifacts and version history</li>
-        <li>Evidence-linked Library</li>
-        <li>Dynamic source coverage</li>
-        <li>Focused context and Markdown export</li>
-      </ul>
-      <span class="pcard-btn" id="pro-checkout" aria-disabled="true">Paid checkout coming soon</span>
-    </div>
-    <!-- Master Tier -->
-    <div class="pcard">
-      <div class="pcard-label">Master Tier</div>
-      <div class="pcard-price">$20<sub>/mo</sub></div>
-      <div class="pcard-tagline">The highest current application quota for sustained use.</div>
-      <ul class="pcard-features">
-        <li>Everything in Pro</li>
-        <li>Unlimited reflections</li>
-        <li>Unlimited confirmed seeds</li>
-        <li>Workspace, Library, and Overview</li>
-        <li>Artifacts, evidence, and focused exports</li>
-        <li>Subject to infrastructure and safety limits</li>
-      </ul>
-      <span class="pcard-btn" id="master-checkout" aria-disabled="true">Paid checkout coming soon</span>
-    </div>
-  </div>
-  <p class="pricing-note" id="pricing-availability">Paid checkout is not available on this deployment yet. Start with Free. Team collaboration and integrations depend on deployment configuration.</p>
-</section>
-
-
-<!-- ── FOOTER ── -->
 </main>
+
 <footer>
-  <div class="footer-grid">
-    <div class="footer-brand">
-      <div style="font-weight:900;font-size:18px;letter-spacing:-.5px;color:var(--green)">Seed<em style="color:var(--text);font-style:normal">Reflections</em></div>
-      <p>Seed-Class Intelligence Architecture. Never lose another idea in an AI conversation.</p>
-    </div>
-    <div>
-      <div class="footer-col-title">Recovery</div>
-      <div class="footer-links">
-        <a href="index.html">Conversation Recovery</a>
-        <a href="/consumer">Universal Snippets</a>
-        <a href="/consumer">Import AI Export</a>
-        <a href="/consumer">My Dashboard</a>
-        <a href="comparison.html">Product Comparison</a>
+  <div class="container">
+    <div class="footer-grid">
+      <div class="footer-brand">
+        <a href="index.html" class="nav-brand" style="display:inline-flex;align-items:center;gap:9px;font-family:var(--font-display);font-weight:700;font-size:16.5px;color:var(--text);letter-spacing:-0.03em;text-decoration:none">
+          <span class="nav-brand-mark" style="width:26px;height:26px;border-radius:7px;background:var(--green);color:#fff;display:inline-flex;align-items:center;justify-content:center" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22V12"/><path d="M12 12C12 7 7 4 3 5c0 5 3 9 9 7Z"/><path d="M12 12c0-5 5-8 9-7 0 5-3 9-9 7Z"/></svg>
+          </span>
+          <span>Seed<em style="color:var(--green);font-style:normal">Reflections</em></span>
+        </a>
+        <p>Seed-Class Intelligence Architecture. Your sovereign AI workspace for isolated projects, verified evidence, and local repo engineering.</p>
+      </div>
+      <div>
+        <div class="footer-col-title">Product</div>
+        <div class="footer-links">
+          <a href="/consumer">Workspace Dashboard</a>
+          <a href="#browser-clipper">Browser Clipper</a>
+          <a href="prompts.html">Prompt Engine</a>
+          <a href="comparison.html">Product Comparison</a>
+        </div>
+      </div>
+      <div>
+        <div class="footer-col-title">Account</div>
+        <div class="footer-links">
+          <a href="auth.html?mode=signup">Create Free Account</a>
+          <a href="auth.html?mode=login">Sign In</a>
+          <a href="auth.html?mode=admin">Admin Portal</a>
+        </div>
+      </div>
+      <div>
+        <div class="footer-col-title">Trust &amp; Code</div>
+        <div class="footer-links">
+          <a href="privacy.html">Privacy Policy</a>
+          <a href="terms.html">Terms of Use</a>
+          <a href="https://github.com/SeedClassIntelligence/seedreflections">GitHub (Open Source)</a>
+        </div>
       </div>
     </div>
-    <div>
-      <div class="footer-col-title">Platform</div>
-      <div class="footer-links">
-        <a href="auth.html?mode=signup">Sign Up Free</a>
-        <a href="auth.html?mode=login">Log In</a>
-        <a href="auth.html?mode=admin">Admin Portal</a>
+    <div class="footer-bottom">
+      <div>© 2026 SeedReflections — Seed-Class Intelligence Architecture</div>
+      <div class="footer-bottom-links">
+        <a href="privacy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
+        <a href="comparison.html">Compare</a>
       </div>
-    </div>
-    <div>
-      <div class="footer-col-title">Company</div>
-      <div class="footer-links">
-        <a href="https://github.com/SeedClassIntelligence/seedreflections">GitHub</a>
-      </div>
-    </div>
-  </div>
-  <div class="footer-bottom">
-    <div>© 2026 Seed Reflections — Seed-Class Intelligence Architecture</div>
-    <div style="display:flex;gap:16px">
-      <a href="privacy.html">Privacy</a>
-      <a href="terms.html">Terms</a>
-      <a href="https://github.com/SeedClassIntelligence/seedreflections">Open Source</a>
     </div>
   </div>
 </footer>
 
 <script src="js/platform.js"></script>
 <script>
-// Auth-reactive nav
+// Interactive Hero Stage switcher
+window.showStage = function(key, btn) {
+  document.querySelectorAll('.stage-panel').forEach(function(p) {
+    p.classList.toggle('active', p.id === 'stage-' + key);
+  });
+  document.querySelectorAll('.stage-tab').forEach(function(t) {
+    var on = t === btn;
+    t.classList.toggle('active', on);
+    t.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+};
+
+// Auth-reactive header
 (function() {
-  const el = document.getElementById('nav-auth');
-  if (SeedReflectionsPlatform.isLoggedIn()) {
-    el.innerHTML = `
-      <a href="/consumer" class="signin" style="margin-right:8px;">Dashboard</a>
-      <button class="btn-nav-cta" onclick="SeedReflectionsPlatform.logout(); location.reload();" style="background:transparent;border:1px solid var(--border-light);color:var(--text3);">Log out</button>`;
+  var el = document.getElementById('nav-auth');
+  if (el && window.SeedReflectionsPlatform && SeedReflectionsPlatform.isLoggedIn()) {
+    el.innerHTML =
+      '<a href="/consumer" class="signup">Open Workspace</a>' +
+      '<a href="#" class="signin" onclick="SeedReflectionsPlatform.logout(); location.reload(); return false;">Log out</a>';
   }
 })();
 
-// A paid signup link appears only when this deployment advertises billing.
-SeedReflectionsPlatform.billingCheckoutReady()
-  .then(ready => {
-    if (!ready) return;
-    for (const plan of ['pro', 'master']) {
-      const placeholder = document.getElementById(plan + '-checkout');
-      const link = document.createElement('a');
-      link.href = 'auth.html?mode=signup&plan=' + plan;
-      link.className = 'pcard-btn' + (plan === 'pro' ? ' primary' : '');
-      link.textContent = 'Get ' + (plan === 'pro' ? 'Pro' : 'Master') + ' Tier →';
-      placeholder.replaceWith(link);
-    }
-    document.getElementById('pricing-availability').textContent = 'Paid checkout is enabled on this deployment. Team collaboration and integrations depend on deployment configuration.';
-  })
-  .catch(() => {});
-
-// Snippet select
-function selectSnippet(card) {
-  document.querySelectorAll('.snippet-card').forEach(c => c.classList.remove('active'));
-  card.classList.add('active');
+// Paid signup buttons activate automatically once Stripe billing is enabled on this deployment
+if (window.SeedReflectionsPlatform && SeedReflectionsPlatform.billingCheckoutReady) {
+  SeedReflectionsPlatform.billingCheckoutReady()
+    .then(function(ready) {
+      if (!ready) return;
+      ['pro', 'master'].forEach(function(plan) {
+        var placeholder = document.getElementById(plan + '-checkout');
+        if (!placeholder) return;
+        var link = document.createElement('a');
+        link.href = 'auth.html?mode=signup&plan=' + plan;
+        link.className = 'pcard-btn' + (plan === 'pro' ? ' primary' : '');
+        link.textContent = 'Start ' + (plan === 'pro' ? 'Pro' : 'Master') + ' →';
+        placeholder.replaceWith(link);
+      });
+      var note = document.getElementById('pricing-availability');
+      if (note) note.textContent = 'Paid checkout is live on this deployment. Manage or cancel anytime from Settings.';
+    })
+    .catch(function() {});
 }
-
-// Snippets handled in Prompt Engine
-const SNIPPET_PREVIEWS = [
-  `SEED PLANT — SCIA v4.0\n\nMy intent for this conversation:\n[YOUR GOAL HERE]\n\nKey constraints: [any limits]\nSuccess looks like: [what done means]\n\nPlease confirm you've received this seed and repeat it back before we begin.`,
-  `SEED RECOVERY — SCIA v4.0\n\nReview this conversation and identify:\n1. Every idea I mentioned but didn't complete\n2. Every project I started but abandoned\n3. Every question I raised but never answered\n\nFor each, give me: what it was, why it matters, and the single next action to pick it up.`,
-  `COHERENCE CHECK — SCIA v4.0\n\nOriginal goal: [paste your opening message]\n\nAre we still working toward that goal?\nWhat have we drifted from?\nWhat should we do next to get back on track?`,
-  `SESSION HANDOFF — SCIA v4.0\n\nGenerate a handoff summary I can paste into a new conversation:\n1. My original goal\n2. What we accomplished\n3. What's still unfinished\n4. The exact next step\n5. Any important context a new session needs`,
-  `PRIORITY RECOVERY — SCIA v4.0\n\nFrom this conversation, list every abandoned idea.\nScore each on:\n- Impact (1-10): how much does completing this matter?\n- Effort (1-10): how hard is it?\n- Urgency (high/medium/low)\n\nSort by Impact/Effort ratio. Tell me what to do first.`,
-  `PROVENANCE STAMP REQUEST — SCIA v4.0\n\nPlease end your response with a Provenance Stamp block:\n\n[SEED-SIG]\nContent-Hash: {first 8 chars of SHA-256 of response}\nIntent-Preserved: {yes/partial/no}\nDrift-Score: {0-100, where 0 = perfect alignment}\nNext-Seed: {the logical next question or action}\n[/SEED-SIG]`,
-  `PROJECT BOOTSTRAP — SCIA v4.0\n\nIdea: [YOUR IDEA]\n\nHelp me structure this as an Seed Reflections project:\n1. Core intent (one sentence)\n2. Top 5 seeds (specific, actionable tasks)\n3. Dependencies between seeds\n4. What to build first and why\n5. Success criteria for the whole project`,
-];
-
-function copySnippet(num) {
-  const text = SNIPPET_PREVIEWS[num - 1];
-  navigator.clipboard.writeText(text).then(() => {
-    const btns = document.querySelectorAll('.snip-copy');
-    // find the nth button
-    let count = 0;
-    for (const btn of document.querySelectorAll('.snip-copy')) {
-      count++;
-      if (count === num) {
-        const orig = btn.textContent;
-        btn.textContent = 'Copied';
-        btn.style.background = 'rgba(22,121,75,.18)';
-        btn.style.borderColor = 'rgba(63,185,80,.4)';
-        btn.style.color = 'var(--green)';
-        setTimeout(() => {
-          btn.textContent = orig;
-          btn.style.background = '';
-          btn.style.borderColor = '';
-          btn.style.color = '';
-        }, 1800);
-        break;
-      }
-    }
-  });
-}
-
-
 </script>
-<!-- PWA install restricted to Developer + Enterprise -->
-
-
-</body></html>
+<script src="assets/a11y.js"></script>
+</body>
+</html>

@@ -3,243 +3,592 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Sign In — Seed Reflections</title>
+  <title>Sign In — SeedReflections</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/shell.css">
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
-    *{margin:0;padding:0;box-sizing:border-box}
-    :root{
-      --bg:#fbfcfd;--bg-card:#ffffff;--bg-surface:#f4f5f9;
-      --border:#e4e6ef;--border-light:#cdd1e0;
-      --text:#171d1b;--text2:#4a5551;--text3:#68736f;
-      --blue:#16794b;--cyan:#0f6b46;--green:#16794b;--red:#c23030;--success:#16794b;
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+    :root {
+      --bg: #fbfcfd;
+      --bg-card: #ffffff;
+      --bg-surface: #f4f6f8;
+      --border: #e4e6ef;
+      --border-light: #cdd2df;
+      --text: #121916;
+      --text2: #475550;
+      --text3: #6b7974;
+      --blue: #16794b;
+      --cyan: #0f6b46;
+      --green: #16794b;
+      --green-hover: #11623c;
+      --green-soft: #ebf7f0;
+      --green-line: rgba(22, 121, 75, 0.22);
+      --red: #c23030;
+      --success: #16794b;
+      --font-display: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
     }
-    body{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:var(--bg);color:var(--text);
-         min-height:100vh;display:flex;flex-direction:column}
-    ::selection{background:rgba(22,121,75,.16);color:var(--text)}
-    a{color:var(--blue);text-decoration:none}
-    a:hover{text-decoration:underline}
 
-    nav{padding:0 5%;height:56px;display:flex;align-items:center;justify-content:space-between;
-        border-bottom:1px solid var(--border)}
-    .nav-logo{font-weight:700;font-size:17px;letter-spacing:-.025em;display:inline-flex;align-items:center;color:var(--green)}
-    .nav-logo span{color:inherit}
+    body {
+      font-family: var(--font-body);
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      -webkit-font-smoothing: antialiased;
+    }
+    ::selection { background: rgba(22, 121, 75, 0.16); color: var(--text); }
+    a { color: var(--green); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    :focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 
-    .auth-wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:44px 16px}
-    .auth-card{width:100%;max-width:430px;background:var(--bg-card);border:1px solid var(--border);
-               border-radius:16px;padding:38px 36px;box-shadow:0 4px 20px rgba(23,29,27,.05)}
-    .auth-logo{text-align:center;font-size:26px;font-weight:700;letter-spacing:-.03em;margin-bottom:6px;color:var(--green);margin-top:0}
-    .auth-logo span{color:var(--text)}
-    .auth-tagline{text-align:center;color:var(--text3);font-size:14px;margin-bottom:28px}
-    .tab-row{display:flex;gap:4px;background:var(--bg-surface);border:1px solid var(--border);border-radius:10px;padding:4px;margin-bottom:26px}
-    .tab-btn{flex:1;background:transparent;border:none;padding:9px 0;font-size:13.5px;font-weight:500;
-             color:var(--text2);cursor:pointer;border-radius:7px;
-             transition:color .15s,background .15s,box-shadow .15s;font-family:inherit}
-    .tab-btn:hover{color:var(--text)}
-    .tab-btn.active{color:var(--text);background:var(--bg-card);font-weight:600;box-shadow:0 1px 3px rgba(23,29,27,.08)}
+    /* ── SPLIT AUTH LAYOUT ── */
+    .auth-shell {
+      flex: 1;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.02fr);
+      min-height: calc(100vh - 64px);
+    }
+    @media (max-width: 960px) {
+      .auth-shell { grid-template-columns: 1fr; }
+      .auth-showcase { display: none; }
+    }
 
-    .field{margin-bottom:18px}
-    .field label{display:block;font-size:13px;font-weight:500;color:var(--text2);margin-bottom:6px}
-    .field input{width:100%;background:var(--bg-card);border:1px solid var(--border-light);
-                 border-radius:9px;padding:11px 14px;font-size:14px;color:var(--text);
-                 font-family:inherit;outline:none;transition:border-color .15s,box-shadow .15s}
-    .field input:focus{border-color:var(--green);box-shadow:0 0 0 3px rgba(22,121,75,.12)}
-    .field input.error-field{border-color:var(--red)}
+    .auth-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 44px 24px 56px;
+      background: var(--bg);
+    }
 
-    .btn-submit{width:100%;padding:12px 18px;border:none;border-radius:999px;
-                background:var(--green);color:#ffffff;font-size:14.5px;font-weight:600;
-                cursor:pointer;font-family:inherit;transition:background .15s;margin-top:4px}
-    .btn-submit:hover:not(:disabled){background:#11623c}
-    .btn-submit:disabled{opacity:.6;cursor:not-allowed}
+    .auth-card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 36px 34px 32px;
+      box-shadow: 0 1px 2px rgba(18, 25, 22, 0.04), 0 18px 40px -18px rgba(18, 25, 22, 0.09);
+    }
+    @media (max-width: 480px) {
+      .auth-card { padding: 28px 20px; border-radius: 14px; }
+    }
 
-    .error-msg{background:#fef2f2;border:1px solid #f7c4c4;
-               color:var(--red);padding:10px 14px;border-radius:9px;font-size:13px;
-               margin-bottom:16px;display:none}
-    .success-msg{background:#ecfdf3;border:1px solid #bbe5cd;
-                 color:var(--success);padding:10px 14px;border-radius:9px;font-size:13px;
-                 margin-bottom:16px;display:none}
-    .divider{text-align:center;font-size:12px;color:var(--text3);margin:20px 0}
-    .footer-link{text-align:center;font-size:13px;color:var(--text3);margin-top:20px}
-    .pw-hint{font-size:11.5px;color:var(--text3);margin-top:5px}
+    .auth-head { margin-bottom: 24px; }
+    .auth-logo {
+      font-family: var(--font-display);
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: -0.035em;
+      color: var(--text);
+      margin-bottom: 6px;
+      line-height: 1.15;
+    }
+    .auth-logo span { color: var(--green); }
+    .auth-tagline { color: var(--text3); font-size: 14px; line-height: 1.5; }
 
-    .plan-badge{display:inline-block;background:#ebf7f0;border:1px solid rgba(22,121,75,.22);
-                color:var(--blue);padding:3px 10px;border-radius:999px;font-size:11px;font-weight:600;
-                margin-left:8px;vertical-align:middle}
+    /* Segmented Tabs (Log in / Create account; Admin is tucked cleanly but reachable via ?mode=admin or subtle footer link) */
+    .tab-row {
+      display: flex;
+      gap: 4px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 4px;
+      margin-bottom: 24px;
+    }
+    .tab-btn {
+      flex: 1;
+      background: transparent;
+      border: none;
+      padding: 9px 10px;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--text2);
+      cursor: pointer;
+      border-radius: 8px;
+      transition: color 0.15s, background 0.15s, box-shadow 0.15s;
+      font-family: inherit;
+    }
+    .tab-btn:hover { color: var(--text); }
+    .tab-btn.active {
+      color: var(--text);
+      background: var(--bg-card);
+      font-weight: 600;
+      box-shadow: 0 1px 3px rgba(18, 25, 22, 0.08);
+    }
+    .tab-btn.admin-tab-hidden { display: none; }
 
-    .forgot-link{font-size:12px;color:var(--text3)}
-    .label-row{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px}
-    .label-row label{margin-bottom:0}
-    .forgot-link:hover{color:var(--blue)}
+    .field { margin-bottom: 16px; }
+    .field label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text2);
+      margin-bottom: 6px;
+    }
+    .input-wrap { position: relative; }
+    .field input {
+      width: 100%;
+      background: var(--bg-card);
+      border: 1px solid var(--border-light);
+      border-radius: 10px;
+      padding: 11px 14px;
+      font-size: 14px;
+      color: var(--text);
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .input-wrap input { padding-right: 44px; }
+    .field input:focus {
+      border-color: var(--green);
+      box-shadow: 0 0 0 3px rgba(22, 121, 75, 0.12);
+    }
+    .field input.error-field { border-color: var(--red); }
 
-    .plan-select{margin-bottom:24px;background:var(--bg-surface);border:1px solid var(--border);
-                 border-radius:12px;padding:16px;display:none}
-    .plan-select.show{display:block}
-    .plan-select-title{font-size:11.5px;color:var(--text3);font-weight:600;letter-spacing:.05em;
-                       text-transform:uppercase;margin-bottom:12px}
-    .plan-opt{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:9px;cursor:pointer;
-              border:1px solid var(--border);background:var(--bg-card);margin-bottom:8px;
-              transition:border-color .15s,background .15s}
-    .plan-opt:last-child{margin-bottom:0}
-    .plan-opt.selected,.plan-opt:hover{border-color:var(--green)}
-    .plan-opt.selected{background:#ebf7f0}
-    .plan-opt-radio{width:15px;height:15px;border-radius:50%;border:2px solid var(--border-light);
-                    flex-shrink:0;display:flex;align-items:center;justify-content:center}
-    .plan-opt.selected .plan-opt-radio{border-color:var(--green);background:var(--green)}
-    .plan-opt.selected .plan-opt-radio::after{content:'';width:5px;height:5px;border-radius:50%;background:#ffffff}
-    .plan-opt-info h4{font-size:13px;font-weight:600;color:var(--text);margin-bottom:1px}
-    .plan-opt-info p{font-size:11.5px;color:var(--text3)}
-    .plan-opt-price{margin-left:auto;font-size:13px;font-weight:600;color:var(--green);font-variant-numeric:tabular-nums}
+    .pw-toggle {
+      position: absolute;
+      right: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      border: none;
+      background: transparent;
+      color: var(--text3);
+      cursor: pointer;
+      padding: 4px 6px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .pw-toggle:hover { color: var(--text); background: var(--bg-surface); }
+
+    .pw-meter {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 7px;
+      font-size: 11.5px;
+      color: var(--text3);
+    }
+    .pw-bars { display: flex; gap: 4px; flex: 1; max-width: 110px; }
+    .pw-bar { height: 4px; flex: 1; border-radius: 99px; background: var(--border); transition: background 0.15s; }
+    .pw-bar.ok { background: var(--green); }
+    .pw-bar.warn { background: #d97706; }
+
+    .label-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 6px;
+    }
+    .label-row label { margin-bottom: 0; }
+    .forgot-link { font-size: 12.5px; color: var(--text3); font-weight: 500; }
+    .forgot-link:hover { color: var(--green); }
+
+    .btn-submit {
+      width: 100%;
+      padding: 12.5px 18px;
+      border: none;
+      border-radius: 999px;
+      background: var(--green);
+      color: #ffffff;
+      font-size: 14.5px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+      transition: background 0.15s, transform 0.15s, box-shadow 0.15s;
+      margin-top: 6px;
+      box-shadow: 0 1px 2px rgba(18, 25, 22, 0.12), 0 6px 16px -6px rgba(22, 121, 75, 0.4);
+    }
+    .btn-submit:hover:not(:disabled) { background: var(--green-hover); transform: translateY(-0.5px); }
+    .btn-submit:disabled { opacity: 0.6; cursor: not-allowed; }
+
+    .error-msg {
+      background: #fef2f2;
+      border: 1px solid #f7c4c4;
+      color: var(--red);
+      padding: 11px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      margin-bottom: 16px;
+      display: none;
+      line-height: 1.5;
+    }
+    .success-msg {
+      background: #ecfdf3;
+      border: 1px solid #bbe5cd;
+      color: var(--success);
+      padding: 11px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      margin-bottom: 16px;
+      display: none;
+      line-height: 1.5;
+    }
+
+    .footer-link { text-align: center; font-size: 13px; color: var(--text3); margin-top: 18px; }
+    .footer-link a { font-weight: 600; }
+
+    .plan-select {
+      margin-bottom: 18px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      display: none;
+    }
+    .plan-select.show { display: block; }
+    .plan-select-title {
+      font-size: 11px;
+      color: var(--text3);
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      margin-bottom: 10px;
+    }
+    .plan-opt {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 9px;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      margin-bottom: 8px;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .plan-opt:last-child { margin-bottom: 0; }
+    .plan-opt.selected, .plan-opt:hover { border-color: var(--green); }
+    .plan-opt.selected { background: var(--green-soft); }
+    .plan-opt-radio {
+      width: 15px; height: 15px; border-radius: 50%;
+      border: 2px solid var(--border-light); flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .plan-opt.selected .plan-opt-radio { border-color: var(--green); background: var(--green); }
+    .plan-opt.selected .plan-opt-radio::after { content: ''; width: 5px; height: 5px; border-radius: 50%; background: #ffffff; }
+    .plan-opt-info h4 { font-size: 13px; font-weight: 600; color: var(--text); margin-bottom: 1px; }
+    .plan-opt-info p { font-size: 11.5px; color: var(--text3); }
+    .plan-opt-price { margin-left: auto; font-size: 13px; font-weight: 700; color: var(--green); font-variant-numeric: tabular-nums; }
+
+    .auth-subfoot {
+      width: 100%;
+      max-width: 440px;
+      margin-top: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--text3);
+      padding: 0 4px;
+    }
+    .auth-subfoot a { color: var(--text3); }
+    .auth-subfoot a:hover { color: var(--green); }
+
+    /* ── RIGHT ARCHITECTURAL SHOWCASE PANEL ── */
+    .auth-showcase {
+      position: relative;
+      background:
+        radial-gradient(ellipse 80% 60% at 30% 10%, rgba(22, 121, 75, 0.11) 0%, transparent 65%),
+        linear-gradient(180deg, #eff7f2 0%, #f7faf8 100%);
+      border-left: 1px solid var(--border);
+      padding: 56px 52px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .auth-showcase-grid {
+      position: absolute; inset: 0; pointer-events: none; opacity: 0.45;
+      background-image: radial-gradient(rgba(22, 121, 75, 0.2) 1px, transparent 1px);
+      background-size: 26px 26px;
+    }
+    .showcase-inner { position: relative; z-index: 1; max-width: 480px; margin: 0 auto; width: 100%; }
+    .showcase-kicker {
+      display: inline-flex; align-items: center; gap: 7px;
+      font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+      letter-spacing: 0.08em; text-transform: uppercase; color: var(--green);
+      background: rgba(255, 255, 255, 0.85); border: 1px solid var(--green-line);
+      padding: 5px 12px; border-radius: 999px; margin-bottom: 20px;
+    }
+    .showcase-h2 {
+      font-family: var(--font-display);
+      font-size: 32px;
+      font-weight: 800;
+      letter-spacing: -0.035em;
+      line-height: 1.12;
+      color: var(--text);
+      margin-bottom: 14px;
+    }
+    .showcase-h2 em { color: var(--green); font-style: normal; }
+    .showcase-lead { font-size: 15px; color: var(--text2); line-height: 1.65; margin-bottom: 28px; }
+
+    .showcase-stack { display: flex; flex-direction: column; gap: 12px; margin-bottom: 28px; }
+    .showcase-item {
+      background: rgba(255, 255, 255, 0.92);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 15px 18px;
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+      box-shadow: 0 1px 3px rgba(18, 25, 22, 0.04);
+    }
+    .showcase-ico {
+      width: 34px; height: 34px; border-radius: 9px; flex-shrink: 0;
+      background: var(--green-soft); border: 1px solid var(--green-line);
+      color: var(--green); display: inline-flex; align-items: center; justify-content: center;
+    }
+    .showcase-item strong { display: block; font-size: 13.5px; color: var(--text); margin-bottom: 2px; }
+    .showcase-item p { font-size: 12.5px; color: var(--text2); line-height: 1.5; }
+
+    .showcase-trust {
+      display: flex; gap: 16px; flex-wrap: wrap;
+      padding-top: 18px; border-top: 1px solid rgba(22, 121, 75, 0.16);
+      font-family: var(--font-mono); font-size: 11px; color: var(--text3);
+    }
+    .showcase-trust span { display: inline-flex; align-items: center; gap: 5px; }
+    .showcase-trust svg { color: var(--green); }
   </style>
-<link rel="stylesheet" href="assets/shell.css">
 </head>
 <body>
 
-<style>
-</style>
-<header class="site-header">
-  <div class="nav-top">
-    <a href="index.html" class="nav-logo" aria-label="SeedReflections home">Seed<em>Reflections</em></a>
+<header class="site-header site-header--unified">
+  <div class="nav-inner">
+    <a href="index.html" class="nav-brand" aria-label="SeedReflections home">
+      <span class="nav-brand-mark" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22V12"/><path d="M12 12C12 7 7 4 3 5c0 5 3 9 9 7Z"/><path d="M12 12c0-5 5-8 9-7 0 5-3 9-9 7Z"/></svg>
+      </span>
+      <span>Seed<em>Reflections</em></span>
+    </a>
+    <nav class="nav-center" aria-label="Primary">
+      <a href="index.html#capabilities">Capabilities</a>
+      <a href="index.html#workflow">How It Works</a>
+      <a href="comparison.html">Compare</a>
+      <a href="prompts.html">Prompt Engine</a>
+      <a href="index.html#pricing">Pricing</a>
+    </nav>
     <div class="nav-top-right" id="nav-auth">
       <a href="auth.html?mode=login" class="signin">Sign In</a>
-      <a href="auth.html?mode=signup" class="signup">Sign Up</a>
+      <a href="auth.html?mode=signup" class="signup">Start Free</a>
     </div>
-  </div>
-  <div class="nav-bottom" role="navigation" aria-label="Primary">
-    <a href="index.html">Home</a>
-    <a href="/consumer">Go to Dashboard</a>
-    <a href="prompts.html"><svg class="nav-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>Prompt Engine</a>
-    <a href="comparison.html"><svg class="nav-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>Compare</a>
-    <a href="auth.html?mode=admin"><svg class="nav-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Admin</a>
   </div>
 </header>
 
-<main class="auth-wrap">
-  <div class="auth-card">
-    <h1 class="auth-logo">Seed<span>Reflections</span></h1>
-    <div class="auth-tagline">Never lose another AI conversation.</div>
+<main class="auth-shell">
+  <section class="auth-wrap">
+    <div class="auth-card">
+      <div class="auth-head">
+        <h1 class="auth-logo" id="auth-heading">Welcome back to <span>SeedReflections</span></h1>
+        <div class="auth-tagline" id="auth-subheading">Sign in to your isolated projects, unified AI archive, and workspace.</div>
+      </div>
 
-    <!-- Tabs -->
-    <div class="tab-row" role="tablist" aria-label="Account">
-      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="form-login" id="tab-login" onclick="switchTab('login')">Log in</button>
-      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="form-signup" id="tab-signup" onclick="switchTab('signup')">Create account</button>
-      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="form-admin" id="tab-admin" onclick="switchTab('admin')">Admin</button>
+      <!-- Tabs (Admin tab appears only when activated via ?mode=admin or discrete footer link) -->
+      <div class="tab-row" role="tablist" aria-label="Account">
+        <button class="tab-btn" role="tab" aria-selected="false" aria-controls="form-login" id="tab-login" onclick="switchTab('login')">Log in</button>
+        <button class="tab-btn" role="tab" aria-selected="false" aria-controls="form-signup" id="tab-signup" onclick="switchTab('signup')">Create account</button>
+        <button class="tab-btn admin-tab-hidden" role="tab" aria-selected="false" aria-controls="form-admin" id="tab-admin" onclick="switchTab('admin')">Admin</button>
+      </div>
+
+      <!-- Shared messages -->
+      <div class="error-msg" id="error-msg" role="alert"></div>
+      <div class="success-msg" id="success-msg" role="status"></div>
+
+      <!-- ── LOGIN FORM ── -->
+      <form id="form-login" role="tabpanel" aria-labelledby="tab-login" onsubmit="doLogin(event)">
+        <div class="field">
+          <label for="login-email">Email</label>
+          <input type="email" id="login-email" placeholder="you@company.com" autocomplete="email" required>
+        </div>
+        <div class="field">
+          <div class="label-row">
+            <label for="login-password">Password</label>
+            <a href="#" class="forgot-link" onclick="showForgot(event)">Forgot password?</a>
+          </div>
+          <div class="input-wrap">
+            <input type="password" id="login-password" placeholder="Enter your password" autocomplete="current-password" required>
+            <button type="button" class="pw-toggle" aria-label="Show password" onclick="togglePw('login-password', this)">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+        <button type="submit" class="btn-submit" id="login-btn">Log in →</button>
+        <div class="footer-link">
+          New to SeedReflections? <a href="#" onclick="switchTab('signup');return false">Create a free account</a>
+        </div>
+      </form>
+
+      <!-- ── ADMIN LOGIN FORM ── -->
+      <form id="form-admin" role="tabpanel" aria-labelledby="tab-admin" onsubmit="doAdminLogin(event)" style="display:none">
+        <div style="background:var(--green-soft);border:1px solid var(--green-line);border-radius:11px;padding:12px 14px;margin-bottom:18px;font-size:12.5px;color:var(--text2);line-height:1.5;display:flex;gap:10px;align-items:flex-start;">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--green)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;margin-top:2px"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <div><strong style="color:var(--text)">Platform Master Control</strong><br>Enter the master admin password configured for this deployment to open the Admin Dashboard.</div>
+        </div>
+        <div class="field">
+          <label for="admin-pass">Master Admin Password</label>
+          <div class="input-wrap">
+            <input type="password" id="admin-pass" placeholder="Enter admin password" autocomplete="current-password" required>
+            <button type="button" class="pw-toggle" aria-label="Show password" onclick="togglePw('admin-pass', this)">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+        <button type="submit" class="btn-submit" id="admin-btn">Enter Master Control →</button>
+        <div class="footer-link">
+          Looking for your workspace? <a href="#" onclick="switchTab('login');return false">Log in as user</a>
+        </div>
+      </form>
+
+      <!-- ── SIGNUP FORM ── -->
+      <form id="form-signup" role="tabpanel" aria-labelledby="tab-signup" onsubmit="doSignup(event)" style="display:none">
+        <div class="field">
+          <label for="signup-name">Full name</label>
+          <input type="text" id="signup-name" placeholder="Your name" autocomplete="name" required>
+        </div>
+        <div class="field">
+          <label for="signup-email">Email</label>
+          <input type="email" id="signup-email" placeholder="you@company.com" autocomplete="email" required>
+        </div>
+        <div class="field">
+          <label for="signup-password">Password</label>
+          <div class="input-wrap">
+            <input type="password" id="signup-password" placeholder="At least 12 characters" autocomplete="new-password" minlength="12" aria-describedby="pw-hint" oninput="updatePwStrength(this.value)" required>
+            <button type="button" class="pw-toggle" aria-label="Show password" onclick="togglePw('signup-password', this)">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+          <div class="pw-meter" id="pw-hint">
+            <div class="pw-bars" aria-hidden="true"><span class="pw-bar" id="pwb-1"></span><span class="pw-bar" id="pwb-2"></span><span class="pw-bar" id="pwb-3"></span></div>
+            <span id="pw-label">Minimum 12 characters</span>
+          </div>
+        </div>
+
+        <!-- Optional: plan selection if coming from pricing -->
+        <div class="plan-select" id="plan-select">
+          <div class="plan-select-title">Start with</div>
+          <div class="plan-opt selected" id="plan-free" onclick="selectPlan('free')">
+            <div class="plan-opt-radio"></div>
+            <div class="plan-opt-info"><h4>Free Plan</h4><p>50 reflections / mo · Isolated Projects · BYOK / Ollama</p></div>
+            <div class="plan-opt-price">$0</div>
+          </div>
+          <div class="plan-opt" id="plan-pro" onclick="selectPlan('pro')" style="display:none">
+            <div class="plan-opt-radio"></div>
+            <div class="plan-opt-info"><h4>Pro Tier</h4><p>Managed 4-Lane ZDR · 250 reflections / mo · SeedCoder</p></div>
+            <div class="plan-opt-price">$19/mo</div>
+          </div>
+          <div class="plan-opt" id="plan-master" onclick="selectPlan('master')" style="display:none">
+            <div class="plan-opt-radio"></div>
+            <div class="plan-opt-info"><h4>Master Tier</h4><p>Unlimited reflections · Priority frontier lanes</p></div>
+            <div class="plan-opt-price">$49/mo</div>
+          </div>
+        </div>
+
+        <button type="submit" class="btn-submit" id="signup-btn">Create free workspace →</button>
+        <div class="footer-link">
+          Already have an account? <a href="#" onclick="switchTab('login');return false">Log in</a>
+        </div>
+      </form>
+
+      <!-- ── FORGOT PASSWORD FORM ── -->
+      <form id="form-forgot" role="tabpanel" aria-labelledby="tab-login" onsubmit="doForgot(event)" style="display:none">
+        <div style="margin-bottom:16px">
+          <h3 style="font-family:var(--font-display);font-size:17px;margin-bottom:6px">Reset your password</h3>
+          <p style="font-size:13px;color:var(--text3);line-height:1.55">Enter your account email. If it matches an account, we send a one-time reset link valid for 60 minutes.</p>
+        </div>
+        <div class="field">
+          <label for="forgot-email">Email</label>
+          <input type="email" id="forgot-email" placeholder="you@company.com" autocomplete="email" required>
+        </div>
+        <button type="submit" class="btn-submit" id="forgot-btn">Send reset link →</button>
+        <div class="footer-link">
+          <a href="#" onclick="switchTab('login');return false">← Back to log in</a>
+        </div>
+      </form>
+
+      <!-- ── CHOOSE A NEW PASSWORD (opened from the emailed link) ── -->
+      <form id="form-reset" role="tabpanel" aria-labelledby="tab-login" onsubmit="doReset(event)" style="display:none">
+        <div style="margin-bottom:16px">
+          <h3 style="font-family:var(--font-display);font-size:17px;margin-bottom:6px">Choose a new password</h3>
+          <p style="font-size:13px;color:var(--text3);line-height:1.55">Use at least 12 characters. You will be signed out on other devices.</p>
+        </div>
+        <div class="field">
+          <label for="reset-password">New password</label>
+          <input type="password" id="reset-password" autocomplete="new-password" minlength="12" required>
+        </div>
+        <div class="field">
+          <label for="reset-password2">Repeat the new password</label>
+          <input type="password" id="reset-password2" autocomplete="new-password" minlength="12" required>
+        </div>
+        <button type="submit" class="btn-submit" id="reset-btn">Save new password →</button>
+        <div class="footer-link">
+          <a href="#" onclick="switchTab('login');return false">← Back to log in</a>
+        </div>
+      </form>
     </div>
 
-    <!-- Shared messages -->
-    <div class="error-msg" id="error-msg" role="alert"></div>
-    <div class="success-msg" id="success-msg" role="status"></div>
+    <div class="auth-subfoot">
+      <span><a href="privacy.html">Privacy</a> · <a href="terms.html">Terms</a></span>
+      <a href="auth.html?mode=admin" onclick="switchTab('admin');return false">Master Control</a>
+    </div>
+  </section>
 
-    <!-- ── LOGIN FORM ── -->
-    <form id="form-login" role="tabpanel" aria-labelledby="tab-login" onsubmit="doLogin(event)">
-      <div class="field">
-        <label for="login-email">Email</label>
-        <input type="email" id="login-email" placeholder="you@company.com" autocomplete="email" required>
-      </div>
-      <div class="field">
-        <div class="label-row"><label for="login-password">Password</label><a href="#" class="forgot-link" onclick="showForgot(event)">Forgot?</a></div>
-        <input type="password" id="login-password" placeholder="••••••••" autocomplete="current-password" required>
-      </div>
-      <button type="submit" class="btn-submit" id="login-btn">Log in →</button>
-      <div class="footer-link" style="margin-top:16px">
-        Don't have an account? <a href="#" onclick="switchTab('signup');return false">Sign up free</a>
-      </div>
-    </form>
+  <!-- Right-side architectural value showcase -->
+  <aside class="auth-showcase" aria-label="Workspace highlights">
+    <div class="auth-showcase-grid" aria-hidden="true"></div>
+    <div class="showcase-inner">
+      <div class="showcase-kicker">Sovereign AI Workspace</div>
+      <h2 class="showcase-h2">All your AI history, isolated projects, and local code in <em>one headquarters.</em></h2>
+      <p class="showcase-lead">Sign in once and pick up any mission without losing context, switching subscriptions, or training third-party models on your work.</p>
 
-    <!-- ── ADMIN LOGIN FORM ── -->
-    <form id="form-admin" role="tabpanel" aria-labelledby="tab-admin" onsubmit="doAdminLogin(event)" style="display:none">
-      <div style="background:#ebf7f0;border:1px solid rgba(22,121,75,0.22);border-radius:10px;padding:12px 14px;margin-bottom:18px;font-size:12.5px;color:var(--text2);line-height:1.5;display:flex;gap:10px;align-items:flex-start;">
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--blue)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;margin-top:2px"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-        <div><strong style="color:var(--text)">Platform Master Control</strong><br>Enter the master admin password configured for this deployment to open the Admin Dashboard.</div>
-      </div>
-      <div class="field">
-        <label for="admin-pass">Master Admin Password</label>
-        <input type="password" id="admin-pass" placeholder="Enter admin password..." autocomplete="current-password" required>
-      </div>
-      <button type="submit" class="btn-submit" id="admin-btn" >Enter Master Control →</button>
-      <div class="footer-link" style="margin-top:16px">
-        Looking for user workspace? <a href="#" onclick="switchTab('login');return false">Log in as user</a>
-      </div>
-    </form>
-
-    <!-- ── SIGNUP FORM ── -->
-    <form id="form-signup" role="tabpanel" aria-labelledby="tab-signup" onsubmit="doSignup(event)" style="display:none">
-      <div class="field">
-        <label for="signup-name">Full name</label>
-        <input type="text" id="signup-name" placeholder="William" autocomplete="name" required>
-      </div>
-      <div class="field">
-        <label for="signup-email">Email</label>
-        <input type="email" id="signup-email" placeholder="you@company.com" autocomplete="email" required>
-      </div>
-      <div class="field">
-        <label for="signup-password">Password</label>
-        <input type="password" id="signup-password" placeholder="••••••••" autocomplete="new-password" minlength="12" aria-describedby="pw-hint" required>
-        <div class="pw-hint" id="pw-hint">At least 12 characters.</div>
-      </div>
-
-
-
-      <!-- Optional: plan selection if coming from pricing -->
-      <div class="plan-select" id="plan-select">
-        <div class="plan-select-title">Start with</div>
-        <div class="plan-opt selected" id="plan-free" onclick="selectPlan('free')">
-          <div class="plan-opt-radio"></div>
-          <div class="plan-opt-info"><h4>Free Plan</h4><p>50 reflections / mo, 20 seeds capacity</p></div>
-          <div class="plan-opt-price">$0</div>
+      <div class="showcase-stack">
+        <div class="showcase-item">
+          <div class="showcase-ico" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+          </div>
+          <div>
+            <strong>Hard-Walled Isolated Projects</strong>
+            <p>Wall off every client, venture, or build with its own standing rules, isolated archive search, and separate chats.</p>
+          </div>
         </div>
-        <div class="plan-opt" id="plan-pro" onclick="selectPlan('pro')" style="display:none">
-          <div class="plan-opt-radio"></div>
-          <div class="plan-opt-info"><h4>Pro Tier</h4><p>250 reflections / mo, unlimited seeds</p></div>
-          <div class="plan-opt-price">$9/mo</div>
+
+        <div class="showcase-item">
+          <div class="showcase-ico" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          </div>
+          <div>
+            <strong>4-Lane OpenRouter ZDR + Local Ollama</strong>
+            <p>Route across frontier models with Zero Data Retention, permanent model attribution, and full BYOK freedom.</p>
+          </div>
         </div>
-        <div class="plan-opt" id="plan-master" onclick="selectPlan('master')" style="display:none">
-          <div class="plan-opt-radio"></div>
-          <div class="plan-opt-info"><h4>Master Tier</h4><p>Unlimited reflections (application quota)</p></div>
-          <div class="plan-opt-price">$20/mo</div>
+
+        <div class="showcase-item">
+          <div class="showcase-ico" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          </div>
+          <div>
+            <strong>SeedBridge v3.2 &amp; SeedCoder (MIT)</strong>
+            <p>Sync Antigravity, Codex, Claude, ChatGPT, and Google Takeout — and code directly in your local repos with Permission Cards.</p>
+          </div>
         </div>
       </div>
 
-      <button type="submit" class="btn-submit" id="signup-btn">Create account →</button>
-      <div class="footer-link" style="margin-top:16px">
-        Already have an account? <a href="#" onclick="switchTab('login');return false">Log in</a>
+      <div class="showcase-trust">
+        <span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Zero Data Retention</span>
+        <span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> No AI training</span>
+        <span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Delete anytime</span>
       </div>
-    </form>
-
-    <!-- ── FORGOT PASSWORD FORM ── -->
-    <form id="form-forgot" role="tabpanel" aria-labelledby="tab-login" onsubmit="doForgot(event)" style="display:none">
-      <div style="margin-bottom:16px">
-        <h3 style="font-size:16px;margin-bottom:8px">Reset your password</h3>
-        <p style="font-size:13px;color:var(--text3)">Enter your account email. If it matches an account, we send a link that lets you choose a new password. The link works once and expires in 60 minutes.</p>
-      </div>
-      <div class="field">
-        <label for="forgot-email">Email</label>
-        <input type="email" id="forgot-email" placeholder="you@company.com" autocomplete="email" required>
-      </div>
-      <button type="submit" class="btn-submit" id="forgot-btn">Send reset link →</button>
-      <div class="footer-link" style="margin-top:16px">
-        <a href="#" onclick="switchTab('login');return false">← Back to log in</a>
-      </div>
-    </form>
-
-    <!-- ── CHOOSE A NEW PASSWORD (opened from the emailed link) ── -->
-    <form id="form-reset" role="tabpanel" aria-labelledby="tab-login" onsubmit="doReset(event)" style="display:none">
-      <div style="margin-bottom:16px">
-        <h3 style="font-size:16px;margin-bottom:8px">Choose a new password</h3>
-        <p style="font-size:13px;color:var(--text3)">Use at least 12 characters. You will be signed out everywhere else.</p>
-      </div>
-      <div class="field">
-        <label for="reset-password">New password</label>
-        <input type="password" id="reset-password" autocomplete="new-password" minlength="12" required>
-      </div>
-      <div class="field">
-        <label for="reset-password2">Repeat the new password</label>
-        <input type="password" id="reset-password2" autocomplete="new-password" minlength="12" required>
-      </div>
-      <button type="submit" class="btn-submit" id="reset-btn">Save new password →</button>
-      <div class="footer-link" style="margin-top:16px">
-        <a href="#" onclick="switchTab('login');return false">← Back to log in</a>
-      </div>
-    </form>
-  </div>
+    </div>
+  </aside>
 </main>
 
 <script src="js/platform.js"></script>
@@ -250,6 +599,38 @@
   let nextUrl = '/consumer';
   let hasExplicitNext = false;
   let resetToken = '';
+
+  function togglePw(inputId, btn) {
+    var inp = document.getElementById(inputId);
+    if (!inp) return;
+    var show = inp.type === 'password';
+    inp.type = show ? 'text' : 'password';
+    btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    btn.style.color = show ? 'var(--green)' : '';
+  }
+
+  function updatePwStrength(val) {
+    var len = (val || '').length;
+    var hasMix = /[A-Z]/.test(val) && /[0-9!@#$%^&*]/.test(val);
+    var b1 = document.getElementById('pwb-1');
+    var b2 = document.getElementById('pwb-2');
+    var b3 = document.getElementById('pwb-3');
+    var lbl = document.getElementById('pw-label');
+    if (!b1 || !b2 || !b3 || !lbl) return;
+    [b1, b2, b3].forEach(function(b) { b.className = 'pw-bar'; });
+    if (len === 0) {
+      lbl.textContent = 'Minimum 12 characters';
+    } else if (len < 12) {
+      b1.classList.add('warn');
+      lbl.textContent = (12 - len) + ' more character' + (12 - len === 1 ? '' : 's') + ' needed';
+    } else if (len >= 16 || hasMix) {
+      b1.classList.add('ok'); b2.classList.add('ok'); b3.classList.add('ok');
+      lbl.textContent = 'Strong password';
+    } else {
+      b1.classList.add('ok'); b2.classList.add('ok');
+      lbl.textContent = 'Good length — add uppercase or a number for stronger security';
+    }
+  }
 
   function getDashboardForRole(user) {
     if (!user) return '/consumer';
@@ -288,7 +669,6 @@
     }
 
     if (mode === 'reset') {
-      // The token is in the #fragment, which is never sent to any server. Keep it in memory and remove it from the address bar.
       resetToken = new URLSearchParams(location.hash.slice(1)).get('token') || '';
       history.replaceState(null, '', location.pathname + '?mode=reset');
       switchTab('reset');
@@ -304,7 +684,6 @@
       }
     }
 
-    // If coming with a plan pre-selected
     const plan = params.get('plan');
     if (plan) {
       selectPlan('free');
@@ -327,18 +706,18 @@
         }
       });
 
-    // Only redirect if explicitly requested or already authenticated and NOT trying to access auth directly
     if (params.has('redirect') && SeedReflectionsPlatform.isLoggedIn()) {
       routeUser();
     }
   })();
 
   // ── Tab switching ────────────────────────────────────────────────────────────
-  // Tabs: arrow keys, Home and End move between tabs (ARIA tabs pattern)
   (function () {
     const row = document.querySelector('.tab-row'); if (!row) return;
     row.addEventListener('keydown', function (e) {
-      const tabs = Array.prototype.slice.call(row.querySelectorAll('[role="tab"]'));
+      const tabs = Array.prototype.slice.call(row.querySelectorAll('[role="tab"]')).filter(function(el) {
+        return !el.classList.contains('admin-tab-hidden');
+      });
       const i = tabs.indexOf(document.activeElement); if (i < 0) return;
       let n = null;
       if (e.key === 'ArrowRight') n = tabs[(i + 1) % tabs.length];
@@ -356,6 +735,28 @@
     document.getElementById('form-admin').style.display   = tab === 'admin'   ? '' : 'none';
     document.getElementById('form-forgot').style.display  = tab === 'forgot'  ? '' : 'none';
     document.getElementById('form-reset').style.display   = tab === 'reset'   ? '' : 'none';
+
+    const adminTab = document.getElementById('tab-admin');
+    if (adminTab) adminTab.classList.toggle('admin-tab-hidden', tab !== 'admin');
+
+    const h = document.getElementById('auth-heading');
+    const s = document.getElementById('auth-subheading');
+    if (h && s) {
+      if (tab === 'signup') {
+        h.innerHTML = 'Create your <span>workspace</span>';
+        s.textContent = 'Start free with Isolated Projects, SeedBridge v3.2, and multi-model ZDR routing.';
+      } else if (tab === 'admin') {
+        h.innerHTML = 'Master <span>Control</span>';
+        s.textContent = 'Administrator sign-in for this SeedReflections deployment.';
+      } else if (tab === 'forgot' || tab === 'reset') {
+        h.innerHTML = 'Account <span>recovery</span>';
+        s.textContent = 'Securely restore access to your SeedReflections workspace.';
+      } else {
+        h.innerHTML = 'Welcome back to <span>SeedReflections</span>';
+        s.textContent = 'Sign in to your isolated projects, unified AI archive, and workspace.';
+      }
+    }
+
     ['login','signup','admin'].forEach(function (t) {
       const b = document.getElementById('tab-' + t);
       if (!b) return;
@@ -366,12 +767,11 @@
 
     if (tab === 'admin') {
       setTimeout(() => {
-        if (document.activeElement && document.activeElement.getAttribute('role') === 'tab') return;  // keep focus on the tab while arrowing through tabs
-        const p = document.getElementById('admin-pass'); if(p) p.focus();
+        if (document.activeElement && document.activeElement.getAttribute('role') === 'tab') return;
+        const p = document.getElementById('admin-pass'); if (p) p.focus();
       }, 50);
     }
 
-    // Show plan selector on signup tab if plan param present
     if (tab === 'signup') {
       const p = new URLSearchParams(location.search);
       if (p.get('plan')) document.getElementById('plan-select').classList.add('show');
@@ -455,8 +855,6 @@
     });
   }
 
-
-
   // ── Messages ──────────────────────────────────────────────────────────────────
   function showError(msg) {
     const el = document.getElementById('error-msg');
@@ -507,10 +905,8 @@
         document.getElementById('signup-password').value,
         'consumer',
       );
-      // Wait for demo overlay to finish if in demo mode
       if (res && res.demo) return;
 
-      // If paid plan selected, go to checkout; otherwise go to dashboard
       if (selectedPlan !== 'free') {
         try {
           const url = await SeedReflectionsPlatform.getCheckoutUrl(selectedPlan, 'monthly');
@@ -526,18 +922,16 @@
       }
     } catch (err) {
       showError(err.message || 'Signup failed. Try again.');
-      btn.disabled = false; btn.textContent = 'Create account →';
+      btn.disabled = false; btn.textContent = 'Create free workspace →';
     }
   }
 
-  // After login/signup, check if we landed in demo mode and show a notice
   window.addEventListener('seed reflections:auth', function(e) {
     if (e.detail.type === 'login' && SeedReflectionsPlatform.isDemoMode()) {
       showSuccess('Local mode — backend not connected. You\'ll see realistic sample data as you explore.');
       setTimeout(() => { routeUser(); }, 1800);
     }
   });
-
 </script>
 <script src="assets/a11y.js"></script>
 </body>
