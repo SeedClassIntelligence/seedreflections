@@ -22,6 +22,7 @@ try:
         eligible_file,
         iter_conversations_from_file,
         provider_catalog,
+        summarize_knowledge_folder,
     )
 except ImportError:
     from source_formats import (
@@ -30,9 +31,10 @@ except ImportError:
         eligible_file,
         iter_conversations_from_file,
         provider_catalog,
+        summarize_knowledge_folder,
     )
 
-VERSION = "3.2"
+VERSION = "3.3"
 DEFAULT_SERVER = "https://seedreflections.com"
 MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024
 MAX_ZIP_BYTES = 50 * 1024 * 1024 * 1024
@@ -372,94 +374,132 @@ def _report_device(server, token, *, state=None, discovered=None, progress=None,
     return _request(server, "/api/v2/seedbridge/device/report", token, payload)
 
 
-def _sync_authorized_providers_to_server(server, token, authorized_providers, discovered_entries):
-    """Sync ONLY user-authorized platforms via /api/v2/seedbridge/device/import with live progress reporting."""
+def _sync_authorized_providers_to_server(server, token, authorized_providers, discovered_entries, custom_folders=None):
+    """Sync ONLY user-authorized platforms and enabled Knowledge Folders via /api/v2/seedbridge/device/import."""
     by_provider = {entry["provider"]: entry for entry in (discovered_entries or [])}
     all_errors = []
     total_delivered = 0
+    total_duplicates_skipped = 0
+
+    sync_targets = []
+    for provider in (authorized_providers or []):
+        entry = by_provider.get(provider)
+        if not entry or not entry.get("paths"):
+            continue
+        for raw_root in entry["paths"]:
+            sync_targets.append({"provider": provider, "raw_root": raw_root, "project_name": None, "dedup_content": False})
+    for folder in (custom_folders or []):
+        if not isinstance(folder, dict) or not folder.get("enabled") or not folder.get("id") or not folder.get("path"):
+            continue
+        sync_targets.append({
+            "provider": f"folder:{folder['id']}",
+            "raw_root": folder["path"],
+            "project_name": folder.get("project_name") or folder.get("label") or None,
+            "dedup_content": True,
+        })
+
     with _state_db() as db:
-        for provider in authorized_providers:
-            entry = by_provider.get(provider)
-            if not entry or not entry.get("paths"):
+        for target in sync_targets:
+            provider = target["provider"]
+            try:
+                root = _safe_root(target["raw_root"])
+            except Exception as exc:
+                if len(all_errors) < 20:
+                    all_errors.append({"provider": provider, "path": str(target["raw_root"]), "error": str(exc)})
                 continue
-            for raw_root in entry["paths"]:
-                root = _safe_root(raw_root)
-                source_key = hashlib.sha256((provider + "\0" + str(root)).encode()).hexdigest()[:24]
-                candidates = [
-                    p for p in candidate_conversation_files(root, provider)
-                    if eligible_file(p, provider) and p.stat().st_size <= _file_limit(p)
-                ]
-                synced_files = failed_files = delivered_here = 0
-                _report_device(
-                    server,
-                    token,
-                    state="syncing",
-                    progress={"provider": provider, "checked": 0, "total": len(candidates), "synced": 0, "delivered": 0, "failed": 0},
-                )
-                for idx, path in enumerate(candidates, 1):
-                    relative = path.relative_to(root).as_posix()
-                    digest = _file_sha256(path)
-                    prior = db.execute("SELECT sha256 FROM files WHERE source_id=? AND path=?", (source_key, relative)).fetchone()
-                    if prior and prior[0] == digest:
+            source_key = hashlib.sha256((provider + "\0" + str(root)).encode()).hexdigest()[:24]
+            candidates = [
+                p for p in candidate_conversation_files(root, provider)
+                if eligible_file(p, provider) and p.stat().st_size <= _file_limit(p)
+            ]
+            synced_files = failed_files = delivered_here = dups_here = 0
+            _report_device(
+                server,
+                token,
+                state="syncing",
+                progress={"provider": provider, "checked": 0, "total": len(candidates), "synced": 0, "delivered": 0, "duplicates_skipped": 0, "failed": 0},
+            )
+            for idx, path in enumerate(candidates, 1):
+                relative = path.relative_to(root).as_posix()
+                digest = _file_sha256(path)
+                prior = db.execute("SELECT sha256 FROM files WHERE source_id=? AND path=?", (source_key, relative)).fetchone()
+                if prior and prior[0] == digest:
+                    continue
+                if target["dedup_content"]:
+                    dup_row = db.execute("SELECT first_path FROM content_hashes WHERE sha256=?", (digest,)).fetchone()
+                    if dup_row:
+                        db.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?)", (source_key, relative, digest, _now()))
+                        dups_here += 1
+                        total_duplicates_skipped += 1
                         continue
-                    try:
+                try:
+                    batch = []
+                    batch_bytes = 0
+                    imported = 0
+
+                    def flush_batch():
+                        nonlocal batch, batch_bytes, imported
+                        if not batch:
+                            return
+                        sc, res = _request(
+                            server,
+                            "/api/v2/seedbridge/device/import",
+                            token,
+                            {"provider": provider, "conversations": batch},
+                        )
+                        if sc == 401:
+                            raise PermissionError("Device was disconnected")
+                        if sc == 409:
+                            raise InterruptedError("Sync paused in SeedReflections")
+                        if sc not in {200, 201, 202}:
+                            raise RuntimeError(res.get("detail") or res.get("error") or f"Delivery failed ({sc})")
+                        imported += int(res.get("conversation_count") or len(batch))
                         batch = []
                         batch_bytes = 0
-                        imported = 0
 
-                        def flush_batch():
-                            nonlocal batch, batch_bytes, imported
-                            if not batch:
-                                return
-                            sc, res = _request(
-                                server,
-                                "/api/v2/seedbridge/device/import",
-                                token,
-                                {"provider": provider, "conversations": batch},
-                            )
-                            if sc == 401:
-                                raise PermissionError("Device was disconnected")
-                            if sc == 409:
-                                raise InterruptedError("Sync paused in SeedReflections")
-                            if sc not in {200, 201, 202}:
-                                raise RuntimeError(res.get("detail") or res.get("error") or f"Delivery failed ({sc})")
-                            imported += int(res.get("conversation_count") or len(batch))
-                            batch = []
-                            batch_bytes = 0
-
-                        for record in iter_conversations_from_file(path, root, provider):
-                            item_bytes = len(json.dumps(record, ensure_ascii=False).encode("utf-8"))
-                            if batch and (len(batch) >= 50 or batch_bytes + item_bytes > 2 * 1024 * 1024):
-                                flush_batch()
-                            batch.append(record)
-                            batch_bytes += item_bytes
-                        flush_batch()
-                        if not imported:
-                            continue
-                        if _file_sha256(path) != digest:
-                            raise ValueError("Source changed during sync; will retry next cycle")
-                        db.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?)", (source_key, relative, digest, _now()))
-                        synced_files += 1
-                        delivered_here += imported
-                        total_delivered += imported
-                        if idx % 5 == 0 or idx == len(candidates):
-                            sc_rep, pol = _report_device(
-                                server,
-                                token,
-                                state="syncing",
-                                progress={"provider": provider, "checked": idx, "total": len(candidates), "synced": synced_files, "delivered": delivered_here, "failed": failed_files},
-                            )
-                            if sc_rep == 401:
-                                raise PermissionError("Device was disconnected")
-                            if isinstance(pol, dict) and pol.get("paused"):
-                                raise InterruptedError("Sync paused in SeedReflections")
-                    except (PermissionError, InterruptedError):
-                        raise
-                    except Exception as exc:
-                        failed_files += 1
-                        if len(all_errors) < 20:
-                            all_errors.append({"provider": provider, "path": relative, "error": str(exc)})
-    return {"delivered": total_delivered, "errors": all_errors}
+                    for record in iter_conversations_from_file(path, root, provider, project_name=target["project_name"]):
+                        item_bytes = len(json.dumps(record, ensure_ascii=False).encode("utf-8"))
+                        if batch and (len(batch) >= 50 or batch_bytes + item_bytes > 2 * 1024 * 1024):
+                            flush_batch()
+                        batch.append(record)
+                        batch_bytes += item_bytes
+                    flush_batch()
+                    if not imported:
+                        continue
+                    if _file_sha256(path) != digest:
+                        raise ValueError("Source changed during sync; will retry next cycle")
+                    db.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?)", (source_key, relative, digest, _now()))
+                    if target["dedup_content"]:
+                        db.execute("INSERT OR IGNORE INTO content_hashes VALUES(?,?,?)", (digest, relative, _now()))
+                    synced_files += 1
+                    delivered_here += imported
+                    total_delivered += imported
+                    if idx % 5 == 0 or idx == len(candidates):
+                        sc_rep, pol = _report_device(
+                            server,
+                            token,
+                            state="syncing",
+                            progress={
+                                "provider": provider,
+                                "checked": idx,
+                                "total": len(candidates),
+                                "synced": synced_files,
+                                "delivered": delivered_here,
+                                "duplicates_skipped": dups_here,
+                                "failed": failed_files,
+                            },
+                        )
+                        if sc_rep == 401:
+                            raise PermissionError("Device was disconnected")
+                        if isinstance(pol, dict) and pol.get("paused"):
+                            raise InterruptedError("Sync paused in SeedReflections")
+                except (PermissionError, InterruptedError):
+                    raise
+                except Exception as exc:
+                    failed_files += 1
+                    if len(all_errors) < 20:
+                        all_errors.append({"provider": provider, "path": relative, "error": str(exc)})
+    return {"delivered": total_delivered, "duplicates_skipped": total_duplicates_skipped, "errors": all_errors}
 
 
 def run_daemon(poll_interval=6, max_cycles=0):
@@ -472,6 +512,7 @@ def run_daemon(poll_interval=6, max_cycles=0):
     last_handled_sync_req = 0
     last_handled_rescan_req = 0
     cached_discovered = []
+    cached_custom_folders = []
     cycles = 0
     try:
         while True:
@@ -488,7 +529,7 @@ def run_daemon(poll_interval=6, max_cycles=0):
 
             if not cached_discovered or (now_mono - last_scan_at) >= 300:
                 _report_device(server, token, state="scanning")
-                report = scan()
+                report = scan(custom_folders=cached_custom_folders)
                 cached_discovered = [p for p in report["platforms"] if p["detected"]]
                 last_scan_at = now_mono
                 sc, policy = _report_device(
@@ -504,26 +545,35 @@ def run_daemon(poll_interval=6, max_cycles=0):
                 return {"status": "disconnected"}
 
             if sc == 200 and isinstance(policy, dict):
+                policy_folders = list(policy.get("custom_folders") or [])
+                folders_changed = json.dumps(policy_folders, sort_keys=True) != json.dumps(cached_custom_folders, sort_keys=True)
+                if folders_changed:
+                    cached_custom_folders = policy_folders
                 rescan_req = int(policy.get("rescan_requested_at") or 0)
-                if rescan_req > last_handled_rescan_req:
+                if folders_changed or rescan_req > last_handled_rescan_req:
                     _report_device(server, token, state="scanning")
-                    report = scan()
+                    report = scan(custom_folders=cached_custom_folders)
                     cached_discovered = [p for p in report["platforms"] if p["detected"]]
                     last_scan_at = time.monotonic()
-                    last_handled_rescan_req = rescan_req
+                    if rescan_req:
+                        last_handled_rescan_req = rescan_req
                     sc, policy = _report_device(
                         server, token, state="ready", discovered=cached_discovered, rescan_completed=True
                     )
 
                 paused = bool(policy.get("paused"))
                 authorized = list(policy.get("authorized_providers") or [])
+                enabled_folders = [f for f in cached_custom_folders if isinstance(f, dict) and f.get("enabled")]
+                has_work = bool(authorized or enabled_folders)
                 sync_req = int(policy.get("sync_requested_at") or 0)
-                due_periodic = authorized and (time.monotonic() - last_sync_at) >= 60
-                due_explicit = authorized and sync_req > last_handled_sync_req
+                due_periodic = has_work and (time.monotonic() - last_sync_at) >= 60
+                due_explicit = has_work and (sync_req > last_handled_sync_req or folders_changed)
 
                 if not paused and (due_explicit or due_periodic):
                     try:
-                        res = _sync_authorized_providers_to_server(server, token, authorized, cached_discovered)
+                        res = _sync_authorized_providers_to_server(
+                            server, token, authorized, cached_discovered, custom_folders=enabled_folders
+                        )
                         last_sync_at = time.monotonic()
                         if sync_req:
                             last_handled_sync_req = sync_req
@@ -531,7 +581,11 @@ def run_daemon(poll_interval=6, max_cycles=0):
                             server,
                             token,
                             state="idle",
-                            progress={"done": True, "delivered": res["delivered"]},
+                            progress={
+                                "done": True,
+                                "delivered": res["delivered"],
+                                "duplicates_skipped": res.get("duplicates_skipped", 0),
+                            },
                             errors=res["errors"],
                             sync_completed=True,
                         )
@@ -682,8 +736,8 @@ def discover():
     return results
 
 
-def scan(max_files_per_source=5000):
-    """Discover all known local AI platforms and count exact readable conversation files & chats."""
+def scan(max_files_per_source=5000, custom_folders=None):
+    """Discover all known local AI platforms plus any user-added Knowledge Folders with exact readable counts."""
     discovered = discover()
     entries = []
     for item in discovered:
@@ -728,6 +782,49 @@ def scan(max_files_per_source=5000):
             "conversation_count": total_conversations,
             "message_count": total_messages,
         })
+    for folder in (custom_folders or []):
+        if not isinstance(folder, dict) or not folder.get("id") or not folder.get("path"):
+            continue
+        raw_path = str(folder["path"])
+        try:
+            root = _safe_root(raw_path)
+            summary = summarize_knowledge_folder(root, max_files=max_files_per_source)
+            entries.append({
+                "provider": f"folder:{folder['id']}",
+                "folder_id": folder["id"],
+                "kind": "knowledge_folder",
+                "name": folder.get("label") or root.name,
+                "project_name": folder.get("project_name") or "",
+                "detected": True,
+                "exists": True,
+                "paths": [str(root)],
+                "file_count": summary["file_count"],
+                "unique_file_count": summary["unique_file_count"],
+                "duplicate_file_count": summary["duplicate_file_count"],
+                "file_types": summary["file_types"],
+                "subprojects": summary["subprojects"],
+                "conversation_count": summary["unique_file_count"],
+                "message_count": summary["unique_file_count"],
+            })
+        except Exception as exc:
+            entries.append({
+                "provider": f"folder:{folder['id']}",
+                "folder_id": folder["id"],
+                "kind": "knowledge_folder",
+                "name": folder.get("label") or Path(raw_path).name or raw_path,
+                "project_name": folder.get("project_name") or "",
+                "detected": True,
+                "exists": False,
+                "error": str(exc),
+                "paths": [raw_path],
+                "file_count": 0,
+                "unique_file_count": 0,
+                "duplicate_file_count": 0,
+                "file_types": {},
+                "subprojects": [],
+                "conversation_count": 0,
+                "message_count": 0,
+            })
     return {
         "scanned_at": _now(),
         "detected_count": sum(1 for e in entries if e["detected"]),
@@ -825,6 +922,7 @@ def _state_db():
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path)
     db.execute("CREATE TABLE IF NOT EXISTS files(source_id TEXT,path TEXT,sha256 TEXT,synced_at TEXT,PRIMARY KEY(source_id,path))")
+    db.execute("CREATE TABLE IF NOT EXISTS content_hashes(sha256 TEXT PRIMARY KEY,first_path TEXT,synced_at TEXT)")
     try:
         yield db
         db.commit()

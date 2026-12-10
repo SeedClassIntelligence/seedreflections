@@ -172,7 +172,7 @@ class SeedBridgeAutoDiscoveryTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stderr)
             st = json.loads(run.stdout)
             self.assertEqual(st["name"], "SeedBridge")
-            self.assertEqual(st["version"], "3.2")
+            self.assertEqual(st["version"], "3.3")
 
     def test_tokenless_pairing_opt_in_consent_pause_and_disconnect_control_plane(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -333,6 +333,96 @@ class SeedBridgeAutoDiscoveryTests(unittest.TestCase):
             self.assertEqual(md_convs[0]["id"], "md-chatgpt-6aaf4c35-9348-83e8-ad82-5c1c5b7265fe")
             self.assertEqual(len(md_convs[0]["messages"]), 2)
             self.assertEqual([m["role"] for m in md_convs[0]["messages"]], ["user", "assistant"])
+
+    def test_knowledge_folders_support_pdf_docx_md_dedup_projects_and_fail_closed_api(self):
+        from tests.test_clipper_v2_and_long_docs import _make_text_pdf_bytes
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ProductLibrary"
+            (root / "LegalTrigger").mkdir(parents=True)
+            (root / "ASG").mkdir(parents=True)
+            (root / "THE-SEED-copy").mkdir(parents=True)
+
+            # 1) PDF in LegalTrigger subfolder
+            pdf_bytes = _make_text_pdf_bytes(["FCRA Compliance Strategy\nSection 611 dispute verification steps."])
+            (root / "LegalTrigger" / "fcra-brief.pdf").write_bytes(pdf_bytes)
+            # Identical duplicate PDF in another subfolder -> MUST deduplicate by content hash!
+            (root / "THE-SEED-copy" / "fcra-brief-copy.pdf").write_bytes(pdf_bytes)
+
+            # 2) DOCX in ASG subfolder
+            docx_buf = io.BytesIO()
+            with zipfile.ZipFile(docx_buf, "w") as zf:
+                zf.writestr("word/document.xml", '<w:document xmlns:w="x"><w:p><w:r><w:t>ASG Strategic Housing Blueprint and Capital Stack.</w:t></w:r></w:p></w:document>')
+            (root / "ASG" / "blueprint.docx").write_bytes(docx_buf.getvalue())
+
+            # 3) Markdown spec + ignored package-lock.json
+            (root / "LegalTrigger" / "spec.md").write_text("# LegalTrigger Core Spec\n\nAutomated federal compliance evidence ledger.\n", encoding="utf-8")
+            (root / "package-lock.json").write_text('{"name":"ignored","lockfileVersion":3}', encoding="utf-8")
+
+            summary = source_formats.summarize_knowledge_folder(root)
+            self.assertEqual(summary["file_count"], 4)
+            self.assertEqual(summary["duplicate_file_count"], 1)
+            self.assertEqual(summary["unique_file_count"], 3)
+            self.assertEqual(summary["file_types"]["pdf"], 2)
+            self.assertEqual(summary["file_types"]["docx"], 1)
+            self.assertEqual(summary["file_types"]["md"], 1)
+
+            pdf1 = source_formats.conversations_from_file(root / "LegalTrigger" / "fcra-brief.pdf", root, "folder:fld_1")[0]
+            pdf2 = source_formats.conversations_from_file(root / "THE-SEED-copy" / "fcra-brief-copy.pdf", root, "folder:fld_1")[0]
+            self.assertEqual(pdf1["id"], pdf2["id"])  # exact content-addressed deduplication
+            self.assertEqual(pdf1["folder_project"], "LegalTrigger")
+            self.assertIn("Section 611", pdf1["messages"][0]["content"])
+
+            docx_rec = source_formats.conversations_from_file(root / "ASG" / "blueprint.docx", root, "folder:fld_1")[0]
+            self.assertEqual(docx_rec["folder_project"], "ASG")
+            self.assertIn("Capital Stack", docx_rec["messages"][0]["content"])
+
+            # 4) End-to-end Knowledge Folder API control plane (fail-closed!)
+            data_dir = Path(tmp) / "data"
+            data_dir.mkdir(parents=True, exist_ok=True)
+            app = create_app(mode="local", data_dir=data_dir)
+            client = TestClient(app)
+
+            pair = client.post("/api/v2/seedbridge/pair/start", json={}).json()
+            claimed = client.post("/api/v2/seedbridge/device/claim", json={"code": pair["code"], "name": "Billy-PC"}).json()
+            dev_id = claimed["device_id"]
+            dev_headers = {"Authorization": f"Bearer {claimed['token']}"}
+
+            # Drive root & bare home directory MUST be rejected (400)
+            self.assertEqual(client.post(f"/api/v2/seedbridge/devices/{dev_id}/folders", json={"path": "C:\\"}).status_code, 400)
+            self.assertEqual(client.post(f"/api/v2/seedbridge/devices/{dev_id}/folders", json={"path": "C:\\Users\\SEEDN"}).status_code, 400)
+
+            # Valid folder succeeds (201)
+            added = client.post(
+                f"/api/v2/seedbridge/devices/{dev_id}/folders",
+                json={"path": str(root), "project_name": "Product Library", "enabled": True},
+            )
+            self.assertEqual(added.status_code, 201, added.text)
+            folders = added.json()["device"]["custom_folders"]
+            self.assertEqual(len(folders), 1)
+            fid = folders[0]["id"]
+
+            # Heartbeat returns custom_folders to companion
+            rep = client.post("/api/v2/seedbridge/device/report", headers=dev_headers, json={"state": "ready"})
+            self.assertEqual(rep.status_code, 200)
+            self.assertEqual(rep.json()["custom_folders"][0]["id"], fid)
+
+            # Delivery for enabled folder succeeds (202); unknown folder fails closed (403)
+            ok = client.post("/api/v2/seedbridge/device/import", headers=dev_headers, json={"provider": f"folder:{fid}", "conversations": [pdf1, docx_rec]})
+            self.assertEqual(ok.status_code, 202, ok.text)
+            bad = client.post("/api/v2/seedbridge/device/import", headers=dev_headers, json={"provider": "folder:fld_other", "conversations": [pdf1]})
+            self.assertEqual(bad.status_code, 403)
+
+            # Disabling folder immediately blocks further delivery (403)
+            tog = client.post(f"/api/v2/seedbridge/devices/{dev_id}/folders/{fid}/toggle", json={"enabled": False})
+            self.assertEqual(tog.status_code, 200)
+            blocked = client.post("/api/v2/seedbridge/device/import", headers=dev_headers, json={"provider": f"folder:{fid}", "conversations": [pdf1]})
+            self.assertEqual(blocked.status_code, 403)
+
+            # Deleting folder removes it cleanly
+            rem = client.delete(f"/api/v2/seedbridge/devices/{dev_id}/folders/{fid}")
+            self.assertEqual(rem.status_code, 200)
+            self.assertEqual(rem.json()["device"]["custom_folders"], [])
 
 
 if __name__ == "__main__":

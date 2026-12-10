@@ -5,7 +5,9 @@ Downloads / exports is never pre-selected). Scoped per (workspace_id, owner_id).
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import sqlite3
 import time
 from contextlib import closing
@@ -13,10 +15,23 @@ from pathlib import Path
 from typing import Any
 
 ONLINE_WINDOW_SECONDS = 90
+MAX_CUSTOM_FOLDERS = 25
 
 
 def _now() -> int:
     return int(time.time())
+
+
+def _validate_folder_path(raw_path: str) -> str:
+    cleaned = str(raw_path or "").strip().strip('"').strip("'")
+    if not cleaned or len(cleaned) > 400:
+        raise ValueError("Enter a valid folder path on your computer")
+    norm = cleaned.replace("\\", "/").rstrip("/")
+    if not norm or norm in {"/", "~"} or re.match(r"^[A-Za-z]:$", norm):
+        raise ValueError("Choose a specific folder (for example Downloads\\PDFs), not an entire drive")
+    if re.match(r"^[A-Za-z]:/users/[^/]+$", norm, flags=re.I) or re.match(r"^/(?:home|users)/[^/]+$", norm, flags=re.I):
+        raise ValueError("Choose a specific subfolder (for example Documents\\MyProject), not your entire user home folder")
+    return cleaned
 
 
 class SeedBridgeDeviceStore:
@@ -44,6 +59,7 @@ class SeedBridgeDeviceStore:
                     state TEXT NOT NULL DEFAULT 'paired',
                     paused INTEGER NOT NULL DEFAULT 0,
                     authorized_providers_json TEXT NOT NULL DEFAULT '[]',
+                    custom_folders_json TEXT NOT NULL DEFAULT '[]',
                     discovered_json TEXT NOT NULL DEFAULT '[]',
                     progress_json TEXT NOT NULL DEFAULT '{}',
                     errors_json TEXT NOT NULL DEFAULT '[]',
@@ -59,6 +75,9 @@ class SeedBridgeDeviceStore:
                     ON seedbridge_devices(workspace_id, owner_id, revoked_at);
                 """
             )
+            cols = {r[1] for r in db.execute("PRAGMA table_info(seedbridge_devices)").fetchall()}
+            if "custom_folders_json" not in cols:
+                db.execute("ALTER TABLE seedbridge_devices ADD COLUMN custom_folders_json TEXT NOT NULL DEFAULT '[]'")
 
     def _row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
         now = _now()
@@ -73,6 +92,7 @@ class SeedBridgeDeviceStore:
             "paused": bool(row["paused"]),
             "online": (now - last_seen) <= ONLINE_WINDOW_SECONDS and row["revoked_at"] is None,
             "authorized_providers": json.loads(row["authorized_providers_json"] or "[]"),
+            "custom_folders": json.loads((row["custom_folders_json"] if "custom_folders_json" in row.keys() else "[]") or "[]"),
             "discovered": json.loads(row["discovered_json"] or "[]"),
             "progress": json.loads(row["progress_json"] or "{}"),
             "errors": json.loads(row["errors_json"] or "[]"),
@@ -258,3 +278,120 @@ class SeedBridgeDeviceStore:
                 """,
                 (max(0, int(delivered_count)), now, now, device_id),
             )
+
+    def add_custom_folder(
+        self,
+        workspace_id: str,
+        owner_id: str,
+        device_id: str,
+        *,
+        path: str,
+        label: str = "",
+        project_name: str = "",
+        enabled: bool = True,
+    ) -> dict[str, Any] | None:
+        clean_path = _validate_folder_path(path)
+        norm_key = clean_path.replace("\\", "/").rstrip("/").lower()
+        tail = clean_path.replace("\\", "/").rstrip("/").split("/")[-1] or "Folder"
+        clean_label = (str(label or "").strip() or tail)[:80]
+        clean_project = str(project_name or "").strip()[:80]
+        now = _now()
+        with closing(self._connect()) as db, db:
+            row = db.execute(
+                "SELECT * FROM seedbridge_devices WHERE device_id = ? AND workspace_id = ? AND owner_id = ? AND revoked_at IS NULL",
+                (device_id, workspace_id, owner_id),
+            ).fetchone()
+            if not row:
+                return None
+            folders = json.loads(row["custom_folders_json"] or "[]")
+            existing = next((f for f in folders if str(f.get("path", "")).replace("\\", "/").rstrip("/").lower() == norm_key), None)
+            if existing:
+                existing["label"] = clean_label
+                existing["project_name"] = clean_project
+                existing["enabled"] = bool(enabled)
+            else:
+                if len(folders) >= MAX_CUSTOM_FOLDERS:
+                    raise ValueError(f"Maximum of {MAX_CUSTOM_FOLDERS} Knowledge Folders per computer reached")
+                fid = "fld_" + hashlib.sha256(f"{device_id}|{norm_key}".encode("utf-8")).hexdigest()[:10]
+                folders.append({
+                    "id": fid,
+                    "path": clean_path,
+                    "label": clean_label,
+                    "project_name": clean_project,
+                    "enabled": bool(enabled),
+                    "created_at": now,
+                })
+            db.execute(
+                """
+                UPDATE seedbridge_devices
+                SET custom_folders_json = ?, rescan_requested_at = ?, sync_requested_at = CASE WHEN ? THEN ? ELSE sync_requested_at END
+                WHERE device_id = ? AND workspace_id = ? AND owner_id = ? AND revoked_at IS NULL
+                """,
+                (json.dumps(folders), now, 1 if enabled else 0, now, device_id, workspace_id, owner_id),
+            )
+            updated = db.execute("SELECT * FROM seedbridge_devices WHERE device_id = ?", (device_id,)).fetchone()
+        return self._row_to_dict(updated)
+
+    def remove_custom_folder(
+        self,
+        workspace_id: str,
+        owner_id: str,
+        device_id: str,
+        folder_id: str,
+    ) -> dict[str, Any] | None:
+        now = _now()
+        with closing(self._connect()) as db, db:
+            row = db.execute(
+                "SELECT * FROM seedbridge_devices WHERE device_id = ? AND workspace_id = ? AND owner_id = ? AND revoked_at IS NULL",
+                (device_id, workspace_id, owner_id),
+            ).fetchone()
+            if not row:
+                return None
+            folders = json.loads(row["custom_folders_json"] or "[]")
+            kept = [f for f in folders if f.get("id") != folder_id]
+            db.execute(
+                """
+                UPDATE seedbridge_devices
+                SET custom_folders_json = ?, rescan_requested_at = ?
+                WHERE device_id = ? AND workspace_id = ? AND owner_id = ? AND revoked_at IS NULL
+                """,
+                (json.dumps(kept), now, device_id, workspace_id, owner_id),
+            )
+            updated = db.execute("SELECT * FROM seedbridge_devices WHERE device_id = ?", (device_id,)).fetchone()
+        return self._row_to_dict(updated)
+
+    def toggle_custom_folder(
+        self,
+        workspace_id: str,
+        owner_id: str,
+        device_id: str,
+        folder_id: str,
+        enabled: bool,
+    ) -> dict[str, Any] | None:
+        now = _now()
+        with closing(self._connect()) as db, db:
+            row = db.execute(
+                "SELECT * FROM seedbridge_devices WHERE device_id = ? AND workspace_id = ? AND owner_id = ? AND revoked_at IS NULL",
+                (device_id, workspace_id, owner_id),
+            ).fetchone()
+            if not row:
+                return None
+            folders = json.loads(row["custom_folders_json"] or "[]")
+            found = False
+            for f in folders:
+                if f.get("id") == folder_id:
+                    f["enabled"] = bool(enabled)
+                    found = True
+                    break
+            if not found:
+                return None
+            db.execute(
+                """
+                UPDATE seedbridge_devices
+                SET custom_folders_json = ?, rescan_requested_at = ?, sync_requested_at = CASE WHEN ? THEN ? ELSE sync_requested_at END
+                WHERE device_id = ? AND workspace_id = ? AND owner_id = ? AND revoked_at IS NULL
+                """,
+                (json.dumps(folders), now, 1 if enabled else 0, now, device_id, workspace_id, owner_id),
+            )
+            updated = db.execute("SELECT * FROM seedbridge_devices WHERE device_id = ?", (device_id,)).fetchone()
+        return self._row_to_dict(updated)

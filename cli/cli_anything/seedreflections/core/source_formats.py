@@ -55,7 +55,7 @@ def _iter_jsonl_lines(path: Path):
             yield line
 
 CONVERSATION_SUFFIXES = {".json", ".jsonl"}
-WORK_DOC_SUFFIXES = {".md", ".markdown", ".txt", ".rst", ".csv"}
+WORK_DOC_SUFFIXES = {".md", ".markdown", ".txt", ".rst", ".csv", ".pdf", ".docx"}
 PROVIDER_SUFFIXES = {
     "aider": {".md"},
     "antigravity_docs": {".md"},
@@ -70,7 +70,13 @@ _EXPORT_SUBDIR_HINTS = (
     "takeout", "google ai studio", "ai studio", "my activity", "gemini",
     "drive", "calendar", "keep", "mail", "gmail", "chatgpt", "openai", "claude", "anthropic", "grok",
 )
-_MAX_WORK_DOC_BYTES = 2 * 1024 * 1024
+_MAX_WORK_DOC_BYTES = 5 * 1024 * 1024
+_MAX_WORK_PDF_BYTES = 50 * 1024 * 1024
+_MAX_WORK_DOCX_BYTES = 25 * 1024 * 1024
+_SKIP_FOLDER_FILENAMES = frozenset({
+    "package-lock.json", "package.json", "tsconfig.json", "jsconfig.json", "composer.json",
+    "yarn.lock", "pnpm-lock.yaml", "license.txt", "license.md", ".eslintrc.json", "manifest.json",
+})
 _MAX_MBOX_MSG_BYTES = 2 * 1024 * 1024
 _MAX_MBOX_STREAM_BYTES = 50 * 1024 * 1024 * 1024
 _MEDIA_AND_BINARY_EXTS = frozenset({
@@ -610,16 +616,24 @@ def eligible_file(path: Path, provider: str) -> bool:
             if "google ai studio" in low:
                 return _looks_like_ai_export_json(path)
         return False
-    if provider == "folder":
+    if provider == "folder" or provider.startswith("folder:"):
         suffix = path.suffix.lower()
+        name_low = path.name.lower()
+        if name_low in _SKIP_FOLDER_FILENAMES or name_low.startswith("~$"):
+            return False
         if suffix in CONVERSATION_SUFFIXES:
-            return True
-        if suffix in WORK_DOC_SUFFIXES:
-            name_low = path.name.lower()
-            if name_low in {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "license.txt", "license.md"}:
-                return False
             try:
                 st = path.stat()
+                return 2 <= st.st_size <= _MAX_WORK_PDF_BYTES
+            except OSError:
+                return False
+        if suffix in WORK_DOC_SUFFIXES:
+            try:
+                st = path.stat()
+                if suffix == ".pdf":
+                    return 64 <= st.st_size <= _MAX_WORK_PDF_BYTES
+                if suffix == ".docx":
+                    return 64 <= st.st_size <= _MAX_WORK_DOCX_BYTES
                 return 20 <= st.st_size <= _MAX_WORK_DOC_BYTES
             except OSError:
                 return False
@@ -1376,8 +1390,240 @@ def _humanize_doc_title(path: Path, text: str) -> str:
     return (" ".join(pretty) or stem or "Document")[:120]
 
 
-def _parse_markdown_or_work_doc(path: Path, root: Path, platform_label: str) -> dict[str, Any] | None:
+def _content_fingerprint(text: str) -> str:
+    """Deterministic SHA-256 content hash used for cross-folder duplicate detection."""
+    norm = re.sub(r"\s+", " ", str(text or "").strip())
+    return hashlib.sha256(norm.encode("utf-8", errors="replace")).hexdigest()
+
+
+def _derive_folder_project(relative: str, project_override: str | None = None, root_name: str = "") -> str:
+    """Map a file's folder location inside a user-authorized Knowledge Folder to a clean project label."""
+    parts = [p.strip() for p in relative.replace("\\", "/").split("/") if p.strip()]
+    if len(parts) >= 2:
+        sub = parts[0]
+        if sub.lower() not in {"pdf", "pdfs", "word", "docs", "documents", "files", "markdown", "md", "snapshots", "legacy"}:
+            return sub[:80]
+    if project_override and str(project_override).strip():
+        return str(project_override).strip()[:80]
+    if len(parts) >= 2:
+        return parts[0][:80]
+    return (root_name or "Knowledge Folder").strip()[:80]
+
+
+def _chunk_text_segments(text: str, prefix: str, rec_id: str, created_at: str | None = None, max_chunk: int = 6000) -> list[dict[str, Any]]:
+    """Split a long PDF/DOCX/MD work document into zero-truncation searchable segments."""
+    lines = str(text or "").replace("\r\n", "\n").splitlines()
+    messages: list[dict[str, Any]] = []
+    buf: list[str] = []
+    cur_len = 0
+    for line in lines:
+        s = line.strip()
+        buf.append(line)
+        cur_len += len(line) + 1
+        if cur_len >= max_chunk and (not s or s.startswith("[Page ") or s.startswith("[")):
+            body = "\n".join(buf).strip()
+            if body:
+                head = f"{prefix}\n\n" if not messages and prefix else ""
+                messages.append({
+                    "id": f"{rec_id}:p{len(messages) + 1}",
+                    "role": "user",
+                    "content": head + body,
+                    "created_at": created_at,
+                })
+            buf = []
+            cur_len = 0
+    if buf:
+        body = "\n".join(buf).strip()
+        if body:
+            head = f"{prefix}\n\n" if not messages and prefix else ""
+            messages.append({
+                "id": f"{rec_id}:p{len(messages) + 1}",
+                "role": "user",
+                "content": head + body,
+                "created_at": created_at,
+            })
+    return messages
+
+
+def _parse_folder_docx(path: Path, root: Path, project_name: str | None = None) -> dict[str, Any] | None:
+    """Extract text from a Word (.docx) document inside a user-authorized Knowledge Folder (stdlib only)."""
+    from xml.etree import ElementTree
+
+    paragraphs: list[str] = []
+    try:
+        with zipfile.ZipFile(path) as pkg:
+            names = [n for n in pkg.namelist() if n.startswith("word/") and n.endswith(".xml")]
+            ordered = [n for n in ("word/document.xml", "word/footnotes.xml", "word/endnotes.xml", "word/comments.xml") if n in names]
+            ordered += sorted(n for n in names if n.startswith("word/header") or n.startswith("word/footer"))
+            for name in ordered:
+                try:
+                    xml_root = ElementTree.fromstring(pkg.read(name))
+                    text = " ".join(node.text or "" for node in xml_root.iter() if node.tag.endswith("}t")).strip()
+                    if text:
+                        paragraphs.append(text if name == "word/document.xml" else f"[{Path(name).stem}]\n{text}")
+                except Exception:
+                    continue
+    except Exception:
+        return None
+    full_text = "\n\n".join(paragraphs).strip()
+    if len(full_text) < 20:
+        return None
+    relative = path.relative_to(root).as_posix()
+    folder_project = _derive_folder_project(relative, project_name, root.name)
+    fp = _content_fingerprint(full_text)
+    rec_id = f"workdoc:{fp[:20]}"
+    title = _humanize_doc_title(path, full_text)
+    mtime_iso = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
+    prefix = f"Project folder: {folder_project} · Source file: {relative}"
+    messages = _chunk_text_segments(full_text, prefix, rec_id, created_at=mtime_iso)
+    if not messages:
+        return None
+    return {
+        "id": rec_id,
+        "title": title,
+        "source_platform": "work_folder",
+        "source_path": relative,
+        "folder_project": folder_project,
+        "content_sha256": fp,
+        "created_at": mtime_iso,
+        "updated_at": mtime_iso,
+        "messages": messages,
+    }
+
+
+def _parse_folder_pdf(path: Path, root: Path, project_name: str | None = None) -> dict[str, Any] | None:
+    """Extract text from ANY readable PDF inside a user-authorized Knowledge Folder (deduped by content SHA-256)."""
+    # If this PDF is a browser-printed AI conversation PDF, preserve its exact AI platform & speaker turns!
+    ai_platform = _detect_ai_chat_pdf_platform(path)
+    if ai_platform:
+        parsed = _parse_ai_chat_pdf(path, root)
+        if parsed:
+            relative = path.relative_to(root).as_posix()
+            parsed["folder_project"] = _derive_folder_project(relative, project_name, root.name)
+            joined = "\n".join(str(m.get("content") or "") for m in parsed.get("messages") or [])
+            parsed["content_sha256"] = _content_fingerprint(joined)
+            return parsed
+    try:
+        import logging
+        logging.getLogger("pypdf").setLevel(logging.ERROR)
+        from pypdf import PdfReader
+    except Exception:
+        return None
+    try:
+        reader = PdfReader(str(path), strict=False)
+    except Exception:
+        return None
+    raw_pages: list[tuple[int, str]] = []
+    for idx, page in enumerate(reader.pages, 1):
+        try:
+            raw_pages.append((idx, page.extract_text() or ""))
+        except Exception:
+            raw_pages.append((idx, ""))
+    banner_hits = sum(1 for _, t in raw_pages if "Take your curiosity further" in t or "Scan to get the ChatGPT app" in t)
+    strip_chrome = banner_hits >= 2
+    cleaned_pages: list[str] = []
+    for idx, raw_t in raw_pages:
+        t = str(raw_t or "").replace("\r\n", "\n")
+        if strip_chrome:
+            for pat in _AI_PDF_PRINT_NOISE:
+                t = pat.sub("", t)
+        t = re.sub(r"\n{3,}", "\n\n", t).strip()
+        if t:
+            cleaned_pages.append(f"[Page {idx}]\n{t}")
+    full_text = "\n\n".join(cleaned_pages).strip()
+    if len(full_text) < 20:
+        return None
+    relative = path.relative_to(root).as_posix()
+    folder_project = _derive_folder_project(relative, project_name, root.name)
+    fp = _content_fingerprint(full_text)
+    rec_id = f"workdoc:{fp[:20]}"
+    meta = reader.metadata or {}
+    meta_title = str(meta.get("/Title") or "").strip()
+    if meta_title.lower() in {"", "(anonymous)", "untitled", "microsoft word"}:
+        title = _humanize_doc_title(path, full_text)
+    else:
+        title = meta_title[:120]
+    mtime_iso = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
+    prefix = f"Project folder: {folder_project} · Source file: {relative} ({len(cleaned_pages)} pages)"
+    messages = _chunk_text_segments(full_text, prefix, rec_id, created_at=mtime_iso)
+    if not messages:
+        return None
+    return {
+        "id": rec_id,
+        "title": title,
+        "source_platform": "work_folder",
+        "source_path": relative,
+        "folder_project": folder_project,
+        "content_sha256": fp,
+        "created_at": mtime_iso,
+        "updated_at": mtime_iso,
+        "messages": messages,
+    }
+
+
+def summarize_knowledge_folder(root: Path, max_files: int = 5000) -> dict[str, Any]:
+    """Fast read-only inventory of a user-selected Knowledge Folder: file counts by type, subfolders/projects, and exact duplicate count."""
+    files = candidate_conversation_files(root, "folder", max_files=max_files)
+    type_counts: dict[str, int] = {}
+    subprojects: dict[str, int] = {}
+    size_buckets: dict[int, list[Path]] = {}
+    for p in files:
+        ext = p.suffix.lower().lstrip(".") or "other"
+        if ext == "markdown":
+            ext = "md"
+        type_counts[ext] = type_counts.get(ext, 0) + 1
+        try:
+            rel = p.relative_to(root).as_posix()
+            parts = rel.split("/")
+            if len(parts) >= 2:
+                subprojects[parts[0]] = subprojects.get(parts[0], 0) + 1
+            sz = p.stat().st_size
+            size_buckets.setdefault(sz, []).append(p)
+        except OSError:
+            pass
+    # Only hash files that share an identical byte size -> accurate duplicate count in milliseconds
+    duplicate_files = 0
+    for sz, group in size_buckets.items():
+        if len(group) < 2 or sz == 0:
+            continue
+        seen_hashes: set[str] = set()
+        for gp in group:
+            try:
+                h = hashlib.sha256()
+                with gp.open("rb") as fh:
+                    for chunk in iter(lambda: fh.read(131072), b""):
+                        h.update(chunk)
+                dig = h.hexdigest()
+                if dig in seen_hashes:
+                    duplicate_files += 1
+                else:
+                    seen_hashes.add(dig)
+            except OSError:
+                continue
+    top_subprojects = [
+        {"name": name, "files": cnt}
+        for name, cnt in sorted(subprojects.items(), key=lambda kv: kv[1], reverse=True)[:12]
+    ]
+    return {
+        "file_count": len(files),
+        "unique_file_count": max(0, len(files) - duplicate_files),
+        "duplicate_file_count": duplicate_files,
+        "file_types": type_counts,
+        "subprojects": top_subprojects,
+    }
+
+
+def _parse_markdown_or_work_doc(path: Path, root: Path, platform_label: str, project_name: str | None = None) -> dict[str, Any] | None:
     """Normalize a local Antigravity documentation artifact or project work doc into an archive record."""
+    if platform_label == "work_folder" and path.suffix.lower() in {".md", ".markdown"}:
+        # Preserve speaker turns if a Markdown file in a Knowledge Folder is a saved AI chat transcript!
+        ai_md = _parse_ai_chat_markdown(path, root)
+        if ai_md:
+            relative = path.relative_to(root).as_posix()
+            ai_md["folder_project"] = _derive_folder_project(relative, project_name, root.name)
+            joined = "\n".join(str(m.get("content") or "") for m in ai_md.get("messages") or [])
+            ai_md["content_sha256"] = _content_fingerprint(joined)
+            return ai_md
     try:
         text = path.read_text(encoding="utf-8-sig", errors="replace").strip()
     except OSError:
@@ -1386,30 +1632,39 @@ def _parse_markdown_or_work_doc(path: Path, root: Path, platform_label: str) -> 
         return None
     relative = path.relative_to(root).as_posix()
     title = _humanize_doc_title(path, text)
+    fp = _content_fingerprint(text)
     if platform_label == "antigravity_docs":
         conv_folder = relative.split("/", 1)[0] if "/" in relative else path.parent.name
         rec_id = f"antigravity-doc:{conv_folder}:{path.stem}"
+        folder_project = ""
     else:
-        digest = hashlib.sha256(relative.encode("utf-8")).hexdigest()[:16]
-        rec_id = f"workdoc:{digest}"
+        # Content-addressed ID automatically deduplicates identical copies across folders (e.g. THE-SEED-main (1)/(3))
+        rec_id = f"workdoc:{fp[:20]}"
+        folder_project = _derive_folder_project(relative, project_name, root.name)
     mtime_iso = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
     body = text[:200_000]
-    return {
+    prefix = f"Project folder: {folder_project} · Source file: {relative}" if folder_project else f"Source file: {relative}"
+    messages = _chunk_text_segments(body, prefix, rec_id, created_at=mtime_iso) if len(body) > 12000 else [
+        {
+            "id": f"{rec_id}:body",
+            "role": "user",
+            "content": f"{prefix}\n\n{body}",
+            "created_at": mtime_iso,
+        }
+    ]
+    out: dict[str, Any] = {
         "id": rec_id,
         "title": title,
         "source_platform": platform_label,
         "source_path": relative,
+        "content_sha256": fp,
         "created_at": mtime_iso,
         "updated_at": mtime_iso,
-        "messages": [
-            {
-                "id": f"{rec_id}:body",
-                "role": "user",
-                "content": f"Source file: {relative}\n\n{body}",
-                "created_at": mtime_iso,
-            }
-        ],
+        "messages": messages,
     }
+    if folder_project:
+        out["folder_project"] = folder_project
+    return out
 
 
 def _extract_email_body(msg: Any) -> str:
@@ -1543,17 +1798,28 @@ def _iter_mbox_stream(binary_stream: Any, relative: str):
             yield parsed
 
 
-def iter_conversations_from_file(path: Path, root: Path, provider: str):
-    """Yield one conversation at a time from large JSON arrays, multi-GB Takeout/AI ZIPs, .mbox mail, docs, HTML/ICS exports, and known logs."""
+def iter_conversations_from_file(path: Path, root: Path, provider: str, project_name: str | None = None):
+    """Yield one conversation at a time from large JSON arrays, multi-GB Takeout/AI ZIPs, .mbox mail, PDFs, DOCX, docs, HTML/ICS exports, and known logs."""
     relative = path.relative_to(root).as_posix()
     suffix = path.suffix.lower()
+    is_folder = provider == "folder" or provider.startswith("folder:")
     if provider == "antigravity_docs" and suffix == ".md":
         doc = _parse_markdown_or_work_doc(path, root, "antigravity_docs")
         if doc:
             yield doc
         return
-    if provider == "folder" and suffix in WORK_DOC_SUFFIXES:
-        doc = _parse_markdown_or_work_doc(path, root, "work_folder")
+    if is_folder and suffix == ".pdf":
+        doc = _parse_folder_pdf(path, root, project_name=project_name)
+        if doc:
+            yield doc
+        return
+    if is_folder and suffix == ".docx":
+        doc = _parse_folder_docx(path, root, project_name=project_name)
+        if doc:
+            yield doc
+        return
+    if is_folder and suffix in WORK_DOC_SUFFIXES:
+        doc = _parse_markdown_or_work_doc(path, root, "work_folder", project_name=project_name)
         if doc:
             yield doc
         return
@@ -1655,5 +1921,5 @@ def iter_conversations_from_file(path: Path, root: Path, provider: str):
             yield normalized
 
 
-def conversations_from_file(path: Path, root: Path, provider: str) -> list[dict[str, Any]]:
-    return list(iter_conversations_from_file(path, root, provider))
+def conversations_from_file(path: Path, root: Path, provider: str, project_name: str | None = None) -> list[dict[str, Any]]:
+    return list(iter_conversations_from_file(path, root, provider, project_name=project_name))

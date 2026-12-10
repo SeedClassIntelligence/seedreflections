@@ -72,12 +72,23 @@ class DeviceReportBody(BaseModel):
 
 
 class DeviceImportBody(BaseModel):
-    provider: str = Field(..., min_length=1, max_length=40)
+    provider: str = Field(..., min_length=1, max_length=64)
     conversations: list[dict[str, Any]] = Field(..., min_length=1, max_length=100)
 
 
 class AuthorizeBody(BaseModel):
     providers: list[str] = Field(default_factory=list, max_length=30)
+
+
+class AddFolderBody(BaseModel):
+    path: str = Field(..., min_length=2, max_length=400)
+    label: str = Field(default="", max_length=80)
+    project_name: str = Field(default="", max_length=80)
+    enabled: bool = True
+
+
+class ToggleFolderBody(BaseModel):
+    enabled: bool
 
 
 class ControlBody(BaseModel):
@@ -157,6 +168,7 @@ def report_seedbridge_device(
         "active": True,
         "paused": updated["paused"],
         "authorized_providers": updated["authorized_providers"],
+        "custom_folders": updated.get("custom_folders", []),
         "sync_requested_at": updated["sync_requested_at"],
         "rescan_requested_at": updated["rescan_requested_at"],
     }
@@ -176,28 +188,39 @@ def import_from_seedbridge_device(
     if device["paused"]:
         raise HTTPException(status_code=409, detail="SeedBridge syncing is paused in SeedReflections")
     provider = body.provider.strip().lower()
-    if provider not in set(device["authorized_providers"]):
+    if provider.startswith("folder:"):
+        folder_id = provider.split(":", 1)[1]
+        allowed_folders = {
+            str(f.get("id") or "").lower()
+            for f in (device.get("custom_folders") or [])
+            if f.get("enabled")
+        }
+        if folder_id not in allowed_folders:
+            raise HTTPException(status_code=403, detail=f"Knowledge Folder '{folder_id}' is not enabled in SeedReflections")
+    elif provider not in set(device["authorized_providers"]):
         raise HTTPException(status_code=403, detail=f"Platform '{provider}' is not authorized in SeedReflections")
 
     normalized = []
+    default_platform = "work_folder" if provider.startswith("folder:") else provider
     for item in body.conversations:
         if not isinstance(item, dict):
             continue
         rec = dict(item)
-        rec.setdefault("source_platform", provider)
+        rec.setdefault("source_platform", default_platform)
         normalized.append(rec)
     if not normalized:
         raise HTTPException(status_code=400, detail="No valid conversations in batch")
 
     payload = json.dumps({"conversations": normalized}, ensure_ascii=False)
-    filename = f"{provider}-seedbridge-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}.json"
+    safe_tag = re.sub(r"[^a-z0-9_-]+", "-", provider).strip("-") or "seedbridge"
+    filename = f"{safe_tag}-seedbridge-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}.json"
     ws_id = verified["workspace_id"]
     if runtime.mode == "local" and ws_id == "local":
         result = archive_store.import_json(payload, filename)
     elif runtime.legacy_data_bridge:
         result = tenant_archive_store.import_json(ws_id, payload, filename)
     else:
-        result = runtime.repo.import_conversations(ws_id, normalized, filename=filename, platform=provider)
+        result = runtime.repo.import_conversations(ws_id, normalized, filename=filename, platform=default_platform)
     delivered = int(result.get("conversation_count") or len(normalized))
     store.record_delivery(verified["id"], delivered)
     runtime.event_bus.publish(
@@ -232,6 +255,66 @@ def authorize_seedbridge_platforms(
     updated = store.set_authorized_providers(session.workspace_id, owner_id, device_id, body.providers)
     if not updated:
         raise HTTPException(status_code=404, detail="SeedBridge device not found")
+    return {"device": updated}
+
+
+@router.post("/devices/{device_id}/folders", status_code=201)
+def add_seedbridge_knowledge_folder(
+    device_id: str,
+    body: AddFolderBody,
+    session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Explicitly authorize a user-selected local Knowledge Folder (PDFs, Markdown, Word docs, notes) for read-only sync."""
+    store = _store(runtime)
+    owner_id = session.user_id or "owner"
+    try:
+        updated = store.add_custom_folder(
+            session.workspace_id,
+            owner_id,
+            device_id,
+            path=body.path,
+            label=body.label,
+            project_name=body.project_name,
+            enabled=body.enabled,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    if not updated:
+        raise HTTPException(status_code=404, detail="SeedBridge device not found")
+    return {"device": updated}
+
+
+@router.delete("/devices/{device_id}/folders/{folder_id}")
+def remove_seedbridge_knowledge_folder(
+    device_id: str,
+    folder_id: str,
+    session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Remove a user-selected Knowledge Folder from SeedBridge sync (already imported library entries remain)."""
+    store = _store(runtime)
+    owner_id = session.user_id or "owner"
+    updated = store.remove_custom_folder(session.workspace_id, owner_id, device_id, folder_id)
+    if not updated:
+        raise HTTPException(status_code=404, detail="SeedBridge device not found")
+    return {"device": updated}
+
+
+@router.post("/devices/{device_id}/folders/{folder_id}/toggle")
+def toggle_seedbridge_knowledge_folder(
+    device_id: str,
+    folder_id: str,
+    body: ToggleFolderBody,
+    session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Enable or pause a user-selected Knowledge Folder without removing it."""
+    store = _store(runtime)
+    owner_id = session.user_id or "owner"
+    updated = store.toggle_custom_folder(session.workspace_id, owner_id, device_id, folder_id, body.enabled)
+    if not updated:
+        raise HTTPException(status_code=404, detail="SeedBridge device or folder not found")
     return {"device": updated}
 
 

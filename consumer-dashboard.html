@@ -3775,10 +3775,12 @@ async function loadSeedBridgeDevices(silent) {
       var lastSyncTxt = dev.last_sync_at ? new Date(dev.last_sync_at * 1000).toLocaleString() : 'Not synced yet';
       var progressHtml = '';
       if (dev.state === 'syncing' && dev.progress && dev.progress.provider) {
+        var dupNote = dev.progress.duplicates_skipped ? (' · ' + Number(dev.progress.duplicates_skipped).toLocaleString() + ' duplicates skipped') : '';
+        var progLabel = String(dev.progress.provider).indexOf('folder:') === 0 ? 'Knowledge Folder' : providerLabel(dev.progress.provider);
         progressHtml = '<div style="margin:10px 0;padding:8px 10px;border-radius:8px;background:rgba(57,208,216,.08);border:1px solid rgba(57,208,216,.25);font-size:12px;color:var(--cyan)">'
-          + 'Syncing <strong>' + escHtml(providerLabel(dev.progress.provider)) + '</strong>: '
+          + 'Syncing <strong>' + escHtml(progLabel) + '</strong>: '
           + Number(dev.progress.checked || 0).toLocaleString() + ' / ' + Number(dev.progress.total || 0).toLocaleString()
-          + ' files (' + Number(dev.progress.delivered || 0).toLocaleString() + ' conversations delivered)</div>';
+          + ' files (' + Number(dev.progress.delivered || 0).toLocaleString() + ' synced' + dupNote + ')</div>';
       }
       var errorsHtml = '';
       if (Array.isArray(dev.errors) && dev.errors.length) {
@@ -3788,13 +3790,17 @@ async function loadSeedBridgeDevices(silent) {
           + '</div></details>';
       }
       var discovered = Array.isArray(dev.discovered) ? dev.discovered : [];
+      var aiDiscovered = discovered.filter(function (p) { return p.kind !== 'knowledge_folder'; });
+      var folderSummaryById = {};
+      discovered.forEach(function (p) { if (p.kind === 'knowledge_folder' && p.folder_id) folderSummaryById[p.folder_id] = p; });
+
       var checklistHtml = '';
-      if (!discovered.length) {
+      if (!aiDiscovered.length) {
         checklistHtml = '<div style="font-size:12px;color:var(--text-muted);padding:8px 0">Scanning this computer for local AI conversations…</div>';
       } else {
         checklistHtml = '<div style="font-size:12px;color:var(--text-muted);margin:10px 0 8px">Choose which AI apps to authorize (read-only). Nothing syncs until you check and save:</div>'
           + '<div class="sb-dev-checks" data-device-id="' + escHtml(dev.device_id) + '" style="display:grid;gap:6px">'
-          + discovered.map(function (p) {
+          + aiDiscovered.map(function (p) {
               var checked = authSet[p.provider] ? ' checked' : '';
               var isDownloads = p.provider === 'exports';
               var badge = isDownloads ? ' <span style="font-size:11px;color:#e3a94a">(opt-in · personal Downloads folder)</span>' : '';
@@ -3810,6 +3816,53 @@ async function loadSeedBridgeDevices(silent) {
           + '<button type="button" class="btn btn-primary btn-sm" onclick="saveSeedBridgeAuthorization(\'' + escHtml(dev.device_id) + '\')">Save &amp; Sync Selected</button>'
           + '</div>';
       }
+
+      var customFolders = Array.isArray(dev.custom_folders) ? dev.custom_folders : [];
+      var foldersListHtml = customFolders.map(function (f) {
+        var sum = folderSummaryById[f.id] || null;
+        var ftParts = [];
+        if (sum && sum.file_types) {
+          ['pdf', 'md', 'docx', 'txt', 'json', 'csv'].forEach(function (k) {
+            if (sum.file_types[k]) ftParts.push(Number(sum.file_types[k]).toLocaleString() + ' ' + k.toUpperCase());
+          });
+        }
+        var dupBadge = (sum && sum.duplicate_file_count) ? (' · ' + Number(sum.duplicate_file_count).toLocaleString() + ' duplicates auto-skipped') : '';
+        var statLine = sum
+          ? (sum.exists === false
+              ? '<span style="color:var(--red)">Folder not found on computer</span>'
+              : (ftParts.length ? ftParts.join(' · ') : (Number(sum.file_count || 0).toLocaleString() + ' files')) + dupBadge)
+          : 'Waiting for SeedBridge scan…';
+        var subHtml = (sum && Array.isArray(sum.subprojects) && sum.subprojects.length)
+          ? '<div style="font-size:11px;color:var(--text-dim);margin-left:22px;margin-top:4px">Subfolders mapped to projects: '
+            + sum.subprojects.slice(0, 6).map(function (sp) { return '<code>' + escHtml(sp.name) + '</code> (' + Number(sp.files || 0) + ')'; }).join(' · ')
+            + '</div>'
+          : '';
+        var projTag = f.project_name ? ' <span class="seed-badge" style="font-size:10.5px;background:var(--green-glow);color:var(--green)">Project: ' + escHtml(f.project_name) + '</span>' : '';
+        return '<div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg)">'
+          + '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">'
+          + '<label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox"' + (f.enabled ? ' checked' : '') + ' onchange="toggleSeedBridgeFolder(\'' + escHtml(dev.device_id) + '\',\'' + escHtml(f.id) + '\',this.checked)"> <strong>' + escHtml(f.label || f.path) + '</strong>' + projTag + '</label>'
+          + '<div style="display:flex;align-items:center;gap:8px"><span style="font-size:11.5px;color:var(--text-muted)">' + statLine + '</span>'
+          + '<button type="button" class="btn btn-ghost btn-sm" style="color:var(--red);padding:2px 8px;min-height:26px" onclick="removeSeedBridgeFolder(\'' + escHtml(dev.device_id) + '\',\'' + escHtml(f.id) + '\')">Remove</button></div>'
+          + '</div>'
+          + '<div style="font-size:11px;color:var(--text-dim);margin-left:22px;word-break:break-all">' + escHtml(f.path || '') + '</div>'
+          + subHtml
+          + '</div>';
+      }).join('');
+
+      var knowledgeFoldersHtml = '<div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">'
+        + '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:4px">'
+        + '<strong style="font-size:13px">Your Knowledge Folders (PDFs, Markdown, Word Docs)</strong>'
+        + '<span style="font-size:11px;color:var(--text-muted)">Explicit opt-in · Auto-deduplicated · Subfolders keep project names</span>'
+        + '</div>'
+        + '<div style="font-size:11.5px;color:var(--text-muted);margin-bottom:8px">Add any specific folder you want SeedReflections to index (for example <code>Downloads\\PDFs</code>, <code>Downloads\\Word Documents</code>, or <code>Documents\\Product and Subject Library</code>). Nothing outside folders you explicitly add is ever scanned.</div>'
+        + (foldersListHtml ? '<div style="display:grid;gap:6px;margin-bottom:10px">' + foldersListHtml + '</div>' : '')
+        + '<div style="display:grid;grid-template-columns:minmax(220px,1.5fr) minmax(130px,.7fr) auto;gap:6px;align-items:center">'
+        + '<input type="text" id="sb-folder-path-' + escHtml(dev.device_id) + '" class="filter-select" placeholder="Folder path (e.g. C:\\Users\\You\\Downloads\\PDFs)" style="width:100%">'
+        + '<input type="text" id="sb-folder-project-' + escHtml(dev.device_id) + '" class="filter-select" placeholder="Project tag (optional)" style="width:100%">'
+        + '<button type="button" class="btn btn-secondary btn-sm" onclick="addSeedBridgeFolder(\'' + escHtml(dev.device_id) + '\')">+ Add Folder</button>'
+        + '</div>'
+        + '</div>';
+
       return '<div style="border:1px solid var(--border);border-radius:12px;padding:14px;background:var(--bg-elevated);margin-bottom:10px">'
         + '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">'
         + '<div><strong style="font-size:14px">' + escHtml(dev.name || 'My Computer') + '</strong> ' + statusPill
@@ -3820,11 +3873,69 @@ async function loadSeedBridgeDevices(silent) {
         + '<button type="button" class="btn btn-ghost btn-sm" onclick="controlSeedBridgeDevice(\'' + escHtml(dev.device_id) + '\',\'' + (dev.paused ? 'resume' : 'pause') + '\')">' + (dev.paused ? 'Resume' : 'Pause') + '</button>'
         + '<button type="button" class="btn btn-ghost btn-sm" style="color:var(--red)" onclick="controlSeedBridgeDevice(\'' + escHtml(dev.device_id) + '\',\'disconnect\')">Disconnect</button>'
         + '</div></div>'
-        + progressHtml + errorsHtml + checklistHtml
+        + progressHtml + errorsHtml + checklistHtml + knowledgeFoldersHtml
         + '</div>';
     }).join('');
   } catch (err) {
     if (!silent) showToast('Could not load SeedBridge devices.');
+  }
+}
+
+async function addSeedBridgeFolder(deviceId) {
+  var pathEl = document.getElementById('sb-folder-path-' + deviceId);
+  var projEl = document.getElementById('sb-folder-project-' + deviceId);
+  var folderPath = pathEl ? String(pathEl.value || '').trim() : '';
+  var projectName = projEl ? String(projEl.value || '').trim() : '';
+  if (!folderPath) {
+    showToast('Enter the full folder path on your computer (e.g. C:\\Users\\You\\Downloads\\PDFs).');
+    return;
+  }
+  try {
+    var resp = await productFetch('/seedbridge/devices/' + encodeURIComponent(deviceId) + '/folders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: folderPath, project_name: projectName, enabled: true })
+    });
+    var data = {};
+    try { data = await resp.json(); } catch (e) {}
+    if (!resp.ok) throw new Error(data.detail || data.error || 'Could not add Knowledge Folder');
+    if (pathEl) pathEl.value = '';
+    if (projEl) projEl.value = '';
+    showToast('Knowledge Folder added — SeedBridge is scanning & deduplicating it now.');
+    _ensureSeedBridgePolling();
+    await loadSeedBridgeDevices(true);
+  } catch (err) {
+    showToast((err && err.message) || 'Could not add Knowledge Folder.');
+  }
+}
+
+async function toggleSeedBridgeFolder(deviceId, folderId, enabled) {
+  try {
+    var resp = await productFetch('/seedbridge/devices/' + encodeURIComponent(deviceId) + '/folders/' + encodeURIComponent(folderId) + '/toggle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: !!enabled })
+    });
+    if (!resp.ok) throw new Error('Could not update folder state');
+    showToast(enabled ? 'Knowledge Folder enabled — syncing in background.' : 'Knowledge Folder paused.');
+    if (enabled) _ensureSeedBridgePolling();
+    await loadSeedBridgeDevices(true);
+  } catch (err) {
+    showToast((err && err.message) || 'Could not update Knowledge Folder.');
+  }
+}
+
+async function removeSeedBridgeFolder(deviceId, folderId) {
+  if (!window.confirm('Stop syncing this Knowledge Folder? Documents already imported will remain in your Library.')) return;
+  try {
+    var resp = await productFetch('/seedbridge/devices/' + encodeURIComponent(deviceId) + '/folders/' + encodeURIComponent(folderId), {
+      method: 'DELETE'
+    });
+    if (!resp.ok) throw new Error('Could not remove Knowledge Folder');
+    showToast('Knowledge Folder removed from SeedBridge.');
+    await loadSeedBridgeDevices(true);
+  } catch (err) {
+    showToast((err && err.message) || 'Could not remove Knowledge Folder.');
   }
 }
 
