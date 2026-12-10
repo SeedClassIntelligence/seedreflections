@@ -65,8 +65,18 @@
       show('p-coverage', false);
     }
     if (oneSided) show('diag-box', true);
-    $('p-first').textContent = result.messages[0].text.slice(0, 220);
+    var firstText = String(result.messages[0].text || '');
+    var totalWordsStr = result.wordCount != null ? Number(result.wordCount).toLocaleString() + ' words' : result.messages.length + ' messages';
+    if ($('p-preview-label')) {
+      $('p-preview-label').textContent = 'Snippet of message 1 of ' + result.messages.length + ' — all ' + totalWordsStr + ' captured (click Open Markdown View to read all):';
+    }
+    $('p-first').textContent = firstText.length > 220 ? (firstText.slice(0, 220) + '…') : firstText;
     $('p-notice').textContent = extraNotice ? (extraNotice + ' · ' + result.notice) : result.notice;
+    if ($('send')) {
+      $('send').textContent = 'Save to SeedReflections';
+      $('send').disabled = false;
+    }
+    show('open-sr', false);
     show('send', isPaired);
     show('preview', true);
     show('sweep-banner', false);
@@ -487,7 +497,7 @@
 
   $('send').addEventListener('click', async function () {
     if (!captured) return;
-    var button = $('send'); button.disabled = true; setError(''); setStatus('Saving…');
+    var button = $('send'); button.disabled = true; button.textContent = 'Saving…'; setError(''); setStatus('Saving to SeedReflections…');
     try {
       var saved = await store().get(['server', 'token']);
       var result = await S.send(saved.server, saved.token, captured);
@@ -501,10 +511,25 @@
           });
         }
       } catch (e) {}
-      setStatus('Saved ' + (result.message_count || captured.messages.length) + ' messages. Open SeedReflections to review them.');
-    } catch (e) { setStatus(''); setError(e.message || 'Could not save.'); }
+      var savedCount = result.message_count || captured.messages.length;
+      button.textContent = '✓ Saved (' + savedCount + ' messages)';
+      show('open-sr', true);
+      setStatus('Saved ' + savedCount + ' messages (' + Number(captured.wordCount || 0).toLocaleString() + ' words) to ' + saved.server + '.');
+    } catch (e) {
+      button.textContent = 'Save to SeedReflections';
+      setStatus('');
+      setError(e.message || 'Could not save.');
+    }
     button.disabled = false;
   });
+
+  if ($('open-sr')) {
+    $('open-sr').addEventListener('click', async function () {
+      var saved = await store().get(['server']);
+      var base = (saved && saved.server) || 'https://seedreflections.com';
+      chrome.tabs.create({ url: base.replace(/\/$/, '') + '/consumer' });
+    });
+  }
 
   $('disconnect').addEventListener('click', async function () {
     var saved = await store().get(['server']);

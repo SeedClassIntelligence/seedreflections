@@ -29,7 +29,7 @@
 
   // Detect UI chrome buttons/toolbars embedded inside AI message containers (e.g. "Copy code", "Edit", feedback icons)
   var CHROME_TAGS = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, SVG: 1, BUTTON: 1, TEXTAREA: 1, INPUT: 1, SELECT: 1, CANVAS: 1, AUDIO: 1, VIDEO: 1, 'PLASMO-CSUI': 1 };
-  var CHROME_LABELS = /^(copy|copy code|copied!?|edit|retry|regenerate|read aloud|good response|bad response|share|export|switch model|like|dislike|more actions|sources|cite|convert chat to pdf)$/i;
+  var CHROME_LABELS = /^(copy|copy code|copied!?|edit|retry|regenerate|read aloud|good response|bad response|share|export|switch model|like|dislike|more actions|sources|cite|convert chat to pdf|convert to pdf|chatgpt can make mistakes\.?\s*(?:check important info\.?)?|claude can make mistakes\.?.*)$/i;
 
   function isSkippedNode(el) {
     if (!el || el.nodeType !== 1) return false;
@@ -940,7 +940,12 @@
   }
 
   function buildResult(site, doc, loc, rawMessages, extra) {
-    var found = stripInternal(rawMessages.filter(function (m) { return m && m.text; }));
+    var found = stripInternal(rawMessages.filter(function (m) {
+      if (!m || !m.text) return false;
+      var t = clean(m.text);
+      if (!t || CHROME_LABELS.test(t)) return false;
+      return true;
+    }));
     if (!found.length) {
       return { ok: false, reason: 'no_messages', platform: site.platform,
         message: 'No messages were found on this page. Open a conversation first. If one is open, the site may have changed its layout; use that service’s export instead.' };
@@ -1333,7 +1338,7 @@
       } catch (e) {}
     }
     var report = {
-      version: '0.5.5',
+      version: '0.5.6',
       host: loc.hostname,
       pathShape: pathShape,
       supported: !!site,

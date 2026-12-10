@@ -234,11 +234,15 @@
     if (!currentCapture || !pairedCreds || !S) return;
     var btn = document.getElementById('btn-save-sr');
     btn.disabled = true;
+    btn.textContent = 'Saving…';
     setStatus('Saving to ' + pairedCreds.server + '…');
     try {
       var res = await S.send(pairedCreds.server, pairedCreds.token, currentCapture);
-      setStatus('Saved ' + (res.message_count || currentCapture.messages.length) + ' messages to ' + pairedCreds.server + '!');
+      var cnt = res.message_count || currentCapture.messages.length;
+      btn.textContent = '✓ Saved (' + cnt + ' msgs)';
+      setStatus('Saved ' + cnt + ' messages (' + Number(currentCapture.wordCount || 0).toLocaleString() + ' words) to ' + pairedCreds.server + '!');
     } catch (e) {
+      btn.textContent = 'Save to SeedReflections';
       setStatus((e && e.message) || 'Could not save to SeedReflections.', true);
     }
     btn.disabled = false;
