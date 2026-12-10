@@ -187,8 +187,11 @@ _TENANT_CONV_META_COLS_C = (
 )
 
 
-def list_conversations(workspace_id, query="", limit=500, offset=0):
+def list_conversations(workspace_id, query="", limit=500, offset=0, platform=""):
     initialize()
+    plat = str(platform or "").strip().lower()
+    plat_clause = " AND LOWER(COALESCE(NULLIF(TRIM(c.platform),''),'unknown'))=?" if plat else ""
+    plat_clause_plain = " AND LOWER(COALESCE(NULLIF(TRIM(platform),''),'unknown'))=?" if plat else ""
     with _connect() as db:
         if query.strip():
             tokens = [t for t in re.findall(r"[A-Za-z0-9_-]{2,}", query.strip())][:6]
@@ -199,6 +202,9 @@ def list_conversations(workspace_id, query="", limit=500, offset=0):
                     like_t = f"%{tok}%"
                     clauses.append("(c.title LIKE ? OR EXISTS (SELECT 1 FROM tenant_messages m WHERE m.conversation_id=c.id AND m.workspace_id=c.workspace_id AND m.content LIKE ?))")
                     params.extend([like_t, like_t])
+                if plat:
+                    clauses.append("LOWER(COALESCE(NULLIF(TRIM(c.platform),''),'unknown'))=?")
+                    params.append(plat)
                 rows = db.execute(
                     f"""SELECT {_TENANT_CONV_META_COLS_C} FROM tenant_conversations c
                         WHERE c.workspace_id=? AND {' AND '.join(clauses)}
@@ -207,17 +213,22 @@ def list_conversations(workspace_id, query="", limit=500, offset=0):
                 ).fetchall()
             else:
                 like = f"%{query.strip()}%"
+                args = [workspace_id, like, like] + ([plat] if plat else []) + [limit, offset]
                 rows = db.execute(f"""SELECT DISTINCT {_TENANT_CONV_META_COLS_C} FROM tenant_conversations c LEFT JOIN tenant_messages m
                   ON m.conversation_id=c.id AND m.workspace_id=c.workspace_id
-                  WHERE c.workspace_id=? AND (c.title LIKE ? OR m.content LIKE ?)
-                  ORDER BY c.updated_at DESC, c.created_at DESC LIMIT ? OFFSET ?""", (workspace_id, like, like,limit,offset)).fetchall()
+                  WHERE c.workspace_id=? AND (c.title LIKE ? OR m.content LIKE ?){plat_clause}
+                  ORDER BY c.updated_at DESC, c.created_at DESC LIMIT ? OFFSET ?""", tuple(args)).fetchall()
         else:
-            rows = db.execute(f"SELECT {_TENANT_CONV_META_COLS} FROM tenant_conversations WHERE workspace_id=? ORDER BY updated_at DESC, created_at DESC LIMIT ? OFFSET ?", (workspace_id,limit,offset)).fetchall()
+            args = [workspace_id] + ([plat] if plat else []) + [limit, offset]
+            rows = db.execute(f"SELECT {_TENANT_CONV_META_COLS} FROM tenant_conversations WHERE workspace_id=?{plat_clause_plain} ORDER BY updated_at DESC, created_at DESC LIMIT ? OFFSET ?", tuple(args)).fetchall()
     return [dict(row) for row in rows]
 
 
-def count_conversations(workspace_id,query=""):
+def count_conversations(workspace_id, query="", platform=""):
     initialize()
+    plat = str(platform or "").strip().lower()
+    plat_clause = " AND LOWER(COALESCE(NULLIF(TRIM(c.platform),''),'unknown'))=?" if plat else ""
+    plat_clause_plain = " AND LOWER(COALESCE(NULLIF(TRIM(platform),''),'unknown'))=?" if plat else ""
     with _connect() as db:
         if query.strip():
             tokens = [t for t in re.findall(r"[A-Za-z0-9_-]{2,}", query.strip())][:6]
@@ -228,15 +239,49 @@ def count_conversations(workspace_id,query=""):
                     like_t = f"%{tok}%"
                     clauses.append("(c.title LIKE ? OR EXISTS (SELECT 1 FROM tenant_messages m WHERE m.conversation_id=c.id AND m.workspace_id=c.workspace_id AND m.content LIKE ?))")
                     params.extend([like_t, like_t])
+                if plat:
+                    clauses.append("LOWER(COALESCE(NULLIF(TRIM(c.platform),''),'unknown'))=?")
+                    params.append(plat)
                 return db.execute(
                     f"SELECT COUNT(*) FROM tenant_conversations c WHERE c.workspace_id=? AND {' AND '.join(clauses)}",
                     tuple(params),
                 ).fetchone()[0]
             like=f"%{query.strip()}%"
-            return db.execute("""SELECT COUNT(DISTINCT c.id) FROM tenant_conversations c LEFT JOIN tenant_messages m
+            args = [workspace_id, like, like] + ([plat] if plat else [])
+            return db.execute(f"""SELECT COUNT(DISTINCT c.id) FROM tenant_conversations c LEFT JOIN tenant_messages m
               ON m.conversation_id=c.id AND m.workspace_id=c.workspace_id
-              WHERE c.workspace_id=? AND (c.title LIKE ? OR m.content LIKE ?)""",(workspace_id,like,like)).fetchone()[0]
-        return db.execute("SELECT COUNT(*) FROM tenant_conversations WHERE workspace_id=?",(workspace_id,)).fetchone()[0]
+              WHERE c.workspace_id=? AND (c.title LIKE ? OR m.content LIKE ?){plat_clause}""", tuple(args)).fetchone()[0]
+        args = [workspace_id] + ([plat] if plat else [])
+        return db.execute(f"SELECT COUNT(*) FROM tenant_conversations WHERE workspace_id=?{plat_clause_plain}", tuple(args)).fetchone()[0]
+
+
+def get_conversation_messages_page(workspace_id, conversation_id, offset=0, limit=60, around_message_id=None):
+    initialize()
+    lim = max(1, min(int(limit or 60), 250))
+    with _connect() as db:
+        row = db.execute(f"SELECT {_TENANT_CONV_META_COLS} FROM tenant_conversations WHERE id=? AND workspace_id=?", (conversation_id, workspace_id)).fetchone()
+        if not row:
+            return None
+        total = int(db.execute("SELECT COUNT(*) FROM tenant_messages WHERE conversation_id=? AND workspace_id=?", (conversation_id, workspace_id)).fetchone()[0])
+        off = max(0, int(offset or 0))
+        if around_message_id:
+            hit = db.execute("SELECT ordinal FROM tenant_messages WHERE id=? AND conversation_id=? AND workspace_id=?", (str(around_message_id), conversation_id, workspace_id)).fetchone()
+            if hit is not None:
+                off = max(0, int(hit["ordinal"]) - lim // 2)
+        msgs = db.execute(
+            "SELECT * FROM tenant_messages WHERE conversation_id=? AND workspace_id=? ORDER BY ordinal LIMIT ? OFFSET ?",
+            (conversation_id, workspace_id, lim, off),
+        ).fetchall()
+    items = [dict(m) for m in msgs]
+    return {
+        "conversation": dict(row),
+        "messages": items,
+        "total_messages": total,
+        "offset": off,
+        "limit": lim,
+        "has_prev": off > 0,
+        "has_next": (off + len(items)) < total,
+    }
 
 
 def get_conversation(workspace_id, conversation_id):
@@ -443,6 +488,38 @@ def review(workspace_id, candidate_id, action):
     result = dict(candidate)
     result["status"] = mapped[action]
     return result
+
+
+def bulk_review_preview(workspace_id, scope="rule_based", kind=None, platform=None, query=None):
+    """Read-only preview of what bulk_review(action='reject') would dismiss and what AI items remain untouched."""
+    initialize()
+    if scope not in {"rule_based", "all_pending", "filtered"}:
+        raise ValueError("Bulk review scope must be rule_based, all_pending, or filtered")
+    clauses = ["workspace_id=?"]
+    params = [workspace_id]
+    clauses.append("status='pending'" if scope == "all_pending" else "status IN ('pending','deferred')")
+    if scope == "rule_based":
+        clauses.append("(extraction_method IS NULL OR extraction_method NOT LIKE 'ai_architectural%')")
+    if kind:
+        clauses.append("kind=?"); params.append(kind)
+    if platform:
+        clauses.append("conversation_id IN (SELECT id FROM tenant_conversations WHERE workspace_id=? AND LOWER(COALESCE(NULLIF(TRIM(platform),''),'unknown'))=?)")
+        params.extend([workspace_id, str(platform).lower()])
+    if query and str(query).strip():
+        like = f"%{str(query).strip()}%"
+        clauses.append("(title LIKE ? OR interpretation LIKE ?)"); params.extend([like, like])
+    where_sql = " AND ".join(clauses)
+    with _connect() as db:
+        count = int(db.execute(f"SELECT COUNT(*) FROM tenant_candidates WHERE {where_sql}", params).fetchone()[0])
+        ai_preserved = int(db.execute(
+            "SELECT COUNT(*) FROM tenant_candidates WHERE workspace_id=? AND status IN ('pending','deferred') AND extraction_method LIKE 'ai_architectural%'",
+            (workspace_id,),
+        ).fetchone()[0])
+        samples = [
+            {"id": r["id"], "title": r["title"], "kind": r["kind"]}
+            for r in db.execute(f"SELECT id, title, kind FROM tenant_candidates WHERE {where_sql} ORDER BY created_at DESC LIMIT 6", params).fetchall()
+        ]
+    return {"count": count, "ai_preserved_count": ai_preserved, "sample_items": samples, "scope": scope}
 
 
 def bulk_review(workspace_id, action, scope="rule_based", kind=None, platform=None, query=None):

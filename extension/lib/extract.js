@@ -29,8 +29,22 @@
   }
 
   // Detect UI chrome buttons/toolbars embedded inside AI message containers (e.g. "Copy code", "Edit", feedback icons)
-  var CHROME_TAGS = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, SVG: 1, BUTTON: 1, TEXTAREA: 1, INPUT: 1, SELECT: 1, CANVAS: 1, AUDIO: 1, VIDEO: 1, 'PLASMO-CSUI': 1, 'MAT-ICON': 1, 'MS-CHAT-TURN-OPTIONS': 1, 'MS-TURN-ACTIONS': 1, 'MS-FEEDBACK-BUTTONS': 1 };
+  var CHROME_TAGS = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, SVG: 1, BUTTON: 1, TEXTAREA: 1, INPUT: 1, SELECT: 1, CANVAS: 1, AUDIO: 1, VIDEO: 1, 'PLASMO-CSUI': 1, 'MAT-ICON': 1, 'MS-CHAT-TURN-OPTIONS': 1, 'MS-TURN-ACTIONS': 1, 'MS-TURN-OPTIONS': 1, 'MS-FEEDBACK-BUTTONS': 1, 'MS-THOUGHT-CHUNK': 1, 'MS-PROMPT-RUN-SETTINGS': 1, 'MAT-EXPANSION-PANEL-HEADER': 1 };
   var CHROME_LABELS = /^(copy|copy code|copy as markdown|copied!?|edit|retry|rerun|rerun this turn|regenerate|read aloud|good response|bad response|share|export|switch model|like|dislike|more actions|sources|cite|compare|branch from here|delete|user|model|thoughts|thinking process|expand to view model thoughts|collapse to hide model thoughts|convert chat to pdf|convert to pdf|chatgpt can make mistakes\.?\s*(?:check important info\.?)?|claude can make mistakes\.?.*|google ai models may make mistakes\.?.*)$/i;
+  var ICON_CHROME_LINE = /^(edit|content_copy|more_vert|auto_awesome|thought|thoughts|keyboard_arrow_down|keyboard_arrow_up|expand_more|expand_less|thumb_up|thumb_down|open_in_new|refresh|rerun|close|check|code|tune|token|spark|sparkles|visibility|compare|delete|share|copy|user|model|stop|play_arrow|add|remove|flag|info|warning|help|settings|menu|search|download|upload|volume_up)$/i;
+
+  function isIconOrChromeOnlyText(text) {
+    var s = clean(text || '');
+    if (!s) return true;
+    var lines = s.split(/\s*[\r\n]+\s*/).map(function (ln) { return ln.trim(); }).filter(Boolean);
+    if (!lines.length) return true;
+    for (var i = 0; i < lines.length; i++) {
+      var words = lines[i].split(/\s+/).filter(Boolean);
+      var allChrome = words.length > 0 && words.every(function (w) { return ICON_CHROME_LINE.test(w); });
+      if (!allChrome && !CHROME_LABELS.test(lines[i])) return false;
+    }
+    return true;
+  }
 
   function isSkippedNode(el) {
     if (!el || el.nodeType !== 1) return false;
@@ -44,7 +58,7 @@
       var testId = (el.getAttribute('data-testid') || '').toLowerCase();
       if (/(^|[-_])(copy-turn|copy-code|action-bar|turn-action|feedback|citation-pill)([-_]|$)|^copy$/.test(testId)) return true;
       var cls = typeof el.className === 'string' ? el.className : '';
-      if (/\bsr-only\b|\bvisually-hidden\b|\bturn-action-controls\b|\bturn-footer\b|\bactions-container\b|\bauthor-label\b|\bturn-options\b|\bturn-header\b|\bthought-header\b|\bmodel-thought-toggle\b|\bmat-mdc-icon-button\b|acrobat-chatgpt/i.test(cls)) return true;
+      if (/\bsr-only\b|\bvisually-hidden\b|\bturn-action-controls\b|\bturn-footer\b|\bactions-container\b|\bauthor-label\b|\bturn-options\b|\bturn-options-menu\b|\bturn-header\b|\bthought-header\b|\bthought-container\b|\bthought-panel\b|\bmodel-thought\b|\bmodel-thought-toggle\b|\bmat-mdc-icon-button\b|\bmat-expansion-panel-header\b|\bmaterial-symbols(?:-\w+)?\b|\bmaterial-icons(?:-\w+)?\b|\bgoogle-symbols\b|acrobat-chatgpt/i.test(cls)) return true;
     }
     return false;
   }
@@ -941,7 +955,8 @@
       function extractAiStudioBody(el, role) {
         var chunks = queryAllDeep(el, 'ms-text-chunk, ms-cmark-node, ms-prompt-chunk, .user-prompt-container, .model-prompt-container, .turn-content');
         var nonThought = chunks.filter(function (c) { return !isInsideThoughtChunk(c, el); });
-        var pool = nonThought.length ? nonThought : chunks;
+        // Never fall back to thought chunks when nonThought is empty
+        var pool = nonThought;
         var parts = [];
         pool.forEach(function (c) {
           if (hasAncestorIn(c, pool) || isInsideChromeContainer(c)) return;
@@ -950,27 +965,29 @@
             var ta = c.querySelector('textarea');
             if (ta && ta.value) md = clean(ta.value);
           }
-          if (md && !CHROME_LABELS.test(md)) parts.push(md);
+          if (md && !isIconOrChromeOnlyText(md)) parts.push(md);
         });
         var joined = clean(parts.join('\n\n'));
-        if (!joined) {
+        if (!joined && !chunks.some(function (c) { return isInsideThoughtChunk(c, el); })) {
           joined = markdownOf(el);
           if (!joined && role === 'user' && el.querySelector) {
             var turnTa = el.querySelector('textarea');
             if (turnTa && turnTa.value) joined = clean(turnTa.value);
           }
         }
-        return clean(joined.replace(/^(?:User|Model)\s*\n+/i, ''));
+        joined = clean(joined.replace(/^(?:User|Model)\s*\n+/i, ''));
+        return isIconOrChromeOnlyText(joined) ? '' : joined;
       }
       function readSelector(sel, priority, name) {
         var nodes = queryAllDeep(doc, sel);
         var items = [];
-        nodes.forEach(function (el) {
+        nodes.forEach(function (el, nodeIndex) {
           if (hasAncestorIn(el, nodes) || isInsideChromeContainer(el)) return;
-          var role = inferAiStudioRole(el, items.length);
+          var role = inferAiStudioRole(el, nodeIndex);
           var text = extractAiStudioBody(el, role);
           if (!text) return;
-          items.push({ role: role, text: text, domId: readDomId(el), _el: el });
+          var stableId = readDomId(el) || ('aistudio-turn-' + nodeIndex);
+          items.push({ role: role, text: text, domId: stableId, _el: el });
         });
         return { name: name, priority: priority, items: items, stats: roleStatsOf(items) };
       }
@@ -1021,7 +1038,7 @@
     var found = stripInternal(rawMessages.filter(function (m) {
       if (!m || !m.text) return false;
       var t = clean(m.text);
-      if (!t || CHROME_LABELS.test(t)) return false;
+      if (!t || CHROME_LABELS.test(t) || isIconOrChromeOnlyText(t)) return false;
       return true;
     }));
     if (!found.length) {
@@ -1063,11 +1080,41 @@
     return res;
   }
 
+  function countAiStudioTurnShells(doc) {
+    var shells = queryAllDeep(doc, 'ms-chat-turn');
+    var count = 0;
+    for (var i = 0; i < shells.length; i++) {
+      var el = shells[i];
+      if (!el) continue;
+      // Exclude standalone thought-only turns from expected turn count if possible
+      var nonThought = queryAllDeep(el, 'ms-text-chunk, ms-cmark-node, ms-prompt-chunk, .turn-content').filter(function (c) {
+        var cur = c;
+        while (cur && cur !== el) {
+          if ((cur.tagName || '').toUpperCase() === 'MS-THOUGHT-CHUNK') return false;
+          cur = cur.parentElement;
+        }
+        return true;
+      });
+      var hasThoughtOnly = !nonThought.length && queryAllDeep(el, 'ms-thought-chunk').length > 0;
+      if (!hasThoughtOnly) count++;
+    }
+    return count;
+  }
+
   function extract(doc, loc) {
     var site = siteFor(loc.hostname);
     if (!site) return { ok: false, reason: 'unsupported_site', message: 'This page is not a supported conversation page. Open a ChatGPT, Claude, Gemini, Google AI Studio, DeepSeek, Perplexity, or Grok thread and try again.' };
     var found = READERS[site.platform](doc).filter(function (m) { return m.text; });
-    return buildResult(site, doc, loc, found);
+    var extra = null;
+    if (site.platform === 'aistudio') {
+      var shellCount = countAiStudioTurnShells(doc);
+      if (shellCount > found.length) {
+        extra = {
+          notice: 'Google AI Studio virtualizes off-screen turns — captured ' + found.length + ' of ' + shellCount + ' turns. Run "Capture full thread" to scroll-hydrate all turns, or import the prompt JSON from Google Drive → Google AI Studio.'
+        };
+      }
+    }
+    return buildResult(site, doc, loc, found, extra);
   }
 
   function findScrollContainer(doc, win, firstMsgEl) {
@@ -1289,6 +1336,45 @@
       prevBottomSig = curBottomSig;
     }
 
+    // For Google AI Studio virtualized ms-chat-turn components, scroll each missing turn shell directly into view so it hydrates.
+    if (!cancelled && site.platform === 'aistudio') {
+      var seenIds = {};
+      for (var oi = 0; oi < ordered.length; oi++) {
+        if (ordered[oi].domId) seenIds[ordered[oi].domId] = true;
+      }
+      var turnNodes = queryAllDeep(doc, 'ms-chat-turn');
+      var domOrderMap = {};
+      for (var oi2 = 0; oi2 < turnNodes.length; oi2++) {
+        var oKey = readDomId(turnNodes[oi2]) || ('aistudio-turn-' + oi2);
+        domOrderMap[oKey] = oi2;
+      }
+      for (var ti = 0; ti < turnNodes.length && !cancelled; ti++) {
+        if (shouldCancel()) { cancelled = true; break; }
+        var turnEl = turnNodes[ti];
+        var turnKey = readDomId(turnEl) || ('aistudio-turn-' + ti);
+        if (seenIds[turnKey]) continue;
+        if (typeof turnEl.scrollIntoView === 'function') {
+          try { turnEl.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (e) { try { turnEl.scrollIntoView(); } catch (e2) {} }
+        }
+        await waitForSettle(container, win, Math.min(quietMs, 120), Math.min(maxWaitMs, 600));
+        var snapTurn = snapshotItems(site, doc);
+        if (snapTurn.length) {
+          ordered = mergeOrderedSnapshots(ordered, snapTurn, 'down');
+          for (var si = 0; si < snapTurn.length; si++) {
+            if (snapTurn[si].domId) seenIds[snapTurn[si].domId] = true;
+          }
+        }
+        if (onProgress) onProgress({ phase: 'sweeping', count: ordered.length, words: wordCountOf(ordered), step: downSteps + ti + 1 });
+      }
+      if (turnNodes.length && ordered.length > 1) {
+        ordered.sort(function (a, b) {
+          var ia = a.domId && Object.prototype.hasOwnProperty.call(domOrderMap, a.domId) ? domOrderMap[a.domId] : 1e9;
+          var ib = b.domId && Object.prototype.hasOwnProperty.call(domOrderMap, b.domId) ? domOrderMap[b.domId] : 1e9;
+          return ia - ib;
+        });
+      }
+    }
+
     // If user cancelled immediately before Phase 2 collected as much as Phase 1, keep the fuller snapshot
     if (cancelled && collected.length > ordered.length) {
       ordered = collected;
@@ -1301,15 +1387,19 @@
     var durationMs = Date.now() - startedAt;
     var finalStats = roleStatsOf(ordered);
     var oneSided = ordered.length >= 2 && (finalStats.user === 0 || finalStats.assistant === 0);
-    var completeCoverage = !cancelled && reachedTop && reachedBottom && !oneSided;
+    var totalTurnShells = site.platform === 'aistudio' ? countAiStudioTurnShells(doc) : 0;
+    var missingVirtualized = site.platform === 'aistudio' && totalTurnShells > ordered.length;
+    var completeCoverage = !cancelled && reachedTop && reachedBottom && !oneSided && !missingVirtualized;
     var label = site.label || site.platform || 'AI';
     var coverageLabel = cancelled
       ? 'Stopped early by user — ' + ordered.length + ' messages collected so far'
       : oneSided
         ? 'Incomplete capture: only ' + (finalStats.assistant === 0 ? 'your messages' : label + ' replies') + ' were read (' + finalStats.user + ' you · ' + finalStats.assistant + ' ' + label + '). Click "Copy layout report" or use Print / Save PDF.'
-        : completeCoverage
-          ? 'Full-thread coverage verified (top to bottom)'
-          : 'Partial scroll sweep — ' + (!reachedTop ? 'older messages may still be loading at the top' : 'reached step limit before bottom') + '. Re-run or use Print / Save PDF.';
+        : missingVirtualized
+          ? 'Google AI Studio virtualizes off-screen turns — captured ' + ordered.length + ' of ' + totalTurnShells + ' turns. Re-run Capture full thread or import the prompt JSON from Google Drive → Google AI Studio.'
+          : completeCoverage
+            ? 'Full-thread coverage verified (top to bottom)'
+            : 'Partial scroll sweep — ' + (!reachedTop ? 'older messages may still be loading at the top' : 'reached step limit before bottom') + '. Re-run or use Print / Save PDF.';
     if (extraLoaded > 0 && !oneSided) {
       coverageLabel += ' · +' + extraLoaded + ' lazy/virtualized message' + (extraLoaded === 1 ? '' : 's') + ' recovered';
     }
@@ -1438,7 +1528,7 @@
       } catch (e) {}
     }
     var report = {
-      version: '0.5.7',
+      version: '0.5.8',
       host: loc.hostname,
       pathShape: pathShape,
       supported: !!site,

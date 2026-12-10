@@ -26,10 +26,10 @@ class DarkConsoleDesignAndSpaTests(unittest.TestCase):
         app_css = (styles_dir / "app.css").read_text(encoding="utf-8")
         self.assertEqual(tokens.count("!important"), 0)
         self.assertEqual(app_css.count("!important"), 0)
-        for token in ("#06080f", "#0d1117", "#161b22", "#3fb950", "#39d0d8"):
+        for token in ("#fbfcfd", "#ffffff", "#f4f5f9", "#16794b", "#171d1b"):
             self.assertIn(token, tokens)
-        # Black text on primary action green per DESIGN.md contrast rule
-        self.assertIn("color: #000000;", app_css)
+        # White text on primary SeedReflections Green per Mercury Daylight contrast rule
+        self.assertIn("color: #ffffff;", app_css)
 
     def test_fastapi_serves_built_spa_and_blocks_path_traversal(self):
         dist_index = ROOT / "web" / "dist" / "index.html"

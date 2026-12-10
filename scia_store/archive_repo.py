@@ -243,11 +243,16 @@ class UnifiedArchiveRepository:
         limit: int = 500,
         offset: int = 0,
         sort: str = "newest",
+        platform: str = "",
     ) -> list[dict[str, Any]]:
         ws = _require_workspace(workspace_id)
         limit = max(1, min(int(limit), 2000))
         offset = max(0, int(offset))
         where, params = _search_clause(ws, query)
+        plat = str(platform or "").strip().lower()
+        if plat:
+            where = f"({where}) AND LOWER(COALESCE(NULLIF(TRIM(c.platform),''),'unknown')) = ?"
+            params = (*params, plat)
         order_map = {
             "newest": "COALESCE(c.updated_at, c.created_at) DESC, LOWER(c.title) ASC",
             "oldest": "COALESCE(c.updated_at, c.created_at) ASC, LOWER(c.title) ASC",
@@ -315,11 +320,66 @@ class UnifiedArchiveRepository:
                     updated += 1
         return {"scanned": scanned, "updated": updated}
 
-    def count_conversations(self, workspace_id: str, query: str = "") -> int:
+    def count_conversations(self, workspace_id: str, query: str = "", platform: str = "") -> int:
         ws = _require_workspace(workspace_id)
         where, params = _search_clause(ws, query)
+        plat = str(platform or "").strip().lower()
+        if plat:
+            where = f"({where}) AND LOWER(COALESCE(NULLIF(TRIM(c.platform),''),'unknown')) = ?"
+            params = (*params, plat)
         with self.db.connect() as conn:
             return int(conn.execute(f"SELECT COUNT(*) FROM conversations c WHERE {where}", params).fetchone()[0])
+
+    def get_conversation_messages_page(
+        self,
+        workspace_id: str,
+        conversation_id: str,
+        *,
+        offset: int = 0,
+        limit: int = 60,
+        around_message_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        ws = _require_workspace(workspace_id)
+        lim = max(1, min(int(limit or 60), 250))
+        with self.db.connect() as conn:
+            conv = conn.execute(
+                "SELECT * FROM conversations WHERE workspace_id = ? AND id = ?",
+                (ws, conversation_id),
+            ).fetchone()
+            if not conv:
+                return None
+            total = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM messages WHERE workspace_id = ? AND conversation_id = ?",
+                    (ws, conversation_id),
+                ).fetchone()[0]
+            )
+            off = max(0, int(offset or 0))
+            if around_message_id:
+                hit = conn.execute(
+                    "SELECT ordinal FROM messages WHERE workspace_id = ? AND conversation_id = ? AND id = ?",
+                    (ws, conversation_id, str(around_message_id)),
+                ).fetchone()
+                if hit is not None:
+                    off = max(0, int(hit["ordinal"]) - lim // 2)
+            rows = conn.execute(
+                """SELECT id, source_id, ordinal, role, content, media_refs_json,
+                          timestamp_start_ms, timestamp_end_ms, created_at
+                   FROM messages
+                   WHERE workspace_id = ? AND conversation_id = ?
+                   ORDER BY ordinal ASC LIMIT ? OFFSET ?""",
+                (ws, conversation_id, lim, off),
+            ).fetchall()
+        msgs = [dict(m) for m in rows]
+        return {
+            "conversation": dict(conv),
+            "messages": msgs,
+            "total_messages": total,
+            "offset": off,
+            "limit": lim,
+            "has_prev": off > 0,
+            "has_next": (off + len(msgs)) < total,
+        }
 
     def get_conversation(self, workspace_id: str, conversation_id: str) -> dict[str, Any] | None:
         ws = _require_workspace(workspace_id)

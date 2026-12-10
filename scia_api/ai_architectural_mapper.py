@@ -14,6 +14,7 @@ from typing import Any
 
 import archive_store
 import tenant_archive_store
+import workspace_store
 from model_invoke import ModelCallError
 from scia_api.deps import AppRuntime
 from scia_api.model_gateway_v2 import ModelRoute
@@ -61,6 +62,14 @@ def _openrouter_fast_models() -> tuple[str, str]:
     return primary, fallback
 
 
+def _workspace_ai_settings(workspace_id: str) -> dict[str, Any]:
+    try:
+        ws = workspace_store.load_workspace(workspace_id=workspace_id)
+        return dict(ws.get("settings") or {})
+    except Exception:
+        return {}
+
+
 def resolve_mapper_route(
     runtime: AppRuntime,
     workspace_id: str,
@@ -69,16 +78,22 @@ def resolve_mapper_route(
     model: str | None = None,
     billed: str | None = None,
 ) -> ModelRoute:
-    """Resolve an active, spend-governed ModelRoute for AI architectural analysis."""
+    """Resolve an active, spend-governed ModelRoute honoring the user's saved AI mode & provider."""
     req_provider = (provider or "").strip().lower()
     req_model = (model or "").strip()
     req_billed = (billed or "").strip().lower()
     or_primary, or_fallback = _openrouter_fast_models()
+    saved = _workspace_ai_settings(workspace_id)
+    saved_mode = str(saved.get("api_mode") or ("managed" if runtime.mode != "local" else "self_hosted")).strip().lower()
+    saved_provider = str(saved.get("llm_provider") or "").strip().lower()
+    saved_model = str(saved.get("llm_model") or "").strip()
 
     if req_provider:
         use_billed = req_billed or ("platform" if req_provider == "ollama" else "")
         if not use_billed:
-            if runtime.gateway.resolve_workspace_key(workspace_id, req_provider):
+            if saved_mode == "self_hosted" and req_provider != "ollama":
+                use_billed = "own_key"
+            elif runtime.gateway.resolve_workspace_key(workspace_id, req_provider):
                 use_billed = "own_key"
             else:
                 use_billed = "platform"
@@ -94,7 +109,7 @@ def resolve_mapper_route(
             if req_provider == "ollama"
             else (openrouter_base_url() if req_provider == "openrouter" else "")
         )
-        default_mod = or_primary if req_provider == "openrouter" else (req_model or "qwen2.5:7b")
+        default_mod = or_primary if req_provider == "openrouter" else (req_model or saved_model or "qwen2.5:7b")
         fallbacks = (or_fallback,) if req_provider == "openrouter" and not req_model else ()
         return ModelRoute(
             provider=req_provider,
@@ -112,29 +127,90 @@ def resolve_mapper_route(
     platform_ai = catalog.get("platform_ai") or {}
     own_key = catalog.get("own_key") or {}
 
-    # 1. Prefer managed OpenRouter ZDR (fast/high-signal lane) when configured
+    # Respect saved Own-Key / Self-Hosted choice BEFORE falling back to managed platform AI!
+    if req_billed == "own_key" or saved_mode == "self_hosted":
+        if saved_provider and saved_provider not in {"managed", "ollama"}:
+            key = runtime.gateway.resolve_workspace_key(workspace_id, saved_provider)
+            if key:
+                chosen_model = req_model or saved_model or (
+                    or_primary if saved_provider == "openrouter" else next(
+                        (m for p in (own_key.get("providers") or []) if p.get("provider") == saved_provider for m in (p.get("models") or [])),
+                        "",
+                    )
+                )
+                return ModelRoute(
+                    provider=saved_provider,
+                    model=chosen_model,
+                    api_url=openrouter_base_url() if saved_provider == "openrouter" else "",
+                    api_key=key,
+                    billed="own_key",
+                    max_tokens=2048,
+                    timeout=90.0,
+                    fallback_models=(or_fallback,) if saved_provider == "openrouter" and not chosen_model else (),
+                    zdr=openrouter_zdr_enabled(),
+                )
+            if saved_mode == "self_hosted":
+                raise ValueError(
+                    f"Own-key mode is active for '{saved_provider}', but no personal API key is saved. Add your key in Settings or switch to Managed AI."
+                )
+
+        if saved_provider == "ollama":
+            for p in platform_ai.get("providers") or []:
+                if p.get("provider") == "ollama" and p.get("available"):
+                    installed = list(p.get("installed_models") or [])
+                    models = list(p.get("models") or [])
+                    return ModelRoute(
+                        provider="ollama",
+                        model=req_model or saved_model or (installed[0] if installed else (models[0] if models else "qwen2.5:7b")),
+                        api_url=os.environ.get("OLLAMA_HOST", ""),
+                        api_key="",
+                        billed="platform",
+                        max_tokens=2048,
+                        timeout=120.0,
+                    )
+
+        for p in own_key.get("providers") or []:
+            if p.get("connected"):
+                pid = str(p.get("provider") or "").lower()
+                models = list(p.get("models") or [])
+                chosen_model = req_model or (or_primary if pid == "openrouter" else (models[0] if models else ""))
+                return ModelRoute(
+                    provider=pid,
+                    model=chosen_model,
+                    api_url=openrouter_base_url() if pid == "openrouter" else "",
+                    api_key=runtime.gateway.resolve_workspace_key(workspace_id, pid),
+                    billed="own_key",
+                    max_tokens=2048,
+                    timeout=90.0,
+                    fallback_models=(or_fallback,) if pid == "openrouter" and not req_model else (),
+                    zdr=openrouter_zdr_enabled(),
+                )
+        if req_billed == "own_key":
+            raise ValueError("Own-key mode was requested, but no personal API key is connected.")
+
+    # Managed mode (or unset): prefer managed OpenRouter ZDR (fast/high-signal lane) when configured
     for p in platform_ai.get("providers") or []:
         if p.get("provider") == "openrouter" and p.get("available"):
             return ModelRoute(
                 provider="openrouter",
-                model=or_primary,
+                model=req_model or or_primary,
                 api_url=openrouter_base_url(),
                 api_key=runtime.gateway.resolve_platform_key("openrouter"),
                 billed="platform",
                 max_tokens=2048,
                 timeout=90.0,
-                fallback_models=(or_fallback,),
+                fallback_models=(or_fallback,) if not req_model else (),
                 zdr=openrouter_zdr_enabled(),
             )
 
-    # 2. Next prefer any other configured platform cloud provider
+    # Next prefer any other configured platform cloud provider
     for p in platform_ai.get("providers") or []:
         pid = str(p.get("provider") or "").lower()
         if pid and pid != "ollama" and p.get("available"):
             models = list(p.get("models") or [])
             return ModelRoute(
                 provider=pid,
-                model=models[0] if models else "",
+                model=req_model or (models[0] if models else ""),
                 api_url="",
                 api_key=runtime.gateway.resolve_platform_key(pid),
                 billed="platform",
@@ -143,12 +219,12 @@ def resolve_mapper_route(
                 zdr=openrouter_zdr_enabled(),
             )
 
-    # 3. Next prefer user's own connected BYOK provider
+    # Next prefer user's own connected BYOK provider
     for p in own_key.get("providers") or []:
         if p.get("connected"):
             pid = str(p.get("provider") or "").lower()
             models = list(p.get("models") or [])
-            chosen_model = or_primary if pid == "openrouter" else (models[0] if models else "")
+            chosen_model = req_model or (or_primary if pid == "openrouter" else (models[0] if models else ""))
             return ModelRoute(
                 provider=pid,
                 model=chosen_model,
@@ -157,18 +233,18 @@ def resolve_mapper_route(
                 billed="own_key",
                 max_tokens=2048,
                 timeout=90.0,
-                fallback_models=(or_fallback,) if pid == "openrouter" else (),
+                fallback_models=(or_fallback,) if pid == "openrouter" and not req_model else (),
                 zdr=openrouter_zdr_enabled(),
             )
 
-    # 4. Finally local Ollama if available
+    # Finally local Ollama if available
     for p in platform_ai.get("providers") or []:
         if p.get("provider") == "ollama" and p.get("available"):
             installed = list(p.get("installed_models") or [])
             models = list(p.get("models") or [])
             return ModelRoute(
                 provider="ollama",
-                model=installed[0] if installed else (models[0] if models else "qwen2.5:7b"),
+                model=req_model or (installed[0] if installed else (models[0] if models else "qwen2.5:7b")),
                 api_url=os.environ.get("OLLAMA_HOST", ""),
                 api_key="",
                 billed="platform",
@@ -187,26 +263,36 @@ def build_architectural_transcript(
     messages: list[dict[str, Any]],
     *,
     max_chars: int = 18000,
-) -> str:
-    """Build a bounded, ordinal-indexed transcript covering start, middle, and end of long threads."""
+) -> tuple[str, dict[str, Any]]:
+    """Build a bounded, ordinal-indexed transcript and report honest sampled vs complete coverage."""
     header = f"CONVERSATION TITLE: {title or 'Untitled'}\nSOURCE PLATFORM: {platform or 'archive'}\nTOTAL MESSAGES: {len(messages)}\n\n"
+    total_messages = len(messages)
     if not messages:
-        return header
+        return header, {"messages_total": 0, "messages_included": 0, "sampled": False, "chars_included": len(header)}
 
-    rendered: list[tuple[int, str]] = []
+    rendered: list[tuple[int, str, bool]] = []
     for msg in messages:
         ordinal = int(msg.get("ordinal") if msg.get("ordinal") is not None else len(rendered))
         role = str(msg.get("role") or "user").upper()
         body = str(msg.get("content") or "").strip()
         if not body:
             continue
+        trimmed = False
         if len(body) > 2200:
             body = body[:1500].rstrip() + "\n[...middle trimmed...]\n" + body[-550:].lstrip()
-        rendered.append((ordinal, f"[MSG {ordinal} · {role}]\n{body}\n"))
+            trimmed = True
+        rendered.append((ordinal, f"[MSG {ordinal} · {role}]\n{body}\n", trimmed))
 
-    total_len = sum(len(chunk) for _, chunk in rendered)
+    total_len = sum(len(chunk) for _, chunk, _ in rendered)
     if total_len <= max_chars:
-        return header + "\n".join(chunk for _, chunk in rendered)
+        text = header + "\n".join(chunk for _, chunk, _ in rendered)
+        any_trimmed = any(tr for _, _, tr in rendered) or (len(rendered) < total_messages)
+        return text, {
+            "messages_total": total_messages,
+            "messages_included": len(rendered),
+            "sampled": bool(any_trimmed),
+            "chars_included": len(text),
+        }
 
     # Sample head, evenly-spaced middle, and tail while preserving ascending ordinal order
     selected_indices: list[int] = []
@@ -224,16 +310,25 @@ def build_architectural_transcript(
 
     parts: list[str] = [header]
     used = len(header)
+    included_msgs = 0
     for idx in selected_indices:
         chunk = rendered[idx][1]
         if used + len(chunk) > max_chars:
             remaining = max_chars - used
             if remaining > 260:
                 parts.append(chunk[: remaining - 24].rstrip() + "\n[...]\n")
+                included_msgs += 1
             break
         parts.append(chunk)
         used += len(chunk)
-    return "\n".join(parts)
+        included_msgs += 1
+    text = "\n".join(parts)
+    return text, {
+        "messages_total": total_messages,
+        "messages_included": included_msgs,
+        "sampled": True,
+        "chars_included": len(text),
+    }
 
 
 def _extract_json_object(raw_text: str) -> dict[str, Any]:
@@ -266,10 +361,12 @@ def _verify_and_ground_findings(
     raw_findings: Any,
     messages: list[dict[str, Any]],
     model_label: str,
-) -> list[dict[str, Any]]:
-    """Verify every AI finding against actual conversation messages (zero fabricated message links)."""
+    *,
+    coverage: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], int]:
+    """Strictly verify every AI finding against an exact verbatim source quote (zero fabricated evidence)."""
     if not isinstance(raw_findings, list) or not messages:
-        return []
+        return [], 0
     by_ordinal: dict[int, dict[str, Any]] = {}
     for idx, msg in enumerate(messages):
         ord_val = int(msg.get("ordinal") if msg.get("ordinal") is not None else idx)
@@ -277,6 +374,10 @@ def _verify_and_ground_findings(
 
     verified: list[dict[str, Any]] = []
     seen_titles: set[str] = set()
+    rejected_unverified = 0
+    coverage_suffix = ""
+    if coverage and coverage.get("sampled"):
+        coverage_suffix = f" [sampled {coverage.get('messages_included', 0)} of {coverage.get('messages_total', 0)} messages]"
 
     for raw in raw_findings[:8]:
         if not isinstance(raw, dict):
@@ -294,45 +395,38 @@ def _verify_and_ground_findings(
             kind = "idea"
 
         quote = str(raw.get("quote") or "").strip()
+        if len(quote) < 10:
+            rejected_unverified += 1
+            continue
+
         try:
             req_ord = int(raw.get("message_ordinal"))
         except (TypeError, ValueError):
             req_ord = -1
 
-        matched_msg: dict[str, Any] | None = by_ordinal.get(req_ord)
+        claimed_msg = by_ordinal.get(req_ord)
+        matched_msg: dict[str, Any] | None = None
         verified_quote = ""
 
-        # Check whether verbatim quote appears in claimed message; if not, search all messages for exact match
-        if quote and len(quote) >= 10:
-            q_low = quote.lower()
-            if matched_msg and q_low in str(matched_msg.get("content") or "").lower():
-                content_str = str(matched_msg.get("content") or "")
-                pos = content_str.lower().find(q_low)
-                verified_quote = content_str[pos : pos + len(quote)]
-            else:
-                for msg in messages:
-                    content_str = str(msg.get("content") or "")
-                    pos = content_str.lower().find(q_low)
-                    if pos >= 0:
-                        matched_msg = msg
-                        verified_quote = content_str[pos : pos + len(quote)]
-                        break
-
-        # If model gave an out-of-range ordinal and quote didn't match verbatim, find best token-overlap message
-        if matched_msg is None:
-            probe_words = {w for w in re.findall(r"[a-z0-9]{4,}", f"{title} {quote}".lower())}
-            best_msg = None
-            best_hits = 0
+        # Strict substring verification: prefer claimed message_ordinal, else search real messages for exact verbatim quote.
+        # NEVER attach a finding to a message if the quote itself does not occur verbatim in that message.
+        q_low = quote.lower()
+        if claimed_msg and q_low in str(claimed_msg.get("content") or "").lower():
+            content_str = str(claimed_msg.get("content") or "")
+            pos = content_str.lower().find(q_low)
+            matched_msg = claimed_msg
+            verified_quote = content_str[pos : pos + len(quote)]
+        else:
             for msg in messages:
-                content_low = str(msg.get("content") or "").lower()
-                hits = sum(1 for w in probe_words if w in content_low)
-                if hits > best_hits:
-                    best_hits = hits
-                    best_msg = msg
-            if best_msg is not None and best_hits >= 2:
-                matched_msg = best_msg
+                content_str = str(msg.get("content") or "")
+                pos = content_str.lower().find(q_low)
+                if pos >= 0:
+                    matched_msg = msg
+                    verified_quote = content_str[pos : pos + len(quote)]
+                    break
 
-        if matched_msg is None:
+        if matched_msg is None or not verified_quote:
+            rejected_unverified += 1
             continue
 
         try:
@@ -342,11 +436,12 @@ def _verify_and_ground_findings(
         conf = round(max(0.45, min(0.98, conf)), 2)
 
         raw_rationale = re.sub(r"\s+", " ", str(raw.get("rationale") or "").strip())
-        rationale = (
+        base_rat = (
             f"AI architectural analysis ({model_label}): {raw_rationale}"
             if raw_rationale
             else f"AI architectural analysis ({model_label}): Extracted core architectural concept grounded in source message."
         )
+        rationale = f"{base_rat}{coverage_suffix}"
 
         seen_titles.add(norm_title)
         verified.append(
@@ -356,13 +451,82 @@ def _verify_and_ground_findings(
                 "interpretation": interpretation[:1800],
                 "message_id": str(matched_msg["id"]),
                 "message_ordinal": int(matched_msg.get("ordinal") or 0),
-                "quote": verified_quote or quote[:220],
+                "quote": verified_quote,
                 "rationale": rationale[:600],
                 "confidence": conf,
             }
         )
 
-    return verified
+    return verified, rejected_unverified
+
+
+def preview_mapper_plan(
+    runtime: AppRuntime,
+    workspace_id: str,
+    *,
+    conversation_id: str | None = None,
+    limit: int = 5,
+    provider: str | None = None,
+    model: str | None = None,
+    billed: str | None = None,
+) -> dict[str, Any]:
+    """Return pre-run disclosure showing exact model, billing account, targets, and sampling before batch AI spend."""
+    route = resolve_mapper_route(
+        runtime,
+        workspace_id,
+        provider=provider,
+        model=model,
+        billed=billed,
+    )
+    bounded_limit = max(1, min(int(limit or 5), 20))
+    is_local = workspace_id == "local"
+    if conversation_id:
+        target_ids = [str(conversation_id).strip()]
+    else:
+        target_ids = (
+            archive_store.list_conversations_needing_ai_map(limit=bounded_limit)
+            if is_local
+            else tenant_archive_store.list_conversations_needing_ai_map(workspace_id, limit=bounded_limit)
+        )
+    targets: list[dict[str, Any]] = []
+    will_sample = 0
+    for cid in target_ids:
+        detail = archive_store.get_conversation(cid) if is_local else tenant_archive_store.get_conversation(workspace_id, cid)
+        if not detail:
+            continue
+        conv = detail.get("conversation") or {}
+        msgs = list(detail.get("messages") or [])
+        _, cov = build_architectural_transcript(str(conv.get("title") or ""), str(conv.get("platform") or ""), msgs)
+        if cov.get("sampled"):
+            will_sample += 1
+        targets.append(
+            {
+                "conversation_id": cid,
+                "title": str(conv.get("title") or "Untitled"),
+                "platform": str(conv.get("platform") or "archive"),
+                "message_count": len(msgs),
+                "sampled": bool(cov.get("sampled")),
+            }
+        )
+    account_label = (
+        "Local Ollama (on this machine)"
+        if route.provider == "ollama"
+        else ("Your own API key" if route.billed == "own_key" else "SeedReflections Managed AI")
+    )
+    return {
+        "ok": True,
+        "provider": route.provider,
+        "model": route.model,
+        "billed": route.billed,
+        "account_label": account_label,
+        "target_count": len(targets),
+        "will_sample_count": will_sample,
+        "targets": targets,
+        "note": (
+            f"Long conversations over 18,000 characters use start/middle/end message sampling ({will_sample} in this batch). "
+            "Every proposed finding requires an exact verified source quote and enters Review as pending."
+        ),
+    }
 
 
 def extract_architectural_findings(
@@ -374,9 +538,17 @@ def extract_architectural_findings(
     conv = conversation_detail.get("conversation") or {}
     messages = list(conversation_detail.get("messages") or [])
     if not messages:
-        return {"findings": [], "model": route.model, "cost_usd": 0.0, "prompt_tokens": 0, "completion_tokens": 0}
+        return {
+            "findings": [],
+            "model": route.model,
+            "cost_usd": 0.0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "rejected_unverified": 0,
+            "coverage": {"messages_total": 0, "messages_included": 0, "sampled": False, "chars_included": 0},
+        }
 
-    transcript = build_architectural_transcript(
+    transcript, coverage = build_architectural_transcript(
         str(conv.get("title") or "Untitled"),
         str(conv.get("platform") or "archive"),
         messages,
@@ -409,13 +581,17 @@ def extract_architectural_findings(
             completion_tokens = int(event.completion_tokens or 0)
 
     parsed = _extract_json_object("".join(chunks))
-    verified = _verify_and_ground_findings(parsed.get("findings"), messages, served_model)
+    verified, rejected_unverified = _verify_and_ground_findings(
+        parsed.get("findings"), messages, served_model, coverage=coverage
+    )
     return {
         "findings": verified,
         "model": served_model,
         "cost_usd": cost_usd,
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
+        "rejected_unverified": rejected_unverified,
+        "coverage": coverage,
     }
 
 
@@ -457,6 +633,8 @@ def run_ai_architectural_map(
             "billed": route.billed,
             "conversations_analyzed": 0,
             "candidates_created": 0,
+            "rejected_unverified": 0,
+            "sampled_conversations": 0,
             "links_created": 0,
             "cost_usd": 0.0,
             "results": [],
@@ -464,6 +642,8 @@ def run_ai_architectural_map(
         }
 
     total_created = 0
+    total_rejected = 0
+    sampled_conversations = 0
     total_cost = 0.0
     served_model = route.model
     results: list[dict[str, Any]] = []
@@ -482,6 +662,11 @@ def run_ai_architectural_map(
         extracted = extract_architectural_findings(runtime, detail, route)
         served_model = extracted["model"] or served_model
         total_cost += float(extracted.get("cost_usd") or 0.0)
+        rej = int(extracted.get("rejected_unverified") or 0)
+        total_rejected += rej
+        cov = extracted.get("coverage") or {}
+        if cov.get("sampled"):
+            sampled_conversations += 1
         findings = extracted["findings"]
         stored = (
             archive_store.insert_ai_candidates(cid, findings, served_model)
@@ -495,6 +680,8 @@ def run_ai_architectural_map(
                 "conversation_id": cid,
                 "title": str((detail.get("conversation") or {}).get("title") or ""),
                 "candidates_created": created,
+                "rejected_unverified": rej,
+                "coverage": cov,
                 "skipped_duplicates": int(stored.get("skipped_duplicates") or 0),
                 "method": stored.get("method"),
             }
@@ -517,6 +704,7 @@ def run_ai_architectural_map(
                 "method": f"ai_architectural:{served_model}",
                 "conversations_analyzed": len(results),
                 "candidates_created": total_created,
+                "rejected_unverified": total_rejected,
                 "links_created": links_created,
             },
         )
@@ -530,6 +718,8 @@ def run_ai_architectural_map(
         "billed": route.billed,
         "conversations_analyzed": len(results),
         "candidates_created": total_created,
+        "rejected_unverified": total_rejected,
+        "sampled_conversations": sampled_conversations,
         "links_created": links_created,
         "cost_usd": round(total_cost, 6),
         "results": results,

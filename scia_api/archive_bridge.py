@@ -143,6 +143,7 @@ def list_conversations(
     offset: int = 0,
     sort: str = "newest",
     allowed_ids: set[str] | None = None,
+    platform: str = "",
 ) -> tuple[list[dict[str, Any]], int]:
     """List conversations across `UnifiedArchiveRepository` and (when bridged) legacy archive stores.
 
@@ -150,6 +151,7 @@ def list_conversations(
     results are strictly filtered to conversations whose ID is in `allowed_ids`.
     """
     sort_key = (sort or "newest").strip().lower()
+    plat_filter = str(platform or "").strip().lower()
     if allowed_ids is not None and len(allowed_ids) == 0:
         return [], 0
 
@@ -158,9 +160,9 @@ def list_conversations(
     fetch_cap = 2000 if need_full_scan else min(2000, max(limit + offset, 50))
 
     primary = runtime.repo.list_conversations(
-        workspace_id, query=query, limit=fetch_cap if need_full_scan else limit, offset=0 if need_full_scan else offset, sort=sort_key
+        workspace_id, query=query, limit=fetch_cap if need_full_scan else limit, offset=0 if need_full_scan else offset, sort=sort_key, platform=plat_filter
     )
-    primary_total = runtime.repo.count_conversations(workspace_id, query=query)
+    primary_total = runtime.repo.count_conversations(workspace_id, query=query, platform=plat_filter)
     if not runtime.legacy_data_bridge:
         if filtering:
             filtered = [item for item in primary if (item.get("conversation_id") or item.get("id")) in allowed_ids]
@@ -171,13 +173,13 @@ def list_conversations(
     try:
         if primary_total == 0:
             if workspace_id == "local":
-                legacy_items = archive_store.list_conversations(query, limit=fetch_cap, offset=0 if need_full_scan else offset)
-                legacy_total = archive_store.count_conversations(query)
+                legacy_items = archive_store.list_conversations(query, limit=fetch_cap, offset=0 if need_full_scan else offset, platform=plat_filter)
+                legacy_total = archive_store.count_conversations(query, platform=plat_filter)
             else:
                 legacy_items = tenant_archive_store.list_conversations(
-                    workspace_id, query, limit=fetch_cap, offset=0 if need_full_scan else offset
+                    workspace_id, query, limit=fetch_cap, offset=0 if need_full_scan else offset, platform=plat_filter
                 )
-                legacy_total = tenant_archive_store.count_conversations(workspace_id, query)
+                legacy_total = tenant_archive_store.count_conversations(workspace_id, query, platform=plat_filter)
             out: list[dict[str, Any]] = []
             for raw in legacy_items:
                 norm = _normalize_legacy_conversation(raw)
@@ -195,13 +197,13 @@ def list_conversations(
             return out[:limit], max(len(out), int(legacy_total or 0))
 
         if workspace_id == "local":
-            legacy_items = archive_store.list_conversations(query, limit=fetch_cap, offset=0)
-            legacy_total = archive_store.count_conversations(query)
+            legacy_items = archive_store.list_conversations(query, limit=fetch_cap, offset=0, platform=plat_filter)
+            legacy_total = archive_store.count_conversations(query, platform=plat_filter)
         else:
             legacy_items = tenant_archive_store.list_conversations(
-                workspace_id, query, limit=fetch_cap, offset=0
+                workspace_id, query, limit=fetch_cap, offset=0, platform=plat_filter
             )
-            legacy_total = tenant_archive_store.count_conversations(workspace_id, query)
+            legacy_total = tenant_archive_store.count_conversations(workspace_id, query, platform=plat_filter)
     except Exception:
         if filtering:
             filtered = [item for item in primary if (item.get("conversation_id") or item.get("id")) in allowed_ids]
@@ -319,13 +321,39 @@ def archive_inventory(
             ],
         })
 
+    scanned_count = len(all_convs)
+    true_total = max(total, scanned_count)
+    merged_by_platform = dict(by_platform)
+    if allowed_ids is None:
+        try:
+            ov = merged_overview(runtime, workspace_id)
+            if int(ov.get("conversations") or 0) > true_total:
+                true_total = int(ov.get("conversations") or 0)
+            if ov.get("source_coverage"):
+                exact_plats = {
+                    str(r.get("provider") or r.get("source_provider") or "unknown").strip().lower(): int(r.get("conversations") or 0)
+                    for r in ov["source_coverage"]
+                    if int(r.get("conversations") or 0) > 0
+                }
+                if sum(exact_plats.values()) >= sum(merged_by_platform.values()):
+                    merged_by_platform = exact_plats
+        except Exception:
+            pass
+    complete_scan = scanned_count >= true_total
+
     return {
-        "total_conversations": max(total, len(all_convs)),
-        "by_platform": dict(by_platform.most_common()),
+        "total_conversations": true_total,
+        "scanned_conversations": scanned_count,
+        "complete_scan": complete_scan,
+        "by_platform": dict(Counter(merged_by_platform).most_common()),
         "date_range": {"earliest": min(dates) if dates else "", "latest": max(dates) if dates else ""},
         "top_detected_projects_and_topics": top_clusters[:12],
         "requested_term_counts": term_counts,
-        "note": "Counts reflect exact distinct conversations across the entire workspace archive (titles + full message text), not capped at 10.",
+        "note": (
+            "Total and platform counts reflect exact SQL archive totals; project-topic clusters reflect all conversations."
+            if complete_scan
+            else f"Total and platform counts reflect all {true_total:,} conversations; topic cluster detection sampled the most recent {scanned_count:,} conversations."
+        ),
     }
 
 
@@ -424,6 +452,51 @@ def get_conversation(
         norm = _normalize_legacy_conversation(merged)
         return {"conversation": {k: v for k, v in norm.items() if k != "messages"}, "messages": norm["messages"], **norm}
     return _normalize_legacy_conversation(raw)
+
+
+def get_conversation_messages_page(
+    runtime: AppRuntime,
+    workspace_id: str,
+    conversation_id: str,
+    *,
+    offset: int = 0,
+    limit: int = 60,
+    around_message_id: str | None = None,
+) -> dict[str, Any] | None:
+    """Fetch a bounded page of messages for long-thread inspection and direct cited-message jumps."""
+    page = runtime.repo.get_conversation_messages_page(
+        workspace_id,
+        conversation_id,
+        offset=offset,
+        limit=limit,
+        around_message_id=around_message_id,
+    )
+    if page:
+        conv = dict(page["conversation"])
+        conv.setdefault("platform", conv.get("source_provider") or "archive")
+        conv["source_platform"] = normalize_source_platform(conv.get("platform"))
+        conv["original_model"] = extract_original_model(conv)
+        return {**page, "conversation": conv}
+    if not runtime.legacy_data_bridge:
+        return None
+    try:
+        raw = (
+            archive_store.get_conversation_messages_page(
+                conversation_id, offset=offset, limit=limit, around_message_id=around_message_id
+            )
+            if workspace_id == "local"
+            else tenant_archive_store.get_conversation_messages_page(
+                workspace_id, conversation_id, offset=offset, limit=limit, around_message_id=around_message_id
+            )
+        )
+    except Exception:
+        return None
+    if not raw:
+        return None
+    conv = dict(raw["conversation"])
+    conv["source_platform"] = normalize_source_platform(conv.get("platform"))
+    conv["original_model"] = extract_original_model(conv)
+    return {**raw, "conversation": conv}
 
 
 def iter_conversations_with_messages(
@@ -577,21 +650,54 @@ def sync_artifact_to_legacy(runtime: AppRuntime, workspace_id: str, artifact: di
 
 def merged_overview(runtime: AppRuntime, workspace_id: str) -> dict[str, Any]:
     coverage = runtime.repo.source_coverage(workspace_id)
-    total_conversations = sum(int(row["conversations"]) for row in coverage)
-    total_messages = sum(int(row["messages"]) for row in coverage)
-    total_unreadable = sum(int(row["unreadable"]) for row in coverage)
     pending_candidates = runtime.repo.count_candidates(workspace_id, "pending")
     accepted_candidates = runtime.repo.count_candidates(workspace_id, "accepted")
+
+    def _norm_prov(row: dict[str, Any]) -> str:
+        raw = str(row.get("platform") or row.get("source_provider") or row.get("provider") or "unknown").strip().lower()
+        return raw or "unknown"
+
+    cov_by_provider: dict[str, dict[str, Any]] = {}
+    for row in coverage:
+        prov = _norm_prov(row)
+        slot = cov_by_provider.setdefault(
+            prov,
+            {
+                "source_provider": prov,
+                "provider": prov,
+                "imports": 0,
+                "conversations": 0,
+                "messages": 0,
+                "unreadable": 0,
+                "analyzed": 0,
+                "pending": 0,
+            },
+        )
+        slot["imports"] += int(row.get("imports") or 0)
+        slot["conversations"] += int(row.get("conversations") or 0)
+        slot["messages"] += int(row.get("messages") or 0)
+        slot["unreadable"] += int(row.get("unreadable") or 0)
+        slot["analyzed"] += int(row.get("analyzed") or 0)
+        slot["pending"] += int(row.get("pending") or 0)
+
+    total_conversations = sum(r["conversations"] for r in cov_by_provider.values())
+    total_messages = sum(r["messages"] for r in cov_by_provider.values())
+    total_unreadable = sum(r["unreadable"] for r in cov_by_provider.values())
+    total_analyzed = sum(r["analyzed"] for r in cov_by_provider.values())
 
     out: dict[str, Any] = {
         "workspace_id": workspace_id,
         "conversations": total_conversations,
+        "total": total_conversations,
         "messages": total_messages,
         "unreadable_conversations": total_unreadable,
+        "analyzed": total_analyzed,
+        "mapped": total_analyzed,
+        "unmapped": max(0, total_conversations - total_analyzed),
         "pending_candidates": pending_candidates,
         "pending": pending_candidates,
         "accepted_candidates": accepted_candidates,
-        "source_coverage": coverage,
+        "source_coverage": list(cov_by_provider.values()),
         "seeds": 0,
         "projects": 0,
         "recovered": 0,
@@ -615,39 +721,47 @@ def merged_overview(runtime: AppRuntime, workspace_id: str) -> dict[str, Any]:
             out["imports"] = len(archive_store.list_imports())
             out["pending"] = pending_candidates + int(legacy_ov.get("pending_candidates") or 0)
             out["pending_candidates"] = out["pending"]
+            legacy_mapped = int(legacy_ov.get("mapped") or 0)
         else:
             legacy_ov = tenant_archive_store.overview(workspace_id)
             legacy_cov = tenant_archive_store.source_coverage(workspace_id)
+            out["imports"] = int(legacy_ov.get("imports") or 0)
             out["pending"] = pending_candidates + int(legacy_ov.get("pending") or 0)
             out["pending_candidates"] = out["pending"]
+            legacy_mapped = int(legacy_ov.get("mapped") or 0)
 
-        cov_by_provider: dict[str, dict[str, Any]] = {}
-        for row in coverage:
-            prov = row.get("source_provider") or row.get("provider") or "unknown"
-            cov_by_provider[prov] = {
-                "source_provider": prov,
-                "provider": prov,
-                "conversations": int(row.get("conversations") or 0),
-                "messages": int(row.get("messages") or 0),
-                "unreadable": int(row.get("unreadable") or 0),
-            }
         for row in legacy_cov:
-            prov = row.get("provider") or row.get("source_provider") or "unknown"
-            if prov in cov_by_provider:
-                cov_by_provider[prov]["conversations"] += int(row.get("conversations") or 0)
-                cov_by_provider[prov]["messages"] += int(row.get("messages") or 0)
-            else:
-                cov_by_provider[prov] = {
+            prov = _norm_prov(row)
+            slot = cov_by_provider.setdefault(
+                prov,
+                {
                     "source_provider": prov,
                     "provider": prov,
-                    "conversations": int(row.get("conversations") or 0),
-                    "messages": int(row.get("messages") or 0),
-                    "unreadable": int(row.get("unreadable") or 0),
-                }
+                    "imports": 0,
+                    "conversations": 0,
+                    "messages": 0,
+                    "unreadable": 0,
+                    "analyzed": 0,
+                    "pending": 0,
+                },
+            )
+            slot["imports"] += int(row.get("imports") or 0)
+            slot["conversations"] += int(row.get("conversations") or 0)
+            slot["messages"] += int(row.get("messages") or 0)
+            slot["unreadable"] += int(row.get("unreadable") or 0)
+            slot["analyzed"] += int(row.get("analyzed") or 0)
+            slot["pending"] += int(row.get("pending") or 0)
+
         merged_cov = list(cov_by_provider.values())
+        merged_cov.sort(key=lambda r: (-r["conversations"], r["provider"]))
         out["source_coverage"] = merged_cov
         out["conversations"] = sum(r["conversations"] for r in merged_cov)
+        out["total"] = out["conversations"]
         out["messages"] = sum(r["messages"] for r in merged_cov)
+        out["unreadable_conversations"] = sum(r["unreadable"] for r in merged_cov)
+        out["analyzed"] = max(sum(r["analyzed"] for r in merged_cov), total_analyzed + legacy_mapped)
+        out["mapped"] = out["analyzed"]
+        out["unmapped"] = max(0, out["conversations"] - out["analyzed"])
     except Exception:
         pass
     return out

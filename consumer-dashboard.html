@@ -2627,7 +2627,7 @@ body {
         <input type="text" id="archive-map-search" placeholder="Search across every imported message..." onkeydown="if(event.key==='Enter'){searchArchiveMap()}" aria-label="Search imported messages">
       </div>
       <button class="btn btn-ghost" onclick="searchArchiveMap()">Search archive</button>
-      <select id="archive-map-platform" onchange="archiveMapPage=1;renderArchiveMap()" aria-label="Filter conversations by platform" style="background:var(--bg-elevated);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:7px 10px;font-size:12.5px">
+      <select id="archive-map-platform" onchange="archiveMapPage=1;loadArchiveThreads(archiveConversationQuery,false)" aria-label="Filter conversations by platform" style="background:var(--bg-elevated);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:7px 10px;font-size:12.5px">
         <option value="">All sources</option>
       </select>
       <select id="archive-map-sort" onchange="archiveMapPage=1;loadArchiveThreads(archiveConversationQuery,false)" aria-label="Sort conversations" style="background:var(--bg-elevated);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:7px 10px;font-size:12.5px">
@@ -3504,6 +3504,8 @@ var SELECTED_GRAPH_NODE = null;
 var activeFocusSeedId = null;
 var uploadedConversations = [];
 var SOURCE_COVERAGE = [];
+var SOURCE_FACETS = {};
+var ARCHIVE_SERVER_TOTAL = 0;
 var archiveConversationTotal = 0;
 var ARCHIVE_TOTALS = null;
 var archiveConversationQuery = '';
@@ -3586,7 +3588,8 @@ async function loadArchiveAnalysisOverview() {
     var total = Number(data.total ?? data.conversations ?? 0);
     var mapped = Number(data.mapped ?? data.analyzed ?? 0);
     var unmapped = Number(data.unmapped ?? Math.max(0, total - mapped));
-    status.textContent = mapped + ' of ' + total + ' mapped · ' + unmapped + ' remaining';
+    var pending = Number(data.pending ?? data.pending_candidates ?? 0);
+    status.textContent = mapped.toLocaleString() + ' of ' + total.toLocaleString() + ' analyzed · ' + unmapped.toLocaleString() + ' unanalyzed · ' + pending.toLocaleString() + ' pending findings';
   } catch (error) {
     status.textContent = 'Mapping status unavailable';
   }
@@ -4200,7 +4203,7 @@ async function revokeApiIntegration(integrationId) {
 }
 
 /* ── Review work inbox ───────────────────────────────────────────── */
-var INBOX = {status:'pending', kind:'', source:'', method:'', q:'', sort:'newest', items:[], total:0, selectedId:null, facets:null, pageSize:50, timer:null, linksPending:0, dirty:false};
+var INBOX = {status:'pending', kind:'', source:'', method:'', q:'', sort:'newest', items:[], total:0, selectedId:null, facets:null, pageSize:50, timer:null, linksPending:0, linksItems:[], linksHasMore:false, linksPageSize:50, dirty:false};
 var INBOX_TABS = [['pending','To review'],['deferred','Deferred'],['accepted','Accepted'],['rejected','Dismissed'],['relationships','Relationships']];
 function inboxIsNarrow() { return window.matchMedia('(max-width: 900px)').matches; }
 
@@ -4509,17 +4512,21 @@ document.addEventListener('keydown', function(e) {
   /* Accept is deliberately click-only: it is the one action that is not undone from the inbox. */
 });
 
-async function loadCandidateLinkQueue() {
+async function loadCandidateLinkQueue(append) {
   var grid = document.getElementById('candidate-link-grid');
   var count = document.getElementById('candidate-link-count');
   if (!grid) return;
+  var offset = append ? (INBOX.linksItems || []).length : 0;
   try {
-    var response = await productFetch('/archive/links?status=pending&limit=50');
+    var response = await productFetch('/archive/links?status=pending&limit=' + INBOX.linksPageSize + '&offset=' + offset);
     var data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Relationship queue unavailable');
-    var links = data.links || [];
+    var batch = data.links || [];
+    var links = append ? (INBOX.linksItems || []).concat(batch) : batch;
+    INBOX.linksItems = links;
     var linkTotal = Number.isFinite(Number(data.total)) ? Number(data.total) : links.length;
-    if (count) count.textContent = linkTotal > links.length ? 'Showing ' + links.length + ' of ' + linkTotal.toLocaleString() + ' pending' : linkTotal + ' pending';
+    INBOX.linksHasMore = links.length < linkTotal && batch.length > 0;
+    if (count) count.textContent = linkTotal > links.length ? 'Showing ' + links.length.toLocaleString() + ' of ' + linkTotal.toLocaleString() + ' pending' : linkTotal.toLocaleString() + ' pending';
     INBOX.linksPending = linkTotal; renderInboxTabs(); updateNeedsYou();
     if (!links.length) {
       grid.innerHTML = '<div class="review-empty"><strong>No relationships need a decision.</strong><p>Suggestions appear when separate conversations share specific source evidence.</p><button class="btn btn-ghost btn-sm" onclick="switchDashTab(\'map\')">Explore the archive →</button></div>';
@@ -4527,7 +4534,7 @@ async function loadCandidateLinkQueue() {
     }
     window.__SR_LINKS_BY_ID = {};
     links.forEach(function(item){ window.__SR_LINKS_BY_ID[item.id] = item; });
-    grid.innerHTML = links.map(function(item) {
+    var cardsHtml = links.map(function(item) {
       var lp = item.left_platform ? String(item.left_platform) : 'Archive';
       var rp = item.right_platform ? String(item.right_platform) : 'Archive';
       var crossBadge = item.cross_platform
@@ -4560,6 +4567,10 @@ async function loadCandidateLinkQueue() {
         '<div class="candidate-actions"><button class="btn btn-primary btn-sm" onclick="reviewCandidateLink(\'' + escHtml(item.id) + '\',\'accept\')">Confirm Connection</button><button class="btn btn-ghost btn-sm" onclick="discussCandidateLinkWithAI(\'' + escHtml(item.id) + '\')">✦ Discuss with AI</button><button class="btn btn-ghost btn-sm" onclick="reviewCandidateLink(\'' + escHtml(item.id) + '\',\'defer\')">Defer</button><button class="btn btn-ghost btn-sm" onclick="reviewCandidateLink(\'' + escHtml(item.id) + '\',\'reject\')">Reject</button></div>' +
       '</article>';
     }).join('');
+    var moreLinksHtml = INBOX.linksHasMore
+      ? '<div style="grid-column:1/-1;display:flex;justify-content:center;padding:8px 0"><button type="button" class="btn btn-ghost btn-sm" id="links-load-more-btn" onclick="loadCandidateLinkQueue(true)">Load more suggestions (' + (linkTotal - links.length).toLocaleString() + ' remaining)</button></div>'
+      : '';
+    grid.innerHTML = cardsHtml + moreLinksHtml;
   } catch (error) {
     grid.innerHTML = '<div style="color:var(--red);font-size:12px">Relationship suggestions could not be loaded.</div>';
   }
@@ -4603,23 +4614,77 @@ function discussCandidateLinkWithAI(linkId) {
   if (typeof window.runPromptInWorkspace === 'function') window.runPromptInWorkspace(promptLines.join('\n'));
 }
 
-async function bulkClearPhraseNoise() {
-  var btn = document.getElementById('inbox-clear-noise-btn');
-  if (btn) { btn.disabled = true; btn.textContent = 'Clearing phrase noise…'; }
+async function bulkRestorePhraseNoise(scope, kind, platform, q) {
   try {
     var resp = await productFetch('/archive/candidates/bulk-review', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'reject', scope: 'rule_based' })
+      body: JSON.stringify({ action: 'reopen', scope: scope || 'rule_based', kind: kind || null, platform: platform || null, q: q || null })
+    });
+    var data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || data.error || 'Could not undo bulk dismissal');
+    var bar = document.getElementById('inbox-bulk-undo');
+    if (bar) bar.remove();
+    await loadCandidateQueue();
+    showToast('Restored ' + Number(data.updated || 0).toLocaleString() + ' finding(s) to pending review.');
+  } catch (err) {
+    showToast(err.message || 'Undo failed.');
+  }
+}
+
+async function bulkClearPhraseNoise() {
+  var btn = document.getElementById('inbox-clear-noise-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Previewing cleanup…'; }
+  try {
+    var qs = '?scope=rule_based'
+      + (INBOX.kind ? '&kind=' + encodeURIComponent(INBOX.kind) : '')
+      + (INBOX.source ? '&platform=' + encodeURIComponent(INBOX.source) : '')
+      + (INBOX.q ? '&q=' + encodeURIComponent(INBOX.q) : '');
+    var prevResp = await productFetch('/archive/candidates/bulk-preview' + qs);
+    var preview = await prevResp.json();
+    if (!prevResp.ok) throw new Error(preview.detail || preview.error || 'Preview unavailable');
+    var targetCount = Number(preview.count || 0);
+    if (targetCount === 0) {
+      showToast('No matching rule-based phrase-scan findings to dismiss.');
+      return;
+    }
+    var sampleLines = (preview.sample_items || []).slice(0, 4).map(function(it){ return '• [' + it.kind + '] ' + it.title; }).join('\n');
+    var okConfirm = window.confirm(
+      'Preview: Dismiss ' + targetCount.toLocaleString() + ' rule-based phrase-scan finding(s)?\n\n'
+      + '• ' + Number(preview.ai_preserved_count || 0).toLocaleString() + ' AI architectural finding(s) remain UNTOUCHED\n'
+      + '• All original conversations stay 100% intact\n'
+      + '• Reversible via Undo\n'
+      + (sampleLines ? ('\nSample items:\n' + sampleLines) : '')
+    );
+    if (!okConfirm) return;
+    if (btn) btn.textContent = 'Dismissing…';
+    var resp = await productFetch('/archive/candidates/bulk-review', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'reject', scope: 'rule_based', kind: INBOX.kind || null, platform: INBOX.source || null, q: INBOX.q || null })
     });
     var data = await resp.json();
     if (!resp.ok) throw new Error(data.detail || data.error || 'Could not clear phrase-scan noise');
     await loadCandidateQueue();
     await loadCandidateLinkQueue();
     var count = Number(data.updated || 0);
-    showToast(count > 0
-      ? ('Cleared ' + count.toLocaleString() + ' phrase-scan finding(s). AI architectural findings and source conversations are untouched.')
-      : 'No rule-based phrase-scan noise left to clear.');
+    if (count > 0) {
+      var host = document.getElementById('review-inbox');
+      if (host) {
+        var existing = document.getElementById('inbox-bulk-undo');
+        if (existing) existing.remove();
+        var bar = document.createElement('div');
+        bar.id = 'inbox-bulk-undo';
+        bar.setAttribute('role', 'status');
+        bar.style.cssText = 'display:flex;gap:12px;align-items:center;justify-content:space-between;padding:10px 16px;background:var(--bg-elevated);border-bottom:1px solid var(--border);font-size:13px';
+        bar.innerHTML = '<span>Dismissed ' + count.toLocaleString() + ' rule-based phrase finding(s). AI architectural findings untouched.</span>'
+          + '<button type="button" class="btn btn-ghost btn-sm" id="inbox-bulk-undo-btn">Undo bulk dismiss</button>';
+        host.insertBefore(bar, host.firstChild);
+        var uBtn = document.getElementById('inbox-bulk-undo-btn');
+        if (uBtn) uBtn.onclick = function(){ bulkRestorePhraseNoise('rule_based', INBOX.kind || '', INBOX.source || '', INBOX.q || ''); };
+      }
+      showToast('Dismissed ' + count.toLocaleString() + ' phrase-scan finding(s).');
+    }
   } catch (err) {
     showToast(err.message || 'Bulk cleanup failed.');
   } finally {
@@ -4697,11 +4762,30 @@ async function runAiDeepMap(conversationId) {
   var status = document.getElementById('archive-analysis-status');
   var origMap = mapBtn ? mapBtn.textContent : '';
   var origRev = revBtn ? revBtn.textContent : '';
-  if (mapBtn) { mapBtn.disabled = true; mapBtn.textContent = conversationId ? 'AI mapping chat…' : 'AI mapping (5 chats)…'; }
-  if (revBtn) { revBtn.disabled = true; revBtn.textContent = '✦ AI mapping…'; }
-  if (status) status.textContent = conversationId ? 'Running AI architectural analysis on this conversation…' : 'Running AI architectural analysis on up to 5 conversations…';
+  if (mapBtn) { mapBtn.disabled = true; mapBtn.textContent = 'Checking AI plan…'; }
+  if (revBtn) { revBtn.disabled = true; revBtn.textContent = 'Checking plan…'; }
   try {
-    var payload = conversationId ? { conversation_id: conversationId, limit: 1 } : { limit: 5 };
+    var qs = '?limit=' + (conversationId ? '1' : '5') + (conversationId ? '&conversation_id=' + encodeURIComponent(conversationId) : '');
+    var planResp = await productFetch('/analysis/ai-map/plan' + qs);
+    var plan = await planResp.json();
+    if (!planResp.ok) throw new Error(plan.detail || plan.error || 'Could not prepare AI Deep Map plan');
+    if (Number(plan.target_count || 0) === 0) {
+      showToast('All substantive conversations already have AI architectural findings.');
+      return;
+    }
+    var okRun = window.confirm(
+      'Run AI Deep Map?\n\n'
+      + '• Model: ' + (plan.model || 'auto') + ' (' + (plan.account_label || plan.billed || 'managed') + ')\n'
+      + '• Conversations: ' + Number(plan.target_count || 0) + (plan.will_sample_count ? (' (' + plan.will_sample_count + ' long thread(s) sampled over 18,000 chars)') : '') + '\n'
+      + '• Guardrail: Proposed findings require an exact verified quote from the source message and enter Review as pending.'
+    );
+    if (!okRun) return;
+    if (mapBtn) mapBtn.textContent = conversationId ? 'AI mapping chat…' : 'AI mapping (5 chats)…';
+    if (revBtn) revBtn.textContent = '✦ AI mapping…';
+    if (status) status.textContent = 'Running ' + (plan.model || 'AI') + ' architectural analysis on ' + Number(plan.target_count || 0) + ' conversation(s)…';
+    var payload = conversationId
+      ? { conversation_id: conversationId, limit: 1, provider: plan.provider, model: plan.model, billed: plan.billed }
+      : { limit: 5, provider: plan.provider, model: plan.model, billed: plan.billed };
     var response = await productFetch('/analysis/ai-map', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -4715,14 +4799,17 @@ async function runAiDeepMap(conversationId) {
     switchDashTab('review');
     var created = Number(data.candidates_created || 0);
     var analyzed = Number(data.conversations_analyzed || 0);
+    var rej = Number(data.rejected_unverified || 0);
+    var sampled = Number(data.sampled_conversations || 0);
     var modelLabel = data.model ? (' via ' + data.model) : '';
     var costNote = Number(data.cost_usd || 0) > 0 ? (' · $' + Number(data.cost_usd).toFixed(4)) : '';
+    var guardNote = (rej > 0 ? (' (' + rej + ' unverified quote(s) rejected)') : '') + (sampled > 0 ? (' · ' + sampled + ' long chat(s) sampled') : '');
     if (created > 0) {
-      showToast('AI Deep Map extracted ' + created + ' architectural finding(s) from ' + analyzed + ' conversation(s)' + modelLabel + costNote + '. Ready for your review.');
+      showToast('AI Deep Map extracted ' + created + ' verified architectural finding(s) from ' + analyzed + ' chat(s)' + modelLabel + costNote + guardNote + '.');
     } else if (analyzed === 0) {
       showToast(data.message || 'All substantive conversations already have AI architectural findings.');
     } else {
-      showToast('AI Deep Map checked ' + analyzed + ' conversation(s)' + modelLabel + ' and found no new unrecorded architectural concepts.');
+      showToast('AI Deep Map checked ' + analyzed + ' chat(s)' + modelLabel + guardNote + ' — no new verified architectural findings.');
     }
   } catch (error) {
     showToast(error.message || 'AI architectural mapping failed.');
@@ -6593,13 +6680,25 @@ async function loadArchiveThreads(query, append) {
     query = query || ''; var offset = append ? uploadedConversations.length : 0;
     var sortSel = document.getElementById('archive-map-sort');
     var sortVal = (sortSel && sortSel.value) ? sortSel.value : 'newest';
-    var suffix = '?limit=500&offset=' + offset + '&sort=' + encodeURIComponent(sortVal) + (query ? ('&q=' + encodeURIComponent(query)) : '');
+    var platSel = document.getElementById('archive-map-platform');
+    var platVal = (platSel && platSel.value) ? platSel.value : '';
+    var suffix = '?limit=500&offset=' + offset + '&sort=' + encodeURIComponent(sortVal)
+      + (query ? ('&q=' + encodeURIComponent(query)) : '')
+      + (platVal ? ('&platform=' + encodeURIComponent(platVal)) : '');
     var response = await productFetch('/archive/conversations' + suffix);
     var data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Archive unavailable');
     archiveConversationTotal = Number(data.total == null ? (data.conversations || []).length : data.total);
+    if (data.source_facets && typeof data.source_facets === 'object') {
+      SOURCE_FACETS = data.source_facets;
+    }
+    if (data.archive_total != null) {
+      ARCHIVE_SERVER_TOTAL = Number(data.archive_total || 0);
+    } else if (!query && !platVal) {
+      ARCHIVE_SERVER_TOTAL = archiveConversationTotal;
+    }
     archiveConversationQuery = query;
-    if (!query && ARCHIVE_TOTALS) ARCHIVE_TOTALS.conversations = archiveConversationTotal;
+    if (!query && !platVal && ARCHIVE_TOTALS) ARCHIVE_TOTALS.conversations = Math.max(archiveConversationTotal, ARCHIVE_SERVER_TOTAL || 0);
     uploadedConversations = append ? uploadedConversations.concat(data.conversations || []) : (data.conversations || []);
     if (companionEnabled && !document.getElementById('companion-work').hidden) companionSources();
     renderShelfThreads();
@@ -6647,13 +6746,27 @@ function renderArchiveMap() {
   var platSel = document.getElementById('archive-map-platform');
   if (platSel) {
     var prevVal = platSel.value || '';
+    var facetKeys = Object.keys(SOURCE_FACETS || {});
     var platCounts = {};
-    uploadedConversations.forEach(function(c) {
-      var p = String(c.platform || c.source_provider || 'archive').toLowerCase();
-      platCounts[p] = (platCounts[p] || 0) + 1;
-    });
+    var totalAcrossArchive = 0;
+    if (facetKeys.length) {
+      facetKeys.forEach(function(p) {
+        var n = Number(SOURCE_FACETS[p] || 0);
+        if (n > 0) {
+          platCounts[p] = n;
+          totalAcrossArchive += n;
+        }
+      });
+    } else {
+      uploadedConversations.forEach(function(c) {
+        var p = String(c.platform || c.source_provider || 'archive').toLowerCase();
+        platCounts[p] = (platCounts[p] || 0) + 1;
+      });
+      totalAcrossArchive = Math.max(ARCHIVE_SERVER_TOTAL || 0, archiveConversationTotal || 0, uploadedConversations.length);
+    }
+    var allTotalLabel = Math.max(totalAcrossArchive, ARCHIVE_SERVER_TOTAL || 0, uploadedConversations.length);
     var plats = Object.keys(platCounts).sort();
-    platSel.innerHTML = '<option value="">All sources (' + uploadedConversations.length.toLocaleString() + ')</option>' +
+    platSel.innerHTML = '<option value="">All sources (' + allTotalLabel.toLocaleString() + ')</option>' +
       plats.map(function(p) {
         return '<option value="' + escHtml(p) + '">' + escHtml(p.charAt(0).toUpperCase() + p.slice(1)) + ' (' + platCounts[p].toLocaleString() + ')</option>';
       }).join('');
@@ -6692,7 +6805,8 @@ function renderArchiveMap() {
     } else {
       var shownFrom = startIdx + 1;
       var shownTo = startIdx + pageItems.length;
-      count.textContent = 'Showing ' + shownFrom.toLocaleString() + '–' + shownTo.toLocaleString() + ' of ' + filtered.length.toLocaleString() + ' conversation' + (filtered.length === 1 ? '' : 's');
+      var serverTotal = Math.max(filtered.length, archiveConversationTotal || 0);
+      count.textContent = 'Showing ' + shownFrom.toLocaleString() + '–' + shownTo.toLocaleString() + ' of ' + serverTotal.toLocaleString() + ' conversation' + (serverTotal === 1 ? '' : 's');
     }
   }
   if (!grid) return;
@@ -6733,22 +6847,39 @@ function searchArchiveMap() {
   loadArchiveThreads(input ? input.value.trim() : '');
 }
 
-async function openArchiveConversation(conversationId, focusMessageId) {
+async function openArchiveConversation(conversationId, focusMessageId, msgOffset) {
   activeWorkingThreadId = conversationId;
   renderArchiveMap();
   var panel = document.getElementById('archive-map-detail');
   if (panel) panel.innerHTML = '<div class="archive-detail-empty">Opening the original conversation…</div>';
   try {
-    var response = await productFetch('/archive/conversations/' + encodeURIComponent(conversationId));
+    var pageLimit = 60;
+    var reqOff = Math.max(0, Number(msgOffset || 0));
+    var qs = '?limit=' + pageLimit + '&offset=' + reqOff
+      + (focusMessageId ? ('&around_message_id=' + encodeURIComponent(focusMessageId)) : '');
+    var response = await productFetch('/archive/conversations/' + encodeURIComponent(conversationId) + '/messages' + qs);
     var detail = await response.json();
     if (!response.ok) throw new Error(detail.error || 'Conversation unavailable');
     activeWorkingThreadDetail = detail;
     var conv = detail.conversation;
     var messages = detail.messages || [];
-    var html = '<div class="archive-detail-head"><div class="archive-platform">' + escHtml(conv.platform || 'conversation') + '</div><h2 style="font-size:18px;line-height:1.3;margin:8px 0 5px">' + escHtml(conv.title) + '</h2><div style="font-size:12px;color:var(--text-muted)">' + messages.length + ' source messages · provenance preserved</div></div>';
+    var totalMsgs = Number(detail.total_messages != null ? detail.total_messages : messages.length);
+    var actualOff = Number(detail.offset || 0);
+    var rangeLabel = totalMsgs > messages.length && messages.length > 0
+      ? ('Showing messages ' + (actualOff + 1).toLocaleString() + '–' + (actualOff + messages.length).toLocaleString() + ' of ' + totalMsgs.toLocaleString())
+      : (totalMsgs.toLocaleString() + ' source messages');
+    var html = '<div class="archive-detail-head"><div class="archive-platform">' + escHtml(conv.platform || 'conversation') + '</div><h2 style="font-size:18px;line-height:1.3;margin:8px 0 5px">' + escHtml(conv.title) + '</h2><div style="font-size:12px;color:var(--text-muted)">' + escHtml(rangeLabel) + ' · provenance preserved</div></div>';
+    if (detail.has_prev || detail.has_next) {
+      html += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--border);background:var(--bg-elevated)">'
+        + '<button type="button" class="btn btn-ghost btn-sm" ' + (detail.has_prev ? ('onclick="openArchiveConversation(\'' + escHtml(conversationId) + '\', null, ' + Math.max(0, actualOff - pageLimit) + ')"') : 'disabled') + '>← Earlier messages</button>'
+        + '<span style="font-size:12px;color:var(--text-muted)">' + escHtml(rangeLabel) + '</span>'
+        + '<button type="button" class="btn btn-ghost btn-sm" ' + (detail.has_next ? ('onclick="openArchiveConversation(\'' + escHtml(conversationId) + '\', null, ' + (actualOff + messages.length) + ')"') : 'disabled') + '>Next messages →</button>'
+        + '</div>';
+    }
     html += '<div class="archive-detail-body">';
     messages.forEach(function(message) {
-      html += '<div class="archive-message" data-message-id="' + escHtml(message.id || '') + '"><div class="archive-message-role">' + escHtml(message.role || 'unknown') + '</div><div class="archive-message-text">' + escHtml(message.content || '') + '</div></div>';
+      var ordTag = message.ordinal != null ? (' · #' + (Number(message.ordinal) + 1)) : '';
+      html += '<div class="archive-message" data-message-id="' + escHtml(message.id || '') + '"><div class="archive-message-role">' + escHtml(message.role || 'unknown') + ordTag + '</div><div class="archive-message-text">' + escHtml(message.content || '') + '</div></div>';
     });
     html += '</div><div class="archive-detail-actions">';
     html += '<button class="btn btn-primary" onclick="activateArchiveWork(\'continue\')">▶ Continue</button>';

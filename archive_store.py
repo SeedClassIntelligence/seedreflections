@@ -636,10 +636,14 @@ def _search_filter(query):
             (fts, like))
 
 
-def list_conversations(query="", limit=500, offset=0):
+def list_conversations(query="", limit=500, offset=0, platform=""):
     initialize()
     limit = max(1, min(int(limit), 2000))
     where, params = _search_filter(query)
+    plat = str(platform or "").strip().lower()
+    if plat:
+        where = f"({where}) AND LOWER(COALESCE(NULLIF(TRIM(c.platform),''),'unknown'))=?"
+        params = (*params, plat)
     with _connect() as db:
         rows = db.execute(
             f"SELECT c.id, c.source_id, c.title, c.snippet, c.created_at, c.updated_at, "
@@ -653,11 +657,44 @@ def list_conversations(query="", limit=500, offset=0):
             for row in rows]
 
 
-def count_conversations(query=""):
+def count_conversations(query="", platform=""):
     initialize()
     where, params = _search_filter(query)
+    plat = str(platform or "").strip().lower()
+    if plat:
+        where = f"({where}) AND LOWER(COALESCE(NULLIF(TRIM(c.platform),''),'unknown'))=?"
+        params = (*params, plat)
     with _connect() as db:
         return db.execute(f"SELECT COUNT(*) FROM conversations c WHERE {where}", params).fetchone()[0]
+
+
+def get_conversation_messages_page(conversation_id, offset=0, limit=60, around_message_id=None):
+    initialize()
+    lim = max(1, min(int(limit or 60), 250))
+    with _connect() as db:
+        conversation = db.execute("SELECT * FROM conversations WHERE id=?", (conversation_id,)).fetchone()
+        if not conversation:
+            return None
+        total = int(db.execute("SELECT COUNT(*) FROM messages WHERE conversation_id=?", (conversation_id,)).fetchone()[0])
+        off = max(0, int(offset or 0))
+        if around_message_id:
+            hit = db.execute("SELECT ordinal FROM messages WHERE id=? AND conversation_id=?", (str(around_message_id), conversation_id)).fetchone()
+            if hit is not None:
+                off = max(0, int(hit["ordinal"]) - lim // 2)
+        rows = db.execute(
+            "SELECT id,source_id,role,content,created_at,ordinal FROM messages WHERE conversation_id=? ORDER BY ordinal LIMIT ? OFFSET ?",
+            (conversation_id, lim, off),
+        ).fetchall()
+    msgs = [dict(row) for row in rows]
+    return {
+        "conversation": dict(conversation),
+        "messages": msgs,
+        "total_messages": total,
+        "offset": off,
+        "limit": lim,
+        "has_prev": off > 0,
+        "has_next": (off + len(msgs)) < total,
+    }
 
 
 def get_conversation(conversation_id):
@@ -1306,6 +1343,36 @@ def review_candidate(candidate_id, action):
         status={"accept":"accepted","reject":"rejected","defer":"deferred","reopen":"pending"}[action]
         db.execute("UPDATE idea_candidates SET status=?,reviewed_at=? WHERE id=?",(status,None if action=="reopen" else _now(),candidate_id))
     return dict(row) | {"status":status}
+
+
+def bulk_review_preview(scope="rule_based", kind=None, platform=None, query=None):
+    """Read-only preview of local rule-based findings eligible for bulk cleanup."""
+    initialize()
+    if scope not in {"rule_based", "all_pending", "filtered"}:
+        raise ValueError("Bulk review scope must be rule_based, all_pending, or filtered")
+    clauses, params = [], []
+    clauses.append("status='pending'" if scope == "all_pending" else "status IN ('pending','deferred')")
+    if scope == "rule_based":
+        clauses.append("(extraction_method IS NULL OR extraction_method NOT LIKE 'ai_architectural%')")
+    if kind:
+        clauses.append("kind=?"); params.append(kind)
+    if platform:
+        clauses.append("conversation_id IN (SELECT id FROM conversations WHERE LOWER(COALESCE(NULLIF(TRIM(platform),''),'unknown'))=?)")
+        params.append(str(platform).lower())
+    if query and str(query).strip():
+        like = f"%{str(query).strip()}%"
+        clauses.append("(title LIKE ? OR interpretation LIKE ?)"); params.extend([like, like])
+    where_sql = " AND ".join(clauses)
+    with _connect() as db:
+        count = int(db.execute(f"SELECT COUNT(*) FROM idea_candidates WHERE {where_sql}", params).fetchone()[0])
+        ai_preserved = int(db.execute(
+            "SELECT COUNT(*) FROM idea_candidates WHERE status IN ('pending','deferred') AND extraction_method LIKE 'ai_architectural%'",
+        ).fetchone()[0])
+        samples = [
+            {"id": r["id"], "title": r["title"], "kind": r["kind"]}
+            for r in db.execute(f"SELECT id, title, kind FROM idea_candidates WHERE {where_sql} ORDER BY created_at DESC LIMIT 6", params).fetchall()
+        ]
+    return {"count": count, "ai_preserved_count": ai_preserved, "sample_items": samples, "scope": scope}
 
 
 def bulk_review_candidates(action, scope="rule_based", kind=None, platform=None, query=None):

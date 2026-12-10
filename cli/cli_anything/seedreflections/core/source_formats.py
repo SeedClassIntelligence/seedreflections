@@ -10,11 +10,13 @@ from email.parser import BytesParser
 from email.utils import parsedate_to_datetime
 import html
 from html.parser import HTMLParser
+import io
 import json
 import hashlib
 import os
 import re
 import sys
+import warnings
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1361,6 +1363,69 @@ def _iter_json_bytes(raw_bytes: bytes, provider: str, relative: str):
             yield normalized
 
 
+LAST_ZIP_WARNINGS: list[dict[str, str]] = []
+
+
+def _record_zip_warning(member: str, reason: str) -> None:
+    LAST_ZIP_WARNINGS.append({"member": str(member), "reason": str(reason)})
+    if len(LAST_ZIP_WARNINGS) > 200:
+        del LAST_ZIP_WARNINGS[:-200]
+    warnings.warn(f"SeedBridge ZIP member skipped ({member}): {reason}", RuntimeWarning, stacklevel=2)
+
+
+def _iter_json_stream(text_stream: Any, provider: str, relative: str, chunk_size: int = 1024 * 1024):
+    """Incrementally decode a multi-100MB top-level or conversations/data-wrapped JSON array in O(1) RAM."""
+    decoder = json.JSONDecoder()
+    buffer = ""
+    started = False
+    ended = False
+    index = 0
+    while not ended:
+        chunk = text_stream.read(chunk_size)
+        if chunk:
+            buffer += chunk
+        position = 0
+        while True:
+            while position < len(buffer) and buffer[position].isspace():
+                position += 1
+            if not started:
+                if position >= len(buffer):
+                    break
+                if buffer[position] == "[":
+                    started = True
+                    position += 1
+                elif buffer[position] == "{":
+                    match = re.search(r'"(?:conversations|data)"\s*:\s*\[', buffer[position:])
+                    if not match:
+                        if chunk and len(buffer) - position < 2 * 1024 * 1024:
+                            break
+                        raise ValueError("Large JSON member is not a conversations/data array")
+                    position += match.end()
+                    started = True
+                else:
+                    raise ValueError("Large JSON member must start with '[' or '{'")
+            while position < len(buffer) and (buffer[position].isspace() or buffer[position] == ","):
+                position += 1
+            if position < len(buffer) and buffer[position] == "]":
+                ended = True
+                position += 1
+                break
+            if position >= len(buffer):
+                break
+            try:
+                value, end = decoder.raw_decode(buffer, position)
+            except json.JSONDecodeError:
+                break
+            index += 1
+            normalized = _normalize_json_item(value, provider, index, relative)
+            if normalized:
+                yield normalized
+            position = end
+        buffer = buffer[position:]
+        if not chunk:
+            break
+
+
 def _humanize_doc_title(path: Path, text: str) -> str:
     """Derive a clean readable title from the first Markdown heading or filename stem."""
     for line in text.splitlines()[:25]:
@@ -1837,14 +1902,25 @@ def iter_conversations_from_file(path: Path, root: Path, provider: str, project_
                 member_rel = f"{relative}!{info.filename}"
                 if kind == "takeout_mail_mbox":
                     if info.file_size > _MAX_MBOX_STREAM_BYTES:
+                        _record_zip_warning(member_rel, f"mbox size {info.file_size} exceeds 50 GB cap")
                         continue
                     try:
                         with zf.open(info, "r") as mbox_stream:
                             yield from _iter_mbox_stream(mbox_stream, member_rel)
-                    except Exception:
+                    except Exception as exc:
+                        _record_zip_warning(member_rel, f"failed reading mbox stream: {exc}")
                         continue
                     continue
                 if info.file_size > 250 * 1024 * 1024:
+                    if kind in {"export_json", "takeout_gemini_json"}:
+                        try:
+                            with zf.open(info, "r") as member_stream:
+                                text_stream = io.TextIOWrapper(member_stream, encoding="utf-8-sig", errors="replace")
+                                yield from _iter_json_stream(text_stream, provider, member_rel)
+                        except Exception as exc:
+                            _record_zip_warning(member_rel, f"failed streaming large JSON member ({info.file_size} bytes): {exc}")
+                    else:
+                        _record_zip_warning(member_rel, f"member size {info.file_size} exceeds 250 MB in-memory limit for {kind}")
                     continue
                 try:
                     raw_member = zf.read(info)
@@ -1854,7 +1930,8 @@ def iter_conversations_from_file(path: Path, root: Path, provider: str, project_
                         yield from _iter_ics_calendar(raw_member, member_rel, title_hint=Path(info.filename).name)
                     elif kind in {"export_json", "takeout_gemini_json", "ai_studio_prompt", "takeout_keep_json"}:
                         yield from _iter_json_bytes(raw_member, provider, member_rel)
-                except Exception:
+                except Exception as exc:
+                    _record_zip_warning(member_rel, f"failed reading {kind} member: {exc}")
                     continue
         return
     if suffix == ".mbox" and provider == "exports":

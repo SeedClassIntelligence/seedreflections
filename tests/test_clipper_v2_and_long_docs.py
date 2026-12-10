@@ -66,7 +66,7 @@ def _make_text_pdf_bytes(pages: list[str]) -> bytes:
 class ClipperV2AndLongDocsTests(unittest.TestCase):
     def test_clipper_v2_markdown_serializer_and_manifest(self):
         manifest = json.loads((ROOT / "extension/manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.5.7")
+        self.assertEqual(manifest["version"], "0.5.8")
         self.assertEqual(sorted(manifest["permissions"]), ["activeTab", "scripting", "storage"])
         self.assertNotIn("host_permissions", manifest)
         self.assertNotIn("content_scripts", manifest)
@@ -493,6 +493,159 @@ function makeNode(tag, attrs, children, parent) {
             read1_json = json.loads(tool_results_seen[1].split("\n", 1)[1])
             self.assertTrue(read1_json["messages"][0]["has_more"])
             self.assertEqual(read1_json["messages"][0]["next_char_offset"], 800)
+
+    def test_aistudio_strips_material_icons_and_scroll_hydrates_virtualized_turns(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node runtime unavailable")
+        js_check = r"""
+const fs = require('fs');
+const vm = require('vm');
+const extractSrc = fs.readFileSync('extension/lib/extract.js', 'utf8');
+const context = {
+  globalThis: {},
+  window: { innerHeight: 700, Event: function Event(n){ this.type = n; } },
+  document: {},
+  console, setTimeout, clearTimeout
+};
+context.globalThis = context;
+vm.runInNewContext(extractSrc, context);
+const ext = context.__seedExtract;
+
+function makeNode(tag, attrs, children, parent) {
+  const n = {
+    nodeType: 1,
+    tagName: tag.toUpperCase(),
+    className: (attrs && attrs.className) || '',
+    _attrs: attrs || {},
+    parentElement: parent || null,
+    children: [],
+    childNodes: [],
+    innerText: '',
+    scrollTop: 0,
+    scrollHeight: 0,
+    clientHeight: 0,
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this._attrs, k) ? this._attrs[k] : null; },
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (node) => {
+        for (const c of node.childNodes || []) {
+          if (c.nodeType !== 1) continue;
+          const match = sel.split(',').some(s => {
+            s = s.trim();
+            if (s === '[data-turn-role]') return !!c._attrs['data-turn-role'];
+            return c.tagName.toLowerCase() === s.toLowerCase();
+          });
+          if (match) out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    },
+    get textContent() { return this.childNodes.map(c => c.nodeType === 3 ? c.nodeValue : c.textContent).join(''); }
+  };
+  for (const ch of (children || [])) {
+    const child = typeof ch === 'string' ? { nodeType: 3, nodeValue: ch } : ch;
+    if (child.nodeType === 1) { child.parentElement = n; n.children.push(child); }
+    n.childNodes.push(child);
+  }
+  return n;
+}
+
+// 1) Unhydrated turns containing ONLY Material icon spans + thought toggle produce ZERO junk turns!
+const unhydratedContainer = makeNode('ms-autoscroll-container', {}, []);
+unhydratedContainer.clientHeight = 700;
+unhydratedContainer.scrollHeight = 4000;
+const iconOnlyTurn = makeNode('ms-chat-turn', { 'data-turn-role': 'user' }, [
+  makeNode('span', { className: 'material-symbols-outlined' }, ['edit']),
+  makeNode('div', {}, ['content_copy\nmore_vert'])
+], unhydratedContainer);
+const thoughtOnlyTurn = makeNode('ms-chat-turn', { 'data-turn-role': 'model' }, [
+  makeNode('ms-thought-chunk', {}, [
+    makeNode('span', { className: 'material-symbols-outlined' }, ['auto_awesome']),
+    'Thought\nkeyboard_arrow_down'
+  ])
+], unhydratedContainer);
+unhydratedContainer.childNodes.push(iconOnlyTurn, thoughtOnlyTurn);
+unhydratedContainer.children.push(iconOnlyTurn, thoughtOnlyTurn);
+
+const ghostDoc = {
+  title: 'Copy of Seed Class Intelligence | Google AI Studio',
+  body: { parentElement: null },
+  scrollingElement: unhydratedContainer,
+  querySelectorAll(sel) { return unhydratedContainer.querySelectorAll(sel); }
+};
+const ghostQuick = ext.extract(ghostDoc, { hostname: 'aistudio.google.com', pathname: '/prompts/abc1234', origin: 'https://aistudio.google.com' });
+
+// 2) Virtualized thread where off-screen ms-chat-turn nodes hydrate when scrollIntoView() is called
+const turnsData = [
+  { role: 'user', text: 'First prompt: outline the SION core modules.' },
+  { role: 'model', text: 'Reply 1: Start with SION orchestrator, SeedFlow, and BoundaryGate.' },
+  { role: 'user', text: 'Second prompt: explain the objective to paste into the new thread.' },
+  { role: 'model', text: 'Reply 2: Here is the clean objective and architectural handoff summary.' }
+];
+const aiContainer = makeNode('ms-autoscroll-container', {}, []);
+aiContainer.clientHeight = 700;
+aiContainer.scrollHeight = 2800;
+turnsData.forEach((td, idx) => {
+  const turn = makeNode('ms-chat-turn', { 'data-turn-role': td.role }, [
+    makeNode('span', { className: 'material-symbols-outlined' }, ['edit']),
+    makeNode('div', {}, ['content_copy']),
+    makeNode('div', {}, ['more_vert'])
+  ], aiContainer);
+  turn._hydrated = idx >= 2; // initially ONLY bottom 2 turns are hydrated!
+  if (turn._hydrated) {
+    turn.childNodes.push(makeNode('ms-text-chunk', {}, [td.text], turn));
+  }
+  turn.scrollIntoView = function () {
+    aiContainer.scrollTop = idx * 700;
+    if (!turn._hydrated) {
+      turn._hydrated = true;
+      turn.childNodes.push(makeNode('ms-text-chunk', {}, [td.text], turn));
+    }
+  };
+  aiContainer.childNodes.push(turn);
+  aiContainer.children.push(turn);
+});
+const aiDoc = {
+  title: 'Seed Class Intelligence | Google AI Studio',
+  body: { parentElement: null },
+  scrollingElement: aiContainer,
+  querySelectorAll(sel) { return aiContainer.querySelectorAll(sel); }
+};
+aiContainer.parentElement = aiDoc.body;
+
+(async () => {
+  const fullRes = await ext.collectFullThread(
+    aiDoc,
+    { hostname: 'aistudio.google.com', pathname: '/prompts/1lzygzKYfdD2Rz1nhItOMOI-mgXvdeuRk', origin: 'https://aistudio.google.com' },
+    { innerHeight: 700 },
+    { quietMs: 5, maxWaitMs: 25 }
+  );
+  console.log(JSON.stringify({
+    ghostOk: ghostQuick.ok,
+    ghostReason: ghostQuick.reason || '',
+    fullOk: fullRes.ok,
+    fullCount: fullRes.messages ? fullRes.messages.length : 0,
+    texts: (fullRes.messages || []).map(m => m.text),
+    roles: (fullRes.messages || []).map(m => m.role),
+    hasIconNoise: JSON.stringify(fullRes.messages || []).includes('content_copy') || JSON.stringify(fullRes.messages || []).includes('more_vert')
+  }));
+})();
+"""
+        done = subprocess.run([node, "-e", js_check], cwd=str(ROOT), capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        res = json.loads(done.stdout.strip())
+        self.assertFalse(res["ghostOk"])
+        self.assertEqual(res["ghostReason"], "no_messages")
+        self.assertTrue(res["fullOk"])
+        self.assertEqual(res["fullCount"], 4)
+        self.assertEqual(res["roles"], ["user", "assistant", "user", "assistant"])
+        self.assertTrue(res["texts"][0].startswith("First prompt:"))
+        self.assertTrue(res["texts"][3].startswith("Reply 2:"))
+        self.assertFalse(res["hasIconNoise"])
 
 
 if __name__ == "__main__":

@@ -436,7 +436,8 @@ class SeedBridgeAutoDiscoveryTests(unittest.TestCase):
             zf = zipfile.ZipFile(io.BytesIO(resp.content))
             cmd_text = zf.read("Install-SeedBridge.cmd").decode("utf-8")
             self.assertIn('if not exist "seedbridge_client.py"', cmd_text)
-            self.assertIn("-EncodedCommand", cmd_text)
+            self.assertIn("base64.b64decode", cmd_text)
+            self.assertNotIn("Expand-Archive", cmd_text)
             self.assertIn("SR_CODE=srpair_TestCode1234567890abcd", cmd_text)
 
             if os.name == "nt":

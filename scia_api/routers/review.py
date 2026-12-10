@@ -196,6 +196,33 @@ def analyze_archive(
     return runtime.worker.run_two_pass_analysis(session.workspace_id)
 
 
+@router.get("/analysis/ai-map/plan")
+def ai_architectural_map_plan(
+    conversation_id: str | None = Query(default=None, max_length=160),
+    limit: int = Query(default=5, ge=1, le=20),
+    provider: str | None = Query(default=None, max_length=48),
+    model: str | None = Query(default=None, max_length=160),
+    billed: str | None = Query(default=None, max_length=24),
+    session: SessionContext = Depends(require_authenticated),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Preview the model, account, targets, and transcript sampling before running AI Deep Map."""
+    from scia_api.ai_architectural_mapper import preview_mapper_plan
+
+    try:
+        return preview_mapper_plan(
+            runtime,
+            session.workspace_id,
+            conversation_id=conversation_id,
+            limit=limit,
+            provider=provider,
+            model=model,
+            billed=billed,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
 @router.post("/analysis/ai-map")
 def ai_architectural_map(
     body: AiDeepMapBody,
@@ -379,6 +406,39 @@ def generate_relationships(
 ):
     created = runtime.repo.generate_relationships(session.workspace_id)
     return {"created": created}
+
+
+@router.get("/candidates/bulk-preview")
+def bulk_review_preview(
+    scope: str = Query(default="rule_based", max_length=32),
+    kind: str | None = Query(default=None, max_length=64),
+    platform: str | None = Query(default=None, max_length=64),
+    q: str | None = Query(default=None, max_length=300),
+    session: SessionContext = Depends(require_authenticated),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Preview exact counts and samples before dismissing phrase-scan findings in bulk."""
+    ws_id = session.workspace_id
+    try:
+        res = (
+            archive_store.bulk_review_preview(
+                scope=scope,
+                kind=(kind or "").strip() or None,
+                platform=(platform or "").strip() or None,
+                query=(q or "").strip() or None,
+            )
+            if ws_id == "local"
+            else tenant_archive_store.bulk_review_preview(
+                ws_id,
+                scope=scope,
+                kind=(kind or "").strip() or None,
+                platform=(platform or "").strip() or None,
+                query=(q or "").strip() or None,
+            )
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return {"ok": True, **res}
 
 
 @router.post("/candidates/bulk-review")

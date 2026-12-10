@@ -31,6 +31,8 @@ from archive_store import import_text as import_archive_text
 from archive_store import list_conversations as list_archive_conversations
 from archive_store import count_conversations as count_archive_conversations
 from archive_store import get_conversation as get_archive_conversation
+from archive_store import get_conversation_messages_page as get_archive_conversation_messages_page
+from archive_store import bulk_review_preview as bulk_review_archive_preview
 from archive_store import raw_conversations as get_raw_archive_conversations
 from archive_store import list_imports as list_archive_imports
 from archive_store import create_import_job, update_import_job, get_import_job, list_import_jobs
@@ -55,6 +57,8 @@ from auth_store import (signup as auth_signup, login as auth_login, authenticate
     remove_member as auth_remove_member)
 from tenant_archive_store import (import_json as tenant_import_json, overview as tenant_archive_overview,
     list_conversations as tenant_list_conversations, get_conversation as tenant_get_conversation,
+    get_conversation_messages_page as tenant_get_conversation_messages_page,
+    bulk_review_preview as tenant_bulk_review_preview,
     analyze as tenant_analyze, list_candidates as tenant_list_candidates, count_candidates as tenant_count_candidates, candidate_facets as tenant_candidate_facets, get_candidate_detail as tenant_candidate_detail, review as tenant_review,
     create_import_job as tenant_create_import_job, update_import_job as tenant_update_import_job,
     get_import_job as tenant_get_import_job, list_import_jobs as tenant_list_import_jobs,
@@ -1805,12 +1809,24 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
             if not user: self._send_json({"error":"Authentication required"},401); return
             query=urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             search=(query.get("q") or [""])[0]
+            platform=(query.get("platform") or [""])[0].strip().lower()
             limit=max(1,min(int((query.get("limit") or ["500"])[0]),2000)); offset=max(0,int((query.get("offset") or ["0"])[0]))
             if user["workspace_id"] == "local":
-                total=count_archive_conversations(search); items=list_archive_conversations(search,limit,offset)
+                total=count_archive_conversations(search,platform=platform)
+                items=list_archive_conversations(search,limit,offset,platform=platform)
+                archive_total=count_archive_conversations("")
+                cov=archive_source_coverage()
             else:
-                total=tenant_count_conversations(user["workspace_id"],search); items=tenant_list_conversations(user["workspace_id"],search,limit,offset)
-            self._send_json({"conversations":items,"total":total,"limit":limit,"offset":offset,"has_more":offset+len(items)<total})
+                total=tenant_count_conversations(user["workspace_id"],search,platform=platform)
+                items=tenant_list_conversations(user["workspace_id"],search,limit,offset,platform=platform)
+                archive_total=tenant_count_conversations(user["workspace_id"],"")
+                cov=tenant_source_coverage(user["workspace_id"])
+            facets={}
+            for row in cov:
+                p=str(row.get("platform") or row.get("source_provider") or row.get("provider") or "unknown").strip().lower() or "unknown"
+                facets[p]=facets.get(p,0)+int(row.get("conversations") or 0)
+            source_facets={k:v for k,v in facets.items() if v>0}
+            self._send_json({"conversations":items,"total":total,"archive_total":archive_total,"limit":limit,"offset":offset,"has_more":offset+len(items)<total,"source_facets":source_facets})
             return
         if path == "/api/v2/workspace":
             user=self._runtime_user()
@@ -1884,6 +1900,20 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
                 "selection_mode":settings.get("model_selection_mode","auto"),
                 "preferred_model_id":settings.get("preferred_model_id","")})
             return
+        messages_match=re.fullmatch(r"/api/v2/conversations/([^/]+)/messages",path)
+        if messages_match:
+            user=self._runtime_user()
+            if not user: self._send_json({"error":"Authentication required"},401); return
+            conversation_id=urllib.parse.unquote(messages_match.group(1))
+            query=urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            limit=max(1,min(int((query.get("limit") or ["60"])[0]),250))
+            offset=max(0,int((query.get("offset") or ["0"])[0]))
+            around=(query.get("around_message_id") or [None])[0]
+            result=(get_archive_conversation_messages_page(conversation_id,offset=offset,limit=limit,around_message_id=around)
+                    if user["workspace_id"] == "local"
+                    else tenant_get_conversation_messages_page(user["workspace_id"],conversation_id,offset=offset,limit=limit,around_message_id=around))
+            self._send_json(result if result else {"error":"Conversation not found"},200 if result else 404)
+            return
         conversation_match=re.fullmatch(r"/api/v2/conversations/([^/]+)",path)
         if conversation_match:
             user=self._runtime_user()
@@ -1892,6 +1922,22 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
             result=(get_archive_conversation(conversation_id) if user["workspace_id"] == "local"
                     else tenant_get_conversation(user["workspace_id"],conversation_id))
             self._send_json(result if result else {"error":"Conversation not found"},200 if result else 404)
+            return
+        if path == "/api/v2/candidates/bulk-preview":
+            user=self._runtime_user()
+            if not user: self._send_json({"error":"Authentication required"},401); return
+            query=urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            scope=(query.get("scope") or ["rule_based"])[0]
+            kind=((query.get("kind") or [""])[0]).strip() or None
+            platform=((query.get("platform") or [""])[0]).strip() or None
+            q=((query.get("q") or [""])[0]).strip() or None
+            try:
+                res=(bulk_review_archive_preview(scope=scope,kind=kind,platform=platform,query=q)
+                     if user["workspace_id"] == "local"
+                     else tenant_bulk_review_preview(user["workspace_id"],scope=scope,kind=kind,platform=platform,query=q))
+                self._send_json({"ok":True,**res})
+            except ValueError as exc:
+                self._send_json({"error":str(exc)},400)
             return
         if path == "/api/v2/candidates/summary":
             user=self._runtime_user()

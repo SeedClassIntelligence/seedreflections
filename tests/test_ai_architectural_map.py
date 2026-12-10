@@ -1,6 +1,7 @@
 """Tests for AI Architectural Mapping, Review UI layout fixes, and Discuss-with-AI handoff."""
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -8,13 +9,18 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import warnings
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 import archive_store
+import secret_store
 import tenant_archive_store
+import workspace_store
+from cli.cli_anything.seedreflections.core import source_formats
 from scia_api.app import create_app
 from scia_api.model_gateway_v2 import GatewayEvent
 
@@ -297,6 +303,237 @@ class AiArchitecturalMapAndReviewUiTests(unittest.TestCase):
         cleared_links = client.post("/api/v2/relationships/bulk-review", json={"action": "reject", "scope": "all_pending"})
         self.assertEqual(cleared_links.status_code, 200, cleared_links.text)
         self.assertEqual(archive_store.count_candidate_links("pending"), 0)
+
+    def test_fabricated_quote_is_rejected_even_with_valid_message_ordinal(self):
+        conv_id = self._seed_sample_local_conversation()
+
+        def fake_transport(route, messages, tools):
+            fake_json = json.dumps(
+                {
+                    "findings": [
+                        {
+                            "kind": "architecture",
+                            "title": "Fabricated quote claim",
+                            "interpretation": "Invented requirement not in source text.",
+                            "message_ordinal": 1,
+                            "quote": "Completely fabricated sentence absent from every message in the transcript",
+                            "rationale": "Should be rejected by strict verifier.",
+                            "confidence": 0.96,
+                        },
+                        {
+                            "kind": "architecture",
+                            "title": "Verified two-touchpoint boundary",
+                            "interpretation": "LLM serves as intake eyes/ears and output renderer.",
+                            "message_ordinal": 1,
+                            "quote": "Eyes/ears and mouth as the two LLM touchpoints",
+                            "rationale": "Directly grounded verbatim.",
+                            "confidence": 0.91,
+                        },
+                    ]
+                }
+            )
+            yield GatewayEvent(kind="delta", text=fake_json)
+            yield GatewayEvent(kind="done", prompt_tokens=150, completion_tokens=90, cost_usd=0.0001, model="z-ai/glm-5.3-flash")
+
+        app = create_app(data_dir=self.tmp, mode="local", legacy_data_bridge=True)
+        app.state.runtime.gateway._transport_fn = fake_transport
+        client = TestClient(app)
+
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-or-test-key-1234567890"}):
+            resp = client.post("/api/v2/analysis/ai-map", json={"conversation_id": conv_id, "limit": 1})
+        self.assertEqual(resp.status_code, 200, resp.text)
+        data = resp.json()
+        self.assertEqual(data["candidates_created"], 1)
+        self.assertGreaterEqual(data["rejected_unverified"], 1)
+
+        listed = client.get("/api/v2/candidates?status=pending").json()
+        titles = [c["title"] for c in listed["candidates"]]
+        self.assertIn("Verified two-touchpoint boundary", titles)
+        self.assertNotIn("Fabricated quote claim", titles)
+
+    def test_long_thread_sampling_disclosed_in_coverage_and_rationale(self):
+        verbatim = "Architecture keeps raw evidence immutable inside local SQLite frames."
+        msgs = [{"id": "m-0", "role": "user", "content": verbatim}]
+        filler = "Detailed technical discussion step about archive segmentation and indexing " * 14
+        for idx in range(1, 34):
+            msgs.append({"id": f"m-{idx}", "role": "assistant" if idx % 2 else "user", "content": f"Turn {idx}: {filler}"})
+        payload = json.dumps([{"id": "conv-long-sampled", "title": "Long Sampled Thread", "messages": msgs}]).encode("utf-8")
+        archive_store.import_json(payload, filename="claude_long.json")
+        cid = archive_store.list_conversations(limit=5)[0]["id"]
+
+        def fake_transport(route, messages, tools):
+            fake_json = json.dumps(
+                {
+                    "findings": [
+                        {
+                            "kind": "architecture",
+                            "title": "Immutable raw evidence in SQLite",
+                            "interpretation": "Raw source messages stay immutable inside local SQLite frames.",
+                            "message_ordinal": 1,
+                            "quote": verbatim,
+                            "rationale": "Explicit architectural constraint.",
+                            "confidence": 0.90,
+                        }
+                    ]
+                }
+            )
+            yield GatewayEvent(kind="delta", text=fake_json)
+            yield GatewayEvent(kind="done", prompt_tokens=500, completion_tokens=80, cost_usd=0.0002, model="z-ai/glm-5.3-flash")
+
+        app = create_app(data_dir=self.tmp, mode="local", legacy_data_bridge=True)
+        app.state.runtime.gateway._transport_fn = fake_transport
+        client = TestClient(app)
+
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-or-test-key-1234567890"}):
+            resp = client.post("/api/v2/analysis/ai-map", json={"conversation_id": cid, "limit": 1})
+        self.assertEqual(resp.status_code, 200, resp.text)
+        data = resp.json()
+        self.assertGreaterEqual(data["sampled_conversations"], 1)
+        cov = data["results"][0]["coverage"]
+        self.assertTrue(cov["sampled"])
+        self.assertLess(cov["messages_included"], cov["messages_total"])
+        self.assertEqual(cov["messages_total"], 34)
+
+        listed = client.get("/api/v2/candidates?status=pending").json()
+        self.assertEqual(len(listed["candidates"]), 1)
+        self.assertIn("[sampled", listed["candidates"][0]["rationale"])
+
+    def test_ai_map_plan_respects_saved_own_key_over_managed(self):
+        self._seed_sample_local_conversation()
+        orig_ws_db = workspace_store.DB_PATH
+        orig_sec_db = secret_store.DB_PATH
+        workspace_store.DB_PATH = self.tmp / "workspaces.db"
+        secret_store.DB_PATH = self.tmp / "archive.db"
+        try:
+            ws = workspace_store.load_workspace(workspace_id="local")
+            ws.setdefault("settings", {})
+            ws["settings"]["api_mode"] = "self_hosted"
+            ws["settings"]["llm_provider"] = "openai"
+            ws["settings"]["llm_model"] = "gpt-4o-mini"
+            workspace_store.save_workspace(ws, workspace_id="local")
+
+            app = create_app(data_dir=self.tmp, mode="local", legacy_data_bridge=True)
+            client = TestClient(app)
+            with patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-or-managed-1234567890", "OPENAI_API_KEY": "sk-openai-own-987654321"}), \
+                 patch.object(app.state.runtime.gateway, "resolve_workspace_key", side_effect=lambda ws_id, prov: "sk-openai-own-987654321" if prov == "openai" else ""):
+                plan_resp = client.get("/api/v2/analysis/ai-map/plan?limit=5")
+            self.assertEqual(plan_resp.status_code, 200, plan_resp.text)
+            plan = plan_resp.json()
+            self.assertEqual(plan["provider"], "openai")
+            self.assertEqual(plan["model"], "gpt-4o-mini")
+            self.assertEqual(plan["billed"], "own_key")
+        finally:
+            workspace_store.DB_PATH = orig_ws_db
+            secret_store.DB_PATH = orig_sec_db
+
+    def test_merged_overview_platform_facets_message_pagination_and_bulk_preview_undo(self):
+        mapping_120 = {
+            f"m-{i}": {
+                "id": f"m-{i}",
+                "message": {
+                    "author": {"role": "user" if i % 2 == 0 else "assistant"},
+                    "content": {"parts": [f"Message {i}: We should keep source-verified findings separated from noise."]},
+                },
+            }
+            for i in range(1, 121)
+        }
+        archive_store.import_json(
+            json.dumps([{"id": "chatgpt-120", "title": "Long ChatGPT Thread", "mapping": mapping_120}]).encode("utf-8"),
+            filename="conversations.json",
+        )
+        archive_store.import_json(
+            json.dumps(
+                [
+                    {
+                        "id": "claude-1",
+                        "title": "Claude Design Thread",
+                        "chat_messages": [
+                            {"uuid": "c1", "sender": "human", "text": "We decided to organize every project cleanly."}
+                        ],
+                    }
+                ]
+            ).encode("utf-8"),
+            filename="claude_export.json",
+        )
+        convs = archive_store.list_conversations(limit=10)
+        long_conv = next(c for c in convs if c["title"] == "Long ChatGPT Thread")
+        archive_store.analyze_conversation(long_conv["id"])
+
+        app = create_app(data_dir=self.tmp, mode="local", legacy_data_bridge=True)
+        client = TestClient(app)
+
+        ov = client.get("/api/v2/overview").json()
+        self.assertEqual(ov["total"], 2)
+        self.assertEqual(ov["analyzed"], 1)
+        self.assertEqual(ov["unmapped"], 1)
+        providers = {row["source_provider"] for row in ov["source_coverage"]}
+        self.assertNotIn("unknown", providers)
+        self.assertIn("chatgpt", providers)
+        self.assertIn("claude", providers)
+
+        filtered = client.get("/api/v2/conversations?platform=claude").json()
+        self.assertEqual(filtered["total"], 1)
+        self.assertEqual(filtered["archive_total"], 2)
+        self.assertEqual(filtered["conversations"][0]["title"], "Claude Design Thread")
+        facet_platforms = set(filtered["source_facets"].keys())
+        self.assertIn("chatgpt", facet_platforms)
+        self.assertIn("claude", facet_platforms)
+
+        msg_80_id = archive_store.get_conversation_messages_page(long_conv["id"], offset=79, limit=1)["messages"][0]["id"]
+        page = client.get(
+            f"/api/v2/conversations/{long_conv['id']}/messages?around_message_id={msg_80_id}&limit=20"
+        ).json()
+        self.assertEqual(page["total_messages"], 120)
+        self.assertTrue(page["has_prev"])
+        self.assertTrue(page["has_next"])
+        self.assertIn(msg_80_id, [m["id"] for m in page["messages"]])
+
+        prev = client.get("/api/v2/candidates/bulk-preview?scope=rule_based").json()
+        self.assertTrue(prev["ok"])
+        expected_count = prev["count"]
+        self.assertGreater(expected_count, 0)
+        self.assertTrue(len(prev["sample_items"]) > 0)
+
+        cleared = client.post("/api/v2/candidates/bulk-review", json={"action": "reject", "scope": "rule_based"}).json()
+        self.assertEqual(cleared["updated"], expected_count)
+        self.assertEqual(client.get("/api/v2/candidates?status=pending").json()["total"], 0)
+
+        undone = client.post("/api/v2/candidates/bulk-review", json={"action": "reopen", "scope": "rule_based"}).json()
+        self.assertEqual(undone["updated"], expected_count)
+        self.assertEqual(client.get("/api/v2/candidates?status=pending").json()["total"], expected_count)
+
+    def test_large_takeout_zip_json_streams_and_warns_on_corrupt_member(self):
+        # 1. Verify _iter_json_stream decodes both top-level arrays and wrapped {"conversations": [...]} objects cleanly
+        arr_payload = json.dumps(
+            [
+                {"id": "s1", "title": "Top Array Chat", "messages": [{"role": "user", "content": "Hello streamed array"}]},
+                {"id": "s2", "title": "Second Array Chat", "messages": [{"role": "assistant", "content": "Reply in stream"}]},
+            ]
+        )
+        wrapped_payload = json.dumps(
+            {
+                "conversations": [
+                    {"id": "w1", "title": "Wrapped Stream Chat", "messages": [{"role": "user", "content": "Wrapped streaming works"}]}
+                ]
+            }
+        )
+        arr_items = list(source_formats._iter_json_stream(io.StringIO(arr_payload), "exports", "arr.json", chunk_size=32))
+        wrap_items = list(source_formats._iter_json_stream(io.StringIO(wrapped_payload), "exports", "wrap.json", chunk_size=24))
+        self.assertEqual([i["title"] for i in arr_items], ["Top Array Chat", "Second Array Chat"])
+        self.assertEqual([i["title"] for i in wrap_items], ["Wrapped Stream Chat"])
+
+        # 2. Verify corrupt JSON inside an exports .zip emits RuntimeWarning and appends to LAST_ZIP_WARNINGS instead of silent swallow
+        source_formats.LAST_ZIP_WARNINGS.clear()
+        zpath = self.tmp / "takeout-corrupt.zip"
+        with zipfile.ZipFile(zpath, "w") as zf:
+            zf.writestr("Takeout/Gemini Apps/conversations.json", "{corrupt-not-valid-json")
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            out = list(source_formats.iter_conversations_from_file(zpath, self.tmp, "exports"))
+        self.assertEqual(out, [])
+        self.assertGreaterEqual(len(source_formats.LAST_ZIP_WARNINGS), 1)
+        self.assertTrue(any("conversations.json" in w["member"] for w in source_formats.LAST_ZIP_WARNINGS))
+        self.assertTrue(any(issubclass(w.category, RuntimeWarning) for w in caught))
 
 
 if __name__ == "__main__":

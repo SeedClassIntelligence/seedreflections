@@ -41,24 +41,41 @@ def list_conversations(
     offset: int = Query(default=0, ge=0),
     sort: str = Query(default="newest", pattern="^(newest|oldest|title_asc|title_desc|platform)$"),
     project_id: str = Query(default="", max_length=120),
+    platform: str = Query(default="", max_length=64),
     session: SessionContext = Depends(require_authenticated),
     runtime: AppRuntime = Depends(get_runtime),
 ):
     allowed_ids: set[str] | None = None
     pid = project_id.strip()
+    plat = platform.strip().lower()
     if pid:
         from scia_api.routers.projects import get_project_store
         allowed_ids = get_project_store(runtime).list_conversation_ids(session.workspace_id, pid)
     items, total = archive_bridge.list_conversations(
-        runtime, session.workspace_id, query=q, limit=limit, offset=offset, sort=sort, allowed_ids=allowed_ids
+        runtime, session.workspace_id, query=q, limit=limit, offset=offset, sort=sort, allowed_ids=allowed_ids, platform=plat
     )
+    source_facets: dict[str, int] = {}
+    archive_total = total
+    try:
+        ov = archive_bridge.merged_overview(runtime, session.workspace_id)
+        source_facets = {
+            str(r.get("provider") or r.get("source_provider") or "unknown").lower(): int(r.get("conversations") or 0)
+            for r in (ov.get("source_coverage") or [])
+            if int(r.get("conversations") or 0) > 0
+        }
+        archive_total = max(total, int(ov.get("conversations") or 0))
+    except Exception:
+        source_facets = {}
     return {
         "conversations": items,
         "total": total,
+        "archive_total": archive_total,
         "limit": limit,
         "offset": offset,
         "sort": sort,
+        "platform": plat or None,
         "project_id": pid or None,
+        "source_facets": source_facets,
         "has_more": (offset + len(items)) < total,
     }
 
@@ -140,6 +157,28 @@ def export_readable_conversation(
         media_type="text/html; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{slug}.html"'},
     )
+
+
+@router.get("/conversations/{conversation_id}/messages")
+def get_conversation_messages_page(
+    conversation_id: str,
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=60, ge=1, le=250),
+    around_message_id: str | None = Query(default=None, max_length=160),
+    session: SessionContext = Depends(require_authenticated),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    found = archive_bridge.get_conversation_messages_page(
+        runtime,
+        session.workspace_id,
+        conversation_id,
+        offset=offset,
+        limit=limit,
+        around_message_id=around_message_id,
+    )
+    if not found:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return found
 
 
 @router.get("/conversations/{conversation_id}")
@@ -270,6 +309,7 @@ def discover_project_clusters(
         "clusters": clusters,
         "scanned_conversations": len(convs),
         "total_conversations": total,
+        "complete_scan": len(convs) >= total,
     }
 
 
