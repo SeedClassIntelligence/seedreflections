@@ -110,6 +110,10 @@ def initialize():
           UNIQUE(left_candidate_id,right_candidate_id)
         );
         CREATE INDEX IF NOT EXISTS candidate_link_review_queue ON candidate_links(status,score DESC);
+        CREATE TABLE IF NOT EXISTS bulk_review_batches(
+          id TEXT PRIMARY KEY, action TEXT NOT NULL, scope TEXT NOT NULL,
+          items_json TEXT NOT NULL, created_at TEXT NOT NULL, undone_at TEXT
+        );
         """)
         columns = {row[1] for row in db.execute("PRAGMA table_info(source_files)")}
         if "source_path" not in columns:
@@ -1375,19 +1379,53 @@ def bulk_review_preview(scope="rule_based", kind=None, platform=None, query=None
     return {"count": count, "ai_preserved_count": ai_preserved, "sample_items": samples, "scope": scope}
 
 
-def bulk_review_candidates(action, scope="rule_based", kind=None, platform=None, query=None):
-    """Bulk-dismiss, defer, or reopen local candidates (never bulk-accept)."""
+def undo_bulk_review(batch_id):
+    """Restore ONLY the exact candidates mutated by `batch_id` back to their recorded prior statuses."""
     initialize()
-    mapped = {"reject": "rejected", "defer": "deferred", "reopen": "pending"}
+    bid = str(batch_id or "").strip()
+    if not bid:
+        raise ValueError("batch_id is required to undo a bulk review batch")
+    mapped = {"reject": "rejected", "defer": "deferred"}
+    with _connect() as db:
+        row = db.execute("SELECT * FROM bulk_review_batches WHERE id=?", (bid,)).fetchone()
+        if not row:
+            raise KeyError("Bulk review batch not found")
+        if row["undone_at"]:
+            return {"updated": 0, "restored": 0, "already_undone": True, "batch_id": bid, "action": "undo"}
+        expected_status = mapped.get(str(row["action"] or ""))
+        items = json.loads(row["items_json"] or "[]")
+        restored = 0
+        for item in items:
+            cid = item.get("id")
+            prev_status = item.get("prev_status")
+            prev_reviewed_at = item.get("prev_reviewed_at")
+            if not cid or prev_status not in {"pending", "deferred", "rejected"}:
+                continue
+            # Only restore if the candidate is still in the status set by this batch (never clobber later manual edits).
+            cur = db.execute(
+                "UPDATE idea_candidates SET status=?,reviewed_at=? WHERE id=? AND status=?",
+                (prev_status, prev_reviewed_at, cid, expected_status),
+            )
+            restored += int(cur.rowcount or 0)
+        db.execute("UPDATE bulk_review_batches SET undone_at=? WHERE id=?", (_now(), bid))
+    return {"updated": restored, "restored": restored, "batch_id": bid, "action": "undo"}
+
+
+def bulk_review_candidates(action, scope="rule_based", kind=None, platform=None, query=None, batch_id=None):
+    """Bulk-dismiss or defer local candidates (never bulk-accept); undo requires an explicit batch_id."""
+    initialize()
+    if action in {"undo", "reopen"}:
+        if not str(batch_id or "").strip():
+            raise ValueError("batch_id is required to undo a bulk review batch")
+        return undo_bulk_review(batch_id)
+    mapped = {"reject": "rejected", "defer": "deferred"}
     if action not in mapped:
-        raise ValueError("Bulk review action must be reject, defer, or reopen")
+        raise ValueError("Bulk review action must be reject, defer, or undo")
     if scope not in {"rule_based", "all_pending", "filtered"}:
         raise ValueError("Bulk review scope must be rule_based, all_pending, or filtered")
 
     clauses, params = [], []
-    if action == "reopen":
-        clauses.append("status IN ('deferred','rejected')")
-    elif scope == "all_pending":
+    if scope == "all_pending":
         clauses.append("status='pending'")
     else:
         clauses.append("status IN ('pending','deferred')")
@@ -1403,13 +1441,31 @@ def bulk_review_candidates(action, scope="rule_based", kind=None, platform=None,
         like = f"%{str(query).strip()}%"
         clauses.append("(title LIKE ? OR interpretation LIKE ?)"); params.extend([like, like])
 
-    reviewed_val = None if action == "reopen" else _now()
+    now = _now()
+    where_sql = " AND ".join(clauses)
     with _connect() as db:
-        cur = db.execute(
-            f"UPDATE idea_candidates SET status=?,reviewed_at=? WHERE {' AND '.join(clauses)}",
-            (mapped[action], reviewed_val, *params),
+        rows = db.execute(
+            f"SELECT id, status, reviewed_at FROM idea_candidates WHERE {where_sql}",
+            params,
+        ).fetchall()
+        if not rows:
+            return {"updated": 0, "action": action, "scope": scope, "batch_id": None}
+        snapshot = [
+            {"id": r["id"], "prev_status": r["status"], "prev_reviewed_at": r["reviewed_at"]}
+            for r in rows
+        ]
+        target_ids = [r["id"] for r in rows]
+        placeholders = ",".join("?" for _ in target_ids)
+        db.execute(
+            f"UPDATE idea_candidates SET status=?,reviewed_at=? WHERE id IN ({placeholders})",
+            (mapped[action], now, *target_ids),
         )
-    return {"updated": int(cur.rowcount or 0), "action": action, "scope": scope}
+        new_batch_id = uuid.uuid4().hex
+        db.execute(
+            "INSERT INTO bulk_review_batches(id,action,scope,items_json,created_at,undone_at) VALUES(?,?,?,?,?,NULL)",
+            (new_batch_id, action, scope, json.dumps(snapshot), now),
+        )
+    return {"updated": len(snapshot), "action": action, "scope": scope, "batch_id": new_batch_id}
 
 
 def bulk_review_links(action, scope="all_pending", max_score=1.0):

@@ -427,12 +427,24 @@ class AiArchitecturalMapAndReviewUiTests(unittest.TestCase):
             secret_store.DB_PATH = orig_sec_db
 
     def test_merged_overview_platform_facets_message_pagination_and_bulk_preview_undo(self):
+        seed_lines = [
+            "We decided to enforce strict verbatim source verification.",
+            "We should isolate batch undo history inside SQLite.",
+            "I want server-side platform filters across all sources.",
+            "We need paginated rendering for long conversation threads.",
+        ]
         mapping_120 = {
             f"m-{i}": {
                 "id": f"m-{i}",
                 "message": {
-                    "author": {"role": "user" if i % 2 == 0 else "assistant"},
-                    "content": {"parts": [f"Message {i}: We should keep source-verified findings separated from noise."]},
+                    "author": {"role": "user" if (i <= len(seed_lines) or i % 2 == 0) else "assistant"},
+                    "content": {
+                        "parts": [
+                            seed_lines[i - 1]
+                            if i <= len(seed_lines)
+                            else f"Message {i}: Routine log turn {i} verifying message pagination order."
+                        ]
+                    },
                 },
             }
             for i in range(1, 121)
@@ -488,22 +500,149 @@ class AiArchitecturalMapAndReviewUiTests(unittest.TestCase):
         self.assertTrue(page["has_next"])
         self.assertIn(msg_80_id, [m["id"] for m in page["messages"]])
 
+        # Manually reject 1 older finding and defer 1 finding BEFORE running bulk dismiss.
+        all_before = client.get("/api/v2/candidates?status=pending&limit=200").json()["candidates"]
+        self.assertGreaterEqual(len(all_before), 3)
+        older_rejected_id = all_before[0]["id"]
+        prior_deferred_id = all_before[1]["id"]
+        archive_store.review_candidate(older_rejected_id, "reject")
+        archive_store.review_candidate(prior_deferred_id, "defer")
+
         prev = client.get("/api/v2/candidates/bulk-preview?scope=rule_based").json()
         self.assertTrue(prev["ok"])
         expected_count = prev["count"]
-        self.assertGreater(expected_count, 0)
+        self.assertEqual(expected_count, len(all_before) - 1)  # pending + deferred (excludes older rejected)
         self.assertTrue(len(prev["sample_items"]) > 0)
 
         cleared = client.post("/api/v2/candidates/bulk-review", json={"action": "reject", "scope": "rule_based"}).json()
         self.assertEqual(cleared["updated"], expected_count)
+        batch_id = cleared.get("batch_id")
+        self.assertTrue(batch_id)
         self.assertEqual(client.get("/api/v2/candidates?status=pending").json()["total"], 0)
 
-        undone = client.post("/api/v2/candidates/bulk-review", json={"action": "reopen", "scope": "rule_based"}).json()
-        self.assertEqual(undone["updated"], expected_count)
-        self.assertEqual(client.get("/api/v2/candidates?status=pending").json()["total"], expected_count)
+        # Blanket reopen WITHOUT batch_id MUST be refused (400) so older decisions cannot be reversed!
+        bad_reopen = client.post("/api/v2/candidates/bulk-review", json={"action": "reopen", "scope": "rule_based"})
+        self.assertEqual(bad_reopen.status_code, 400)
 
-    def test_large_takeout_zip_json_streams_and_warns_on_corrupt_member(self):
-        # 1. Verify _iter_json_stream decodes both top-level arrays and wrapped {"conversations": [...]} objects cleanly
+        # Batch-scoped Undo restores ONLY the batch's exact affected items back to their exact prior states.
+        undone = client.post("/api/v2/candidates/bulk-review/undo", json={"batch_id": batch_id}).json()
+        self.assertEqual(undone["restored"], expected_count)
+        # Older rejected finding stays rejected!
+        self.assertEqual(archive_store.get_candidate_detail(older_rejected_id)["candidate"]["status"], "rejected")
+        # Previously deferred finding returns to deferred (not blindly pending)!
+        self.assertEqual(archive_store.get_candidate_detail(prior_deferred_id)["candidate"]["status"], "deferred")
+        # Pending findings return to pending!
+        self.assertEqual(client.get("/api/v2/candidates?status=pending").json()["total"], len(all_before) - 2)
+        # Repeating Undo on the same batch_id is idempotent (restores 0)
+        again = client.post("/api/v2/candidates/bulk-review/undo", json={"batch_id": batch_id}).json()
+        self.assertTrue(again.get("already_undone"))
+        self.assertEqual(again["restored"], 0)
+
+    def test_tenant_bulk_dismiss_undo_preserves_older_decisions_and_isolates_workspaces(self):
+        ws_a, ws_b = "ws-undo-a", "ws-undo-b"
+        payload = json.dumps(
+            [
+                {
+                    "id": "t-undo-1",
+                    "title": "Tenant Undo Test",
+                    "messages": [
+                        {"role": "user", "content": "We decided to split storage layers cleanly across workspaces."},
+                        {"role": "user", "content": "We should isolate undo batches strictly per tenant workspace."},
+                        {"role": "user", "content": "I want exact prior statuses preserved when undoing a batch."},
+                        {"role": "user", "content": "We need verified audit logs for every dismissed review queue."},
+                    ],
+                }
+            ]
+        ).encode("utf-8")
+        tenant_archive_store.import_json(ws_a, payload, filename="chatgpt.json")
+        cid = tenant_archive_store.list_conversations(ws_a, limit=5)[0]["id"]
+        tenant_archive_store.analyze(ws_a, cid)
+        cands = tenant_archive_store.list_candidates(ws_a, status="pending", limit=50)
+        self.assertGreaterEqual(len(cands), 3)
+
+        old_rej = cands[0]["id"]
+        old_def = cands[1]["id"]
+        tenant_archive_store.review(ws_a, old_rej, "reject")
+        tenant_archive_store.review(ws_a, old_def, "defer")
+
+        cleared = tenant_archive_store.bulk_review(ws_a, "reject", scope="rule_based")
+        batch_id = cleared["batch_id"]
+        self.assertTrue(batch_id)
+        self.assertEqual(cleared["updated"], len(cands) - 1)
+
+        # Workspace B cannot undo Workspace A's batch
+        with self.assertRaises(KeyError):
+            tenant_archive_store.undo_bulk_review(ws_b, batch_id)
+
+        # Blanket reopen without batch_id rejected
+        with self.assertRaises(ValueError):
+            tenant_archive_store.bulk_review(ws_a, "reopen", scope="rule_based")
+
+        # Undo in Workspace A restores exact prior states and never touches old_rej
+        undone = tenant_archive_store.undo_bulk_review(ws_a, batch_id)
+        self.assertEqual(undone["restored"], len(cands) - 1)
+        self.assertEqual(tenant_archive_store.get_candidate_detail(ws_a, old_rej)["candidate"]["status"], "rejected")
+        self.assertEqual(tenant_archive_store.get_candidate_detail(ws_a, old_def)["candidate"]["status"], "deferred")
+
+    def test_self_hosted_mode_never_falls_back_to_platform_paid_ai(self):
+        self._seed_sample_local_conversation()
+        orig_ws_db = workspace_store.DB_PATH
+        orig_sec_db = secret_store.DB_PATH
+        workspace_store.DB_PATH = self.tmp / "workspaces.db"
+        secret_store.DB_PATH = self.tmp / "archive.db"
+        try:
+            app = create_app(data_dir=self.tmp, mode="local", legacy_data_bridge=True)
+            client = TestClient(app)
+
+            def _save_settings(provider: str = "", model: str = ""):
+                ws = workspace_store.load_workspace(workspace_id="local")
+                ws.setdefault("settings", {})
+                ws["settings"]["api_mode"] = "self_hosted"
+                ws["settings"]["llm_provider"] = provider
+                ws["settings"]["llm_model"] = model
+                workspace_store.save_workspace(ws, workspace_id="local")
+
+            # Platform OpenRouter key IS set in env, Ollama is NOT available, and NO personal workspace key is saved.
+            no_ollama_catalog = {
+                "platform_ai": {"providers": [{"provider": "openrouter", "available": True, "models": ["z-ai/glm-5.3-flash"]}]},
+                "own_key": {"providers": [{"provider": "openai", "connected": False, "models": ["gpt-4o-mini"]}]},
+            }
+            with patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-or-platform-paid-1234567890"}), \
+                 patch.object(app.state.runtime.gateway, "catalog_status", return_value=no_ollama_catalog), \
+                 patch.object(app.state.runtime.gateway, "resolve_workspace_key", return_value=""):
+                # Case 1: Saved self_hosted with NO provider and NO personal key -> MUST refuse (400), never bill platform!
+                _save_settings("", "")
+                r1 = client.get("/api/v2/analysis/ai-map/plan?limit=5")
+                self.assertEqual(r1.status_code, 400, r1.text)
+                self.assertIn("personal API key", r1.json()["detail"])
+
+                # Case 2a: Saved self_hosted with unavailable provider (ollama offline) -> MUST refuse (400)
+                _save_settings("ollama", "qwen2.5:7b")
+                r2a = client.get("/api/v2/analysis/ai-map/plan?limit=5")
+                self.assertEqual(r2a.status_code, 400, r2a.text)
+                self.assertIn("Ollama", r2a.json()["detail"])
+
+                # Case 2b: Saved self_hosted with saved cloud provider (anthropic) and no key -> MUST refuse (400)
+                _save_settings("anthropic", "claude-sonnet-4-5")
+                r2b = client.get("/api/v2/analysis/ai-map/plan?limit=5")
+                self.assertEqual(r2b.status_code, 400, r2b.text)
+                self.assertIn("personal API key", r2b.json()["detail"])
+
+                # Case 3: Explicitly requested provider (openrouter or openai) while in self_hosted mode -> MUST refuse (400), even if billed=platform passed!
+                _save_settings("", "")
+                r3a = client.get("/api/v2/analysis/ai-map/plan?provider=openrouter")
+                self.assertEqual(r3a.status_code, 400, r3a.text)
+                self.assertIn("personal API key", r3a.json()["detail"])
+                r3b = client.get("/api/v2/analysis/ai-map/plan?provider=openrouter&billed=platform")
+                self.assertEqual(r3b.status_code, 400, r3b.text)
+                r3c = client.get("/api/v2/analysis/ai-map/plan?provider=ollama")
+                self.assertEqual(r3c.status_code, 400, r3c.text)
+        finally:
+            workspace_store.DB_PATH = orig_ws_db
+            secret_store.DB_PATH = orig_sec_db
+
+    def test_large_takeout_zip_json_streams_and_rejects_truncated_or_corrupt_members(self):
+        # 1. Verify _iter_json_stream decodes complete top-level arrays and wrapped {"conversations": [...]} objects cleanly
         arr_payload = json.dumps(
             [
                 {"id": "s1", "title": "Top Array Chat", "messages": [{"role": "user", "content": "Hello streamed array"}]},
@@ -514,7 +653,8 @@ class AiArchitecturalMapAndReviewUiTests(unittest.TestCase):
             {
                 "conversations": [
                     {"id": "w1", "title": "Wrapped Stream Chat", "messages": [{"role": "user", "content": "Wrapped streaming works"}]}
-                ]
+                ],
+                "exported_at": "2026-12-09T00:00:00Z",
             }
         )
         arr_items = list(source_formats._iter_json_stream(io.StringIO(arr_payload), "exports", "arr.json", chunk_size=32))
@@ -522,18 +662,53 @@ class AiArchitecturalMapAndReviewUiTests(unittest.TestCase):
         self.assertEqual([i["title"] for i in arr_items], ["Top Array Chat", "Second Array Chat"])
         self.assertEqual([i["title"] for i in wrap_items], ["Wrapped Stream Chat"])
 
-        # 2. Verify corrupt JSON inside an exports .zip emits RuntimeWarning and appends to LAST_ZIP_WARNINGS instead of silent swallow
+        # 2. Verify truncated top-level array AND truncated wrapped export MUST raise ValueError (never silently return partial items!)
+        truncated_array = '[{"id":"s1","title":"Before Cut","messages":[{"role":"user","content":"Valid prefix"}]}, {"id":"s2","title":"Cut'
+        with self.assertRaises(ValueError):
+            list(source_formats._iter_json_stream(io.StringIO(truncated_array), "exports", "trunc_arr.json", chunk_size=24))
+
+        truncated_wrapped_mid = '{"conversations":[{"id":"w1","title":"Before Cut","messages":[{"role":"user","content":"Valid prefix"}]}, {"id":'
+        with self.assertRaises(ValueError):
+            list(source_formats._iter_json_stream(io.StringIO(truncated_wrapped_mid), "exports", "trunc_wrap1.json", chunk_size=24))
+
+        truncated_wrapped_tail = '{"conversations":[{"id":"w1","title":"Before Cut","messages":[{"role":"user","content":"Valid prefix"}]}]'
+        with self.assertRaises(ValueError):
+            list(source_formats._iter_json_stream(io.StringIO(truncated_wrapped_tail), "exports", "trunc_wrap2.json", chunk_size=24))
+
+        # 3. Verify corrupt JSON inside an exports .zip raises IncompleteSourceError naming the exact failed member (so SeedBridge never marks it synced)
         source_formats.LAST_ZIP_WARNINGS.clear()
         zpath = self.tmp / "takeout-corrupt.zip"
         with zipfile.ZipFile(zpath, "w") as zf:
             zf.writestr("Takeout/Gemini Apps/conversations.json", "{corrupt-not-valid-json")
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            out = list(source_formats.iter_conversations_from_file(zpath, self.tmp, "exports"))
-        self.assertEqual(out, [])
+            with self.assertRaises(source_formats.IncompleteSourceError) as ctx:
+                list(source_formats.iter_conversations_from_file(zpath, self.tmp, "exports"))
+        self.assertIn("conversations.json", str(ctx.exception))
+        self.assertTrue(any("conversations.json" in m["member"] for m in ctx.exception.members))
         self.assertGreaterEqual(len(source_formats.LAST_ZIP_WARNINGS), 1)
-        self.assertTrue(any("conversations.json" in w["member"] for w in source_formats.LAST_ZIP_WARNINGS))
         self.assertTrue(any(issubclass(w.category, RuntimeWarning) for w in caught))
+
+        # 4. Verify connector_store.sync_connector refuses to mark a damaged ZIP as synced and reports failed_members
+        import connector_store
+        orig_conn_db = connector_store.DB_PATH
+        connector_store.DB_PATH = self.tmp / "archive.db"
+        try:
+            export_dir = self.tmp / "exports_dir"
+            export_dir.mkdir(exist_ok=True)
+            damaged_zip = export_dir / "takeout-damaged.zip"
+            with zipfile.ZipFile(damaged_zip, "w") as zf:
+                zf.writestr("Takeout/Gemini Apps/conversations.json", '[{"id":"a","title":"Cut","messages":[{"role":"user","content":"hi"}]}, {"id":')
+            conn = connector_store.add_connector("exports", str(export_dir))
+            report = connector_store.sync_connector(conn["id"])
+            self.assertEqual(report["status"], "attention")
+            self.assertEqual(report["files_changed"], 0)
+            self.assertEqual(len(report["errors"]), 1)
+            self.assertIn("conversations.json", report["errors"][0]["error"])
+            self.assertTrue(any("conversations.json" in m["member"] for m in report["errors"][0].get("failed_members", [])))
+            self.assertEqual(connector_store.connector_health(conn["id"])["tracked_files"], 0)
+        finally:
+            connector_store.DB_PATH = orig_conn_db
 
 
 if __name__ == "__main__":

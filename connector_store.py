@@ -251,7 +251,10 @@ def sync_connector(connector_id,workspace_id="local"):
             with _connect() as db: db.execute("INSERT OR REPLACE INTO source_connector_files VALUES(?,?,?,?,?,?)",(connector_id,relative,digest,stat.st_size,stat.st_mtime_ns,_now()))
         except Exception as exc:
             skipped+=1
-            if len(errors)<20: errors.append({"file":str(path.relative_to(root)),"error":str(exc)})
+            if len(errors)<20:
+                err_entry={"file":str(path.relative_to(root)),"error":str(exc)}
+                if getattr(exc,"members",None): err_entry["failed_members"]=list(exc.members)
+                errors.append(err_entry)
     now=_now(); status="attention" if errors else "synced"
     with _connect() as db: db.execute("UPDATE source_connectors SET status=?,last_sync_at=?,last_error=?,updated_at=? WHERE id=? AND workspace_id=?",(status,now,json.dumps(errors) if errors else None,now,connector_id,workspace_id))
     return {"connector_id":connector_id,"status":status,"files_scanned":scanned,"files_changed":changed,"files_skipped":skipped,

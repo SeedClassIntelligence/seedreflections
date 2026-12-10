@@ -84,32 +84,63 @@ def resolve_mapper_route(
     req_billed = (billed or "").strip().lower()
     or_primary, or_fallback = _openrouter_fast_models()
     saved = _workspace_ai_settings(workspace_id)
-    saved_mode = str(saved.get("api_mode") or ("managed" if runtime.mode != "local" else "self_hosted")).strip().lower()
+    explicit_saved_mode = str(saved.get("api_mode") or "").strip().lower()
+    saved_mode = explicit_saved_mode or ("managed" if runtime.mode != "local" else "")
     saved_provider = str(saved.get("llm_provider") or "").strip().lower()
     saved_model = str(saved.get("llm_model") or "").strip()
+    is_own_key_enforced = req_billed == "own_key" or explicit_saved_mode == "self_hosted"
+
+    catalog = runtime.gateway.catalog_status(workspace_id, mode=runtime.mode)
+    platform_ai = catalog.get("platform_ai") or {}
+    own_key = catalog.get("own_key") or {}
+
+    def _find_ollama_provider() -> dict[str, Any] | None:
+        for p in platform_ai.get("providers") or []:
+            if p.get("provider") == "ollama" and p.get("available"):
+                return p
+        return None
 
     if req_provider:
-        use_billed = req_billed or ("platform" if req_provider == "ollama" else "")
-        if not use_billed:
-            if saved_mode == "self_hosted" and req_provider != "ollama":
-                use_billed = "own_key"
-            elif runtime.gateway.resolve_workspace_key(workspace_id, req_provider):
-                use_billed = "own_key"
-            else:
-                use_billed = "platform"
+        if req_provider == "ollama":
+            ol = _find_ollama_provider()
+            if not ol:
+                raise ValueError(
+                    "Local Ollama was requested, but Ollama is not available on this machine. Start Ollama, add a personal API key in Settings, or switch to Managed AI."
+                )
+            installed = list(ol.get("installed_models") or [])
+            models = list(ol.get("models") or [])
+            return ModelRoute(
+                provider="ollama",
+                model=req_model or saved_model or (installed[0] if installed else (models[0] if models else "qwen2.5:7b")),
+                api_url=os.environ.get("OLLAMA_HOST", ""),
+                api_key="",
+                billed="local",
+                max_tokens=2048,
+                timeout=120.0,
+            )
+
+        if is_own_key_enforced:
+            use_billed = "own_key"
+        elif req_billed:
+            use_billed = req_billed
+        elif runtime.gateway.resolve_workspace_key(workspace_id, req_provider):
+            use_billed = "own_key"
+        else:
+            use_billed = "platform"
+
         api_key = (
             runtime.gateway.resolve_workspace_key(workspace_id, req_provider)
             if use_billed == "own_key"
             else runtime.gateway.resolve_platform_key(req_provider)
         )
-        if req_provider != "ollama" and not api_key:
+        if not api_key:
+            if use_billed == "own_key":
+                raise ValueError(
+                    f"Own-key mode is active, so SeedReflections will not fall back to platform-paid AI for '{req_provider}'. Add your personal API key in Settings or switch to Managed AI."
+                )
             raise ValueError(f"No API key is configured for provider '{req_provider}'.")
-        api_url = (
-            os.environ.get("OLLAMA_HOST", "")
-            if req_provider == "ollama"
-            else (openrouter_base_url() if req_provider == "openrouter" else "")
-        )
-        default_mod = or_primary if req_provider == "openrouter" else (req_model or saved_model or "qwen2.5:7b")
+        api_url = openrouter_base_url() if req_provider == "openrouter" else ""
+        default_mod = or_primary if req_provider == "openrouter" else (req_model or saved_model or "")
         fallbacks = (or_fallback,) if req_provider == "openrouter" and not req_model else ()
         return ModelRoute(
             provider=req_provider,
@@ -123,13 +154,27 @@ def resolve_mapper_route(
             zdr=openrouter_zdr_enabled(),
         )
 
-    catalog = runtime.gateway.catalog_status(workspace_id, mode=runtime.mode)
-    platform_ai = catalog.get("platform_ai") or {}
-    own_key = catalog.get("own_key") or {}
+    # Strict own-key / self-hosted mode: NEVER fall back to platform-paid AI.
+    if is_own_key_enforced:
+        if saved_provider == "ollama":
+            ol = _find_ollama_provider()
+            if ol:
+                installed = list(ol.get("installed_models") or [])
+                models = list(ol.get("models") or [])
+                return ModelRoute(
+                    provider="ollama",
+                    model=req_model or saved_model or (installed[0] if installed else (models[0] if models else "qwen2.5:7b")),
+                    api_url=os.environ.get("OLLAMA_HOST", ""),
+                    api_key="",
+                    billed="local",
+                    max_tokens=2048,
+                    timeout=120.0,
+                )
+            raise ValueError(
+                "Self-hosted mode is configured for local Ollama, which is currently unavailable. Start Ollama, configure a personal API key in Settings, or switch to Managed AI."
+            )
 
-    # Respect saved Own-Key / Self-Hosted choice BEFORE falling back to managed platform AI!
-    if req_billed == "own_key" or saved_mode == "self_hosted":
-        if saved_provider and saved_provider not in {"managed", "ollama"}:
+        if saved_provider and saved_provider != "managed":
             key = runtime.gateway.resolve_workspace_key(workspace_id, saved_provider)
             if key:
                 chosen_model = req_model or saved_model or (
@@ -149,25 +194,9 @@ def resolve_mapper_route(
                     fallback_models=(or_fallback,) if saved_provider == "openrouter" and not chosen_model else (),
                     zdr=openrouter_zdr_enabled(),
                 )
-            if saved_mode == "self_hosted":
-                raise ValueError(
-                    f"Own-key mode is active for '{saved_provider}', but no personal API key is saved. Add your key in Settings or switch to Managed AI."
-                )
-
-        if saved_provider == "ollama":
-            for p in platform_ai.get("providers") or []:
-                if p.get("provider") == "ollama" and p.get("available"):
-                    installed = list(p.get("installed_models") or [])
-                    models = list(p.get("models") or [])
-                    return ModelRoute(
-                        provider="ollama",
-                        model=req_model or saved_model or (installed[0] if installed else (models[0] if models else "qwen2.5:7b")),
-                        api_url=os.environ.get("OLLAMA_HOST", ""),
-                        api_key="",
-                        billed="platform",
-                        max_tokens=2048,
-                        timeout=120.0,
-                    )
+            raise ValueError(
+                f"Own-key mode is active for '{saved_provider}', but no personal API key is saved. Add your personal API key in Settings or switch to Managed AI."
+            )
 
         for p in own_key.get("providers") or []:
             if p.get("connected"):
@@ -185,8 +214,9 @@ def resolve_mapper_route(
                     fallback_models=(or_fallback,) if pid == "openrouter" and not req_model else (),
                     zdr=openrouter_zdr_enabled(),
                 )
-        if req_billed == "own_key":
-            raise ValueError("Own-key mode was requested, but no personal API key is connected.")
+        raise ValueError(
+            "Own-key mode is active, but no personal API key is connected. Add a personal API key in Settings or switch to Managed AI."
+        )
 
     # Managed mode (or unset): prefer managed OpenRouter ZDR (fast/high-signal lane) when configured
     for p in platform_ai.get("providers") or []:

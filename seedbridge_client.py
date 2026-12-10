@@ -498,7 +498,10 @@ def _sync_authorized_providers_to_server(server, token, authorized_providers, di
                 except Exception as exc:
                     failed_files += 1
                     if len(all_errors) < 20:
-                        all_errors.append({"provider": provider, "path": relative, "error": str(exc)})
+                        err_entry = {"provider": provider, "path": relative, "error": str(exc)}
+                        if getattr(exc, "members", None):
+                            err_entry["failed_members"] = list(exc.members)
+                        all_errors.append(err_entry)
     return {"delivered": total_delivered, "duplicates_skipped": total_duplicates_skipped, "errors": all_errors}
 
 
@@ -995,7 +998,10 @@ def sync(source_id=None, progress=False):
                 except Exception as exc:
                     failed += 1
                     if len(errors) < 20:
-                        errors.append({"path": relative, "error": str(exc)})
+                        err_entry = {"path": relative, "error": str(exc)}
+                        if getattr(exc, "members", None):
+                            err_entry["failed_members"] = list(exc.members)
+                        errors.append(err_entry)
                     if progress and failed <= 3:
                         print(f"    ! skipped {relative}: {exc}", flush=True)
             if progress:

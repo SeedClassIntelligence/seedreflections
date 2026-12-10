@@ -41,6 +41,11 @@ class BulkReviewBody(BaseModel):
     kind: str | None = Field(default=None, max_length=64)
     platform: str | None = Field(default=None, max_length=64)
     q: str | None = Field(default=None, max_length=300)
+    batch_id: str | None = Field(default=None, max_length=120)
+
+
+class BulkReviewUndoBody(BaseModel):
+    batch_id: str = Field(..., min_length=1, max_length=120)
 
 
 class BulkLinkReviewBody(BaseModel):
@@ -447,7 +452,7 @@ def bulk_review_candidates(
     session: SessionContext = Depends(require_editor),
     runtime: AppRuntime = Depends(get_runtime),
 ):
-    """Bulk-dismiss, defer, or reopen candidates (default scope preserves AI architectural findings)."""
+    """Bulk-dismiss or defer candidates, or undo a specific batch_id (default scope preserves AI architectural findings)."""
     ws_id = session.workspace_id
     try:
         res = (
@@ -457,6 +462,7 @@ def bulk_review_candidates(
                 kind=body.kind,
                 platform=body.platform,
                 query=body.q,
+                batch_id=body.batch_id,
             )
             if ws_id == "local"
             else tenant_archive_store.bulk_review(
@@ -466,14 +472,43 @@ def bulk_review_candidates(
                 kind=body.kind,
                 platform=body.platform,
                 query=body.q,
+                batch_id=body.batch_id,
             )
         )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     runtime.event_bus.publish(
         ws_id,
         "candidate.bulk_reviewed",
-        {"action": body.action, "scope": body.scope, "updated": res.get("updated", 0)},
+        {"action": body.action, "scope": body.scope, "updated": res.get("updated", 0), "batch_id": res.get("batch_id")},
+    )
+    return {"ok": True, **res}
+
+
+@router.post("/candidates/bulk-review/undo")
+def undo_bulk_review_candidates(
+    body: BulkReviewUndoBody,
+    session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Undo a single prior bulk review batch by its exact batch_id and recorded prior statuses."""
+    ws_id = session.workspace_id
+    try:
+        res = (
+            archive_store.undo_bulk_review(body.batch_id)
+            if ws_id == "local"
+            else tenant_archive_store.undo_bulk_review(ws_id, body.batch_id)
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    runtime.event_bus.publish(
+        ws_id,
+        "candidate.bulk_review_undone",
+        {"batch_id": body.batch_id, "restored": res.get("restored", 0)},
     )
     return {"ok": True, **res}
 

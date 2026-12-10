@@ -4614,19 +4614,23 @@ function discussCandidateLinkWithAI(linkId) {
   if (typeof window.runPromptInWorkspace === 'function') window.runPromptInWorkspace(promptLines.join('\n'));
 }
 
-async function bulkRestorePhraseNoise(scope, kind, platform, q) {
+async function bulkRestorePhraseNoise(batchId) {
+  if (!batchId) {
+    showToast('No bulk dismissal batch is available to undo.');
+    return;
+  }
   try {
-    var resp = await productFetch('/archive/candidates/bulk-review', {
+    var resp = await productFetch('/archive/candidates/bulk-review/undo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'reopen', scope: scope || 'rule_based', kind: kind || null, platform: platform || null, q: q || null })
+      body: JSON.stringify({ batch_id: batchId })
     });
     var data = await resp.json();
     if (!resp.ok) throw new Error(data.detail || data.error || 'Could not undo bulk dismissal');
     var bar = document.getElementById('inbox-bulk-undo');
     if (bar) bar.remove();
     await loadCandidateQueue();
-    showToast('Restored ' + Number(data.updated || 0).toLocaleString() + ' finding(s) to pending review.');
+    showToast('Restored ' + Number(data.restored != null ? data.restored : (data.updated || 0)).toLocaleString() + ' finding(s) from that batch to their prior state.');
   } catch (err) {
     showToast(err.message || 'Undo failed.');
   }
@@ -4668,9 +4672,10 @@ async function bulkClearPhraseNoise() {
     await loadCandidateQueue();
     await loadCandidateLinkQueue();
     var count = Number(data.updated || 0);
+    var batchId = String(data.batch_id || '');
     if (count > 0) {
       var host = document.getElementById('review-inbox');
-      if (host) {
+      if (host && batchId) {
         var existing = document.getElementById('inbox-bulk-undo');
         if (existing) existing.remove();
         var bar = document.createElement('div');
@@ -4678,10 +4683,10 @@ async function bulkClearPhraseNoise() {
         bar.setAttribute('role', 'status');
         bar.style.cssText = 'display:flex;gap:12px;align-items:center;justify-content:space-between;padding:10px 16px;background:var(--bg-elevated);border-bottom:1px solid var(--border);font-size:13px';
         bar.innerHTML = '<span>Dismissed ' + count.toLocaleString() + ' rule-based phrase finding(s). AI architectural findings untouched.</span>'
-          + '<button type="button" class="btn btn-ghost btn-sm" id="inbox-bulk-undo-btn">Undo bulk dismiss</button>';
+          + '<button type="button" class="btn btn-ghost btn-sm" id="inbox-bulk-undo-btn">Undo this batch</button>';
         host.insertBefore(bar, host.firstChild);
         var uBtn = document.getElementById('inbox-bulk-undo-btn');
-        if (uBtn) uBtn.onclick = function(){ bulkRestorePhraseNoise('rule_based', INBOX.kind || '', INBOX.source || '', INBOX.q || ''); };
+        if (uBtn) uBtn.onclick = function(){ bulkRestorePhraseNoise(batchId); };
       }
       showToast('Dismissed ' + count.toLocaleString() + ' phrase-scan finding(s).');
     }

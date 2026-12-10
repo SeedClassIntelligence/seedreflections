@@ -1366,6 +1366,21 @@ def _iter_json_bytes(raw_bytes: bytes, provider: str, relative: str):
 LAST_ZIP_WARNINGS: list[dict[str, str]] = []
 
 
+class IncompleteSourceError(Exception):
+    """A source file was only partly read. `members` lists each failed/skipped member and why.
+
+    Raised AFTER every readable member has been yielded, so callers deliver what is intact but
+    must not mark the file as fully synced.
+    """
+
+    def __init__(self, source: str, members: list[dict[str, str]]):
+        self.source = source
+        self.members = list(members)
+        detail = "; ".join(f"{m['member']}: {m['reason']}" for m in self.members[:5])
+        extra = f" (+{len(self.members) - 5} more)" if len(self.members) > 5 else ""
+        super().__init__(f"{source} was not fully read - {len(self.members)} member(s) failed or were skipped: {detail}{extra}")
+
+
 def _record_zip_warning(member: str, reason: str) -> None:
     LAST_ZIP_WARNINGS.append({"member": str(member), "reason": str(reason)})
     if len(LAST_ZIP_WARNINGS) > 200:
@@ -1379,6 +1394,7 @@ def _iter_json_stream(text_stream: Any, provider: str, relative: str, chunk_size
     buffer = ""
     started = False
     ended = False
+    wrapped = False
     index = 0
     while not ended:
         chunk = text_stream.read(chunk_size)
@@ -1402,6 +1418,7 @@ def _iter_json_stream(text_stream: Any, provider: str, relative: str, chunk_size
                         raise ValueError("Large JSON member is not a conversations/data array")
                     position += match.end()
                     started = True
+                    wrapped = True
                 else:
                     raise ValueError("Large JSON member must start with '[' or '{'")
             while position < len(buffer) and (buffer[position].isspace() or buffer[position] == ","):
@@ -1423,7 +1440,17 @@ def _iter_json_stream(text_stream: Any, provider: str, relative: str, chunk_size
             position = end
         buffer = buffer[position:]
         if not chunk:
+            if not ended:
+                raise ValueError("JSON member ended before its conversation array was complete (truncated or damaged)")
             break
+    tail = buffer + text_stream.read()
+    if wrapped:
+        try:
+            json.loads('{"_":[]' + tail)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Wrapped JSON member ended before closing its root object (truncated or damaged): {exc}") from None
+    elif tail.strip():
+        raise ValueError("Unexpected data follows the JSON conversation array")
 
 
 def _humanize_doc_title(path: Path, text: str) -> str:
@@ -1892,6 +1919,13 @@ def iter_conversations_from_file(path: Path, root: Path, provider: str, project_
         yield from parse_aider_history(path, root)
         return
     if suffix == ".zip" and provider == "exports":
+        LAST_ZIP_WARNINGS.clear()
+        zip_failures: list[dict[str, str]] = []
+
+        def _fail_member(member_rel: str, reason: str) -> None:
+            zip_failures.append({"member": str(member_rel), "reason": str(reason)})
+            _record_zip_warning(member_rel, reason)
+
         with zipfile.ZipFile(path) as zf:
             for info in zf.infolist():
                 if info.is_dir():
@@ -1902,13 +1936,13 @@ def iter_conversations_from_file(path: Path, root: Path, provider: str, project_
                 member_rel = f"{relative}!{info.filename}"
                 if kind == "takeout_mail_mbox":
                     if info.file_size > _MAX_MBOX_STREAM_BYTES:
-                        _record_zip_warning(member_rel, f"mbox size {info.file_size} exceeds 50 GB cap")
+                        _fail_member(member_rel, f"mbox size {info.file_size} exceeds 50 GB cap")
                         continue
                     try:
                         with zf.open(info, "r") as mbox_stream:
                             yield from _iter_mbox_stream(mbox_stream, member_rel)
                     except Exception as exc:
-                        _record_zip_warning(member_rel, f"failed reading mbox stream: {exc}")
+                        _fail_member(member_rel, f"failed reading mbox stream: {exc}")
                         continue
                     continue
                 if info.file_size > 250 * 1024 * 1024:
@@ -1918,9 +1952,9 @@ def iter_conversations_from_file(path: Path, root: Path, provider: str, project_
                                 text_stream = io.TextIOWrapper(member_stream, encoding="utf-8-sig", errors="replace")
                                 yield from _iter_json_stream(text_stream, provider, member_rel)
                         except Exception as exc:
-                            _record_zip_warning(member_rel, f"failed streaming large JSON member ({info.file_size} bytes): {exc}")
+                            _fail_member(member_rel, f"failed streaming large JSON member ({info.file_size} bytes): {exc}")
                     else:
-                        _record_zip_warning(member_rel, f"member size {info.file_size} exceeds 250 MB in-memory limit for {kind}")
+                        _fail_member(member_rel, f"member size {info.file_size} exceeds 250 MB in-memory limit for {kind}")
                     continue
                 try:
                     raw_member = zf.read(info)
@@ -1931,10 +1965,12 @@ def iter_conversations_from_file(path: Path, root: Path, provider: str, project_
                     elif kind in {"export_json", "takeout_gemini_json", "ai_studio_prompt", "takeout_keep_json"}:
                         yield from _iter_json_bytes(raw_member, provider, member_rel)
                 except Exception as exc:
-                    _record_zip_warning(member_rel, f"failed reading {kind} member: {exc}")
+                    _fail_member(member_rel, f"failed reading {kind} member: {exc}")
                     continue
+        if zip_failures:
+            # Every intact member has been yielded; refuse to report the archive as fully synced.
+            raise IncompleteSourceError(relative, zip_failures)
         return
-    if suffix == ".mbox" and provider == "exports":
         with path.open("rb") as mbox_stream:
             yield from _iter_mbox_stream(mbox_stream, relative)
         return
