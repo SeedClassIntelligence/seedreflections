@@ -145,6 +145,12 @@ function makeEl(tag, attrs, children, text) {
         if (s === 'h6') return this.tagName === 'H6';
         if (s === '[class*="sr-only"]') return this.className.includes('sr-only');
         if (s === '#thread') return this._attrs.id === 'thread';
+        if (s === 'main section') return this.tagName === 'SECTION' && this.closest('main') !== null;
+        if (s === 'main') return this.tagName === 'MAIN';
+        if (s === '[data-markdown-copy]') return 'data-markdown-copy' in this._attrs;
+        if (s === '[data-virtualized-turn-content]') return 'data-virtualized-turn-content' in this._attrs;
+        if (s === '[class*="user-message"]') return this.className.includes('user-message');
+        if (s === '[aria-label]') return 'aria-label' in this._attrs;
         return false;
       });
     },
@@ -342,7 +348,58 @@ if (!r7.ok || r7.oneSided !== true || r7.userCount !== 2 || r7.assistantCount !=
     console.error('CASE 8 FAILED:', JSON.stringify({ ok: r8.ok, completeCoverage: r8.completeCoverage, reachedTop: r8.reachedTop, reachedBottom: r8.reachedBottom, gotTexts }));
     process.exit(1);
   }
-  console.log('OK', r1.messages.length, r2.messages.length, r3.messages[0].text.length, r5.messages.length, r6.messages.length, r8.messages.length);
+
+  // Case 9 (EXACT live late-2026 ChatGPT DOM from user layout report):
+  // ZERO [data-message-author-role], ZERO <article>, ZERO .markdown/.prose!
+  // Uses plain <main><section>, nested <h5><span class="sr-only">You said:</span></h5> + <h5><span class="sr-only">ChatGPT said:</span></h5>,
+  // bg-user-message, data-markdown-copy blocks, turn-action-controls & acrobat-chatgpt buttons!
+  function wireSiblings(parent) {
+    for (let i = 0; i < parent.children.length; i++) {
+      parent.children[i].nextElementSibling = parent.children[i + 1] || null;
+      wireSiblings(parent.children[i]);
+    }
+  }
+  const sec1 = makeEl('section', {}, [
+    makeEl('header', {}, [
+      makeEl('h5', { class: 'sr-only' }, [makeEl('span', { class: 'sr-only' }, [], 'You said:')])
+    ]),
+    makeEl('div', { class: 'group/user-message bg-user-message text-user-message' }, [], 'Explain OBI and PROV-O methodologies.'),
+    makeEl('div', { class: 'turn-action-controls' }, [], 'Copy')
+  ]);
+  const sec2 = makeEl('section', {}, [
+    makeEl('header', {}, [
+      makeEl('h5', { class: 'sr-only' }, [makeEl('span', { class: 'sr-only' }, [], 'ChatGPT said:')])
+    ]),
+    makeEl('div', { 'data-virtualized-turn-content': '' }, [
+      makeEl('p', { 'data-markdown-copy': '' }, [], 'Stop requiring one neural model to contain the entirety of intelligence.'),
+      makeEl('p', { 'data-markdown-copy': '' }, [], 'Put accumulated human problem-solving experience into explicit ontologies.')
+    ]),
+    makeEl('div', { class: 'turn-action-controls' }, [
+      makeEl('div', { class: 'acrobat-chatgpt-response-convert-btn' }, [], 'Convert chat to PDF')
+    ])
+  ]);
+  const pairedSec3 = makeEl('section', {}, [
+    makeEl('h5', { class: 'sr-only' }, [], 'You said:'),
+    makeEl('div', { class: 'bg-user-message' }, [], 'Now write the master specification for ACES RM.'),
+    makeEl('h6', { class: 'sr-only' }, [], 'ChatGPT said:'),
+    makeEl('div', { 'data-markdown-copy': '' }, [
+      makeEl('h2', {}, [], 'ACES RM Master Development Specification — Version 1.0'),
+      makeEl('p', {}, [], 'Section 01 defines the permanent intellectual orientation.')
+    ])
+  ]);
+  const main9 = makeEl('main', {}, [sec1, sec2, pairedSec3]);
+  wireSiblings(main9);
+  const doc9 = { title: 'MIKH - ChatGPT', querySelectorAll: sel => main9.querySelectorAll(sel) };
+  const r9 = E.extract(doc9, { hostname: 'chatgpt.com', origin: 'https://chatgpt.com', pathname: '/c/6aaf4c35-9348-83e8-ad82-5c1c5b7265fe' });
+  if (!r9.ok || r9.messages.length !== 4 || r9.userCount !== 2 || r9.assistantCount !== 2 || r9.oneSided !== false) {
+    console.error('CASE 9 FAILED:', JSON.stringify(r9));
+    process.exit(1);
+  }
+  if (!r9.messages[1].text.includes('Stop requiring one neural model') || !r9.messages[3].text.includes('Master Development Specification') || r9.messages[1].text.includes('Convert chat to PDF')) {
+    console.error('CASE 9 CONTENT FAILED:', JSON.stringify(r9.messages));
+    process.exit(1);
+  }
+  console.log('OK', r1.messages.length, r2.messages.length, r3.messages[0].text.length, r5.messages.length, r6.messages.length, r8.messages.length, r9.messages.length);
 })();
 """
         done = subprocess.run([node, "-e", script], cwd=str(ROOT), capture_output=True, text=True, timeout=30)

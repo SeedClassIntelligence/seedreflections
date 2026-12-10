@@ -28,8 +28,8 @@
   }
 
   // Detect UI chrome buttons/toolbars embedded inside AI message containers (e.g. "Copy code", "Edit", feedback icons)
-  var CHROME_TAGS = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, SVG: 1, BUTTON: 1, TEXTAREA: 1, INPUT: 1, SELECT: 1, CANVAS: 1, AUDIO: 1, VIDEO: 1 };
-  var CHROME_LABELS = /^(copy|copy code|copied!?|edit|retry|regenerate|read aloud|good response|bad response|share|export|switch model|like|dislike|more actions|sources|cite)$/i;
+  var CHROME_TAGS = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, SVG: 1, BUTTON: 1, TEXTAREA: 1, INPUT: 1, SELECT: 1, CANVAS: 1, AUDIO: 1, VIDEO: 1, 'PLASMO-CSUI': 1 };
+  var CHROME_LABELS = /^(copy|copy code|copied!?|edit|retry|regenerate|read aloud|good response|bad response|share|export|switch model|like|dislike|more actions|sources|cite|convert chat to pdf)$/i;
 
   function isSkippedNode(el) {
     if (!el || el.nodeType !== 1) return false;
@@ -43,7 +43,7 @@
       var testId = (el.getAttribute('data-testid') || '').toLowerCase();
       if (/(^|[-_])(copy-turn|copy-code|action-bar|turn-action|feedback|citation-pill)([-_]|$)|^copy$/.test(testId)) return true;
       var cls = typeof el.className === 'string' ? el.className : '';
-      if (/\bsr-only\b|\bvisually-hidden\b/.test(cls)) return true;
+      if (/\bsr-only\b|\bvisually-hidden\b|\bturn-action-controls\b|acrobat-chatgpt/i.test(cls)) return true;
     }
     return false;
   }
@@ -255,9 +255,17 @@
 
   function isInsideChromeContainer(el) {
     var cur = el;
+    var sawMain = false;
+    // Pre-check whether el lives inside <main> so turn-level <header>/<footer> inside <main> are never misclassified as page chrome
+    var probe = el;
+    while (probe && probe.nodeType === 1) {
+      if ((probe.tagName || '').toUpperCase() === 'MAIN') { sawMain = true; break; }
+      probe = probe.parentElement || (probe.getRootNode && probe.getRootNode().host) || null;
+    }
     while (cur && cur.nodeType === 1) {
       var tag = (cur.tagName || '').toUpperCase();
-      if (tag === 'NAV' || tag === 'ASIDE' || tag === 'HEADER' || tag === 'FOOTER' || tag === 'FORM') return true;
+      if (tag === 'NAV' || tag === 'ASIDE' || tag === 'FORM' || tag === 'PLASMO-CSUI') return true;
+      if (!sawMain && (tag === 'HEADER' || tag === 'FOOTER')) return true;
       if (cur.getAttribute) {
         var role = (cur.getAttribute('role') || '').toLowerCase();
         if (role === 'navigation' || role === 'complementary' || role === 'banner' || role === 'contentinfo' || role === 'dialog') return true;
@@ -500,10 +508,11 @@
     var explicit = (el.getAttribute('data-message-author-role') || el.getAttribute('data-turn') || '').toLowerCase();
     if (explicit === 'user' || explicit === 'human') return 'user';
     if (explicit === 'assistant' || explicit === 'model' || explicit === 'chatgpt') return 'assistant';
-    // Check own class / data-testid before descendants or parity fallback (so .markdown inside an assistant turn is never mislabeled 'user')
+    // Check own class / data-testid / data-markdown-copy before descendants or parity fallback
     var cls = typeof el.className === 'string' ? el.className : '';
     var tid = (el.getAttribute('data-testid') || '').toLowerCase();
-    if (tid === 'user-message' || /\buser-message\b/.test(cls)) return 'user';
+    if (tid === 'user-message' || /(?:^|\s|\/|-)user-message(?:\b|$)/i.test(cls)) return 'user';
+    if (el.getAttribute('data-markdown-copy') !== null) return 'assistant';
     if (/\b(markdown|prose|agent-turn)\b|markdown-/i.test(cls) || tid.indexOf('assistant') !== -1) return 'assistant';
     // Check nearest turn ancestor for explicit role attributes
     var anc = el.parentElement;
@@ -513,6 +522,8 @@
         if (ar === 'user' || ar === 'human') return 'user';
         if (ar === 'assistant' || ar === 'model' || ar === 'chatgpt') return 'assistant';
       }
+      var acls = typeof anc.className === 'string' ? anc.className : '';
+      if (/(?:^|\s|\/|-)user-message(?:\b|$)/i.test(acls)) return 'user';
       anc = anc.parentElement;
     }
     if (el.querySelector) {
@@ -523,14 +534,14 @@
         if (r === 'assistant' || r === 'model' || r === 'chatgpt') return 'assistant';
       }
       // ChatGPT renders accessible screen-reader headings ("You said:" / "ChatGPT said:") on each turn
-      var headings = el.querySelectorAll('h5, h6, [class*="sr-only"]');
+      var headings = el.querySelectorAll('h1, h2, h3, h4, h5, h6, [class*="sr-only"]');
       for (var i = 0; i < headings.length; i++) {
         var ht = clean(headings[i].textContent || '').toLowerCase();
         if (/^you said\b/.test(ht)) return 'user';
         if (/^(chatgpt|assistant) said\b/.test(ht)) return 'assistant';
       }
-      if (el.querySelector('[data-testid="user-message"], .user-message-bubble-color')) return 'user';
-      if (el.querySelector('.markdown, .prose, .agent-turn, [data-testid*="assistant"]')) return 'assistant';
+      if (el.querySelector('[data-testid="user-message"], .user-message-bubble-color, [class*="bg-user-message"], [class*="group/user-message"]')) return 'user';
+      if (el.querySelector('[data-markdown-copy], .markdown, .prose, .agent-turn, [data-testid*="assistant"]')) return 'assistant';
     }
     if (/user/i.test(cls)) return 'user';
     if (/assistant|agent/i.test(cls)) return 'assistant';
@@ -540,8 +551,8 @@
   function extractChatGptTurnBody(el) {
     if (!el || !el.querySelectorAll) return markdownOf(el);
     // Capture ALL non-nested content blocks inside a turn so multi-part responses
-    // (reasoning summary + main answer + tables/code) are never truncated to the first match.
-    var partNodes = queryAllDeep(el, '[data-message-author-role], .markdown, .prose, [class*="markdown"], [data-message-content], [data-testid="user-message"], [class*="user-message"], .whitespace-pre-wrap');
+    // (reasoning summary + main answer + tables/code + 2026 data-markdown-copy blocks) are never truncated.
+    var partNodes = queryAllDeep(el, '[data-message-author-role], [data-markdown-copy], [data-virtualized-turn-content], .markdown, .prose, [class*="markdown"], [data-message-content], [data-testid="user-message"], [class*="user-message"], .whitespace-pre-wrap');
     var topParts = [];
     for (var i = 0; i < partNodes.length; i++) {
       if (!hasAncestorIn(partNodes[i], partNodes)) topParts.push(partNodes[i]);
@@ -557,17 +568,35 @@
     return partsMd || fullMd;
   }
 
-  function findChatGptHeadingTurns(doc) {
-    var headings = queryAllDeep(doc, 'h1, h2, h3, h4, h5, h6, [class*="sr-only"], [aria-label]');
-    var markers = [];
+  function findChatGptHeadingMarkers(root) {
+    var headings = queryAllDeep(root, 'h1, h2, h3, h4, h5, h6, [class*="sr-only"], [aria-label]');
+    var rawMarkers = [];
     for (var i = 0; i < headings.length; i++) {
       var h = headings[i];
       if (!h || isInsideChromeContainer(h)) continue;
       var ht = clean(h.textContent || '').toLowerCase();
       var al = clean((h.getAttribute && h.getAttribute('aria-label')) || '').toLowerCase();
-      if (/^you said\b/.test(ht) || /^you said\b/.test(al)) markers.push({ el: h, role: 'user', len: ht.length });
-      else if (/^(chatgpt|assistant) said\b/.test(ht) || /^(chatgpt|assistant) said\b/.test(al)) markers.push({ el: h, role: 'assistant', len: ht.length });
+      // Only treat short heading labels or explicit aria-labels as turn anchors (ignore huge containers whose text happens to start with "You said")
+      var textIsAnchor = ht.length <= 40 && (/^you said\b/.test(ht) || /^(chatgpt|assistant) said\b/.test(ht));
+      var ariaIsAnchor = al.length <= 60 && (/^you said\b/.test(al) || /^(chatgpt|assistant) said\b/.test(al));
+      if (!textIsAnchor && !ariaIsAnchor) continue;
+      var role = (/^you said\b/.test(ht) || /^you said\b/.test(al)) ? 'user' : 'assistant';
+      rawMarkers.push({ el: h, role: role, len: textIsAnchor ? ht.length : 0 });
     }
+    if (!rawMarkers.length) return [];
+    // Deduplicate nested markers (e.g. <div class="sr-only"><h5>ChatGPT said:</h5></div>) — keep outermost only!
+    var markerEls = rawMarkers.map(function (m) { return m.el; });
+    var markers = [];
+    for (var d = 0; d < rawMarkers.length; d++) {
+      if (!hasAncestorIn(rawMarkers[d].el, markerEls)) {
+        markers.push(rawMarkers[d]);
+      }
+    }
+    return markers;
+  }
+
+  function findChatGptHeadingTurns(doc) {
+    var markers = findChatGptHeadingMarkers(doc);
     if (!markers.length) return [];
     function countContainedMarkers(container) {
       var n = 0;
@@ -584,16 +613,37 @@
     var seen = [];
     for (var j = 0; j < markers.length; j++) {
       var cur = markers[j].el;
-      // If aria-label is directly on the turn container itself, check it too before walking parents
       var chosen = null;
-      for (var depth = 0; depth < 9 && cur; depth++) {
-        if (isInsideChromeContainer(cur) || cur.tagName === 'BODY' || cur.tagName === 'HTML') break;
+      var deepestSingle = cur;
+      for (var depth = 0; depth < 12 && cur; depth++) {
+        var cTag = (cur.tagName || '').toUpperCase();
+        if (isInsideChromeContainer(cur) || cTag === 'MAIN' || cTag === 'BODY' || cTag === 'HTML') break;
         if (countContainedMarkers(cur) > 1) break;
+        deepestSingle = cur;
         var bodyMd = extractChatGptTurnBody(cur);
         if (bodyMd && bodyMd.length > markers[j].len + 1) {
           chosen = { role: markers[j].role, text: bodyMd, domId: readDomId(cur), _el: cur };
         }
         cur = cur.parentElement;
+      }
+      // Flat-sibling fallback: if "You said:" and "ChatGPT said:" share a parent directly with their content siblings,
+      // collect sibling nodes after deepestSingle up to the next marker!
+      if (!chosen && deepestSingle && deepestSingle.parentElement) {
+        var nextMarkerEl = (j + 1 < markers.length) ? markers[j + 1].el : null;
+        var sibParts = [];
+        var sib = deepestSingle.nextElementSibling;
+        while (sib) {
+          if (nextMarkerEl && (sib === nextMarkerEl || domNodeContains(sib, nextMarkerEl))) break;
+          if (!isSkippedNode(sib) && !isInsideChromeContainer(sib)) {
+            var sText = extractChatGptTurnBody(sib);
+            if (sText) sibParts.push(sText);
+          }
+          sib = sib.nextElementSibling;
+        }
+        var joinedSib = clean(sibParts.join('\n\n'));
+        if (joinedSib) {
+          chosen = { role: markers[j].role, text: joinedSib, domId: readDomId(deepestSingle), _el: deepestSingle };
+        }
       }
       if (chosen && seen.indexOf(chosen._el) === -1) {
         seen.push(chosen._el);
@@ -731,24 +781,39 @@
     });
     candidates.push({ name: 'conversation_turn', priority: 2, items: c2, stats: roleStatsOf(c2) });
 
-    // Strategy 3: Semantic <article>, role="article", or section turn blocks
+    // Strategy 3: Semantic <article>, role="article", or <section> turn blocks (ChatGPT 2026 uses plain <section> inside <main>)
     var c3 = [];
-    var articleNodes = queryAllDeep(doc, 'article, [role="article"], section[data-testid], section[data-turn-id]');
+    var articleNodes = queryAllDeep(doc, 'article, [role="article"], section[data-testid], section[data-turn-id], main section');
+    // Filter to leaf turn sections (avoid matching an outer wrapper <section> that contains child turn <section>s)
     articleNodes.forEach(function (el) {
-      if (hasAncestorIn(el, articleNodes) || isInsideChromeContainer(el)) return;
+      if (isInsideChromeContainer(el)) return;
+      var hasChildMatch = false;
+      for (var k = 0; k < articleNodes.length; k++) {
+        if (articleNodes[k] !== el && domNodeContains(el, articleNodes[k])) { hasChildMatch = true; break; }
+      }
+      if (hasChildMatch) return;
+      // If a single <section> pairs BOTH a user prompt and an assistant reply, split it by heading anchors
+      var innerMarkers = findChatGptHeadingMarkers(el);
+      if (innerMarkers.length >= 2) {
+        var splitTurns = findChatGptHeadingTurns(el);
+        if (splitTurns.length >= 2) {
+          splitTurns.forEach(function (t) { c3.push(t); });
+          return;
+        }
+      }
       var text = extractChatGptTurnBody(el);
       if (!text) return;
       c3.push({ role: inferChatGptTurnRole(el, c3.length), text: text, domId: readDomId(el), _el: el });
     });
     candidates.push({ name: 'semantic_article', priority: 3, items: c3, stats: roleStatsOf(c3) });
 
-    // Strategy 4: Accessible "You said:" / "ChatGPT said:" heading & aria-label anchors
+    // Strategy 4: Accessible "You said:" / "ChatGPT said:" heading & aria-label anchors (handles nested sr-only & flat siblings)
     var c4 = findChatGptHeadingTurns(doc);
     candidates.push({ name: 'heading_anchors', priority: 4, items: c4, stats: roleStatsOf(c4) });
 
-    // Strategy 5: Markdown/prose + user-message blocks
+    // Strategy 5: Markdown/prose/2026 data-markdown-copy + user-message blocks
     var c5 = [];
-    var blocks = queryAllDeep(doc, '[data-message-id], [data-message-content], .markdown, [class*="markdown"], .prose, [data-testid="user-message"], [class*="user-message"]');
+    var blocks = queryAllDeep(doc, '[data-message-id], [data-message-content], [data-virtualized-turn-content], [data-markdown-copy], .markdown, [class*="markdown"], .prose, [data-testid="user-message"], [class*="user-message"]');
     blocks.forEach(function (el) {
       if (hasAncestorIn(el, blocks) || isInsideChromeContainer(el)) return;
       var text = markdownOf(el);
@@ -1249,15 +1314,26 @@
     var pathShape = String((loc && loc.pathname) || '').replace(/[0-9a-f]{8,}|[0-9a-zA-Z_-]{16,}/g, '<id>');
     var site = siteFor(loc.hostname);
     var chatgptTierSummary = null;
+    var markerDebug = null;
     if (site && site.platform === 'chatgpt') {
       try {
         chatgptTierSummary = collectChatGptCandidates(doc).map(function (c) {
           return { tier: c.name, count: c.stats.count, user: c.stats.user, assistant: c.stats.assistant, chars: c.stats.chars };
         });
+        markerDebug = findChatGptHeadingMarkers(doc).slice(0, 12).map(function (m) {
+          var p = m.el && m.el.parentElement;
+          var gp = p && p.parentElement;
+          return {
+            role: m.role,
+            tag: m.el && m.el.tagName,
+            parentTag: p && p.tagName,
+            grandparentTag: gp && gp.tagName
+          };
+        });
       } catch (e) {}
     }
     var report = {
-      version: '0.5.4',
+      version: '0.5.5',
       host: loc.hostname,
       pathShape: pathShape,
       supported: !!site,
@@ -1265,6 +1341,7 @@
       shadowHosts: shadowHosts,
       iframes: iframes,
       turnHeadingHints: { youSaid: youSaidCount, assistantSaid: assistantSaidCount },
+      markerDebug: markerDebug,
       chatgptTierSummary: chatgptTierSummary,
       readerProbes: probes.map(function (q) { return q + ' => ' + queryAllDeep(doc, q).length; }),
       dataAttrs: tally(dataAttrNames, 30),
