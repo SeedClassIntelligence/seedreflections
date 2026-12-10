@@ -27,6 +27,14 @@ class ReviewActionBody(BaseModel):
     next_action: str | None = Field(default=None, max_length=500)
 
 
+class AiDeepMapBody(BaseModel):
+    conversation_id: str | None = Field(default=None, max_length=160)
+    limit: int = Field(default=5, ge=1, le=20)
+    provider: str | None = Field(default=None, max_length=48)
+    model: str | None = Field(default=None, max_length=160)
+    billed: str | None = Field(default=None, max_length=24)
+
+
 def _normalize_repo_candidate(item: dict[str, Any]) -> dict[str, Any]:
     out = dict(item)
     out.setdefault("id", out.get("candidate_id") or "")
@@ -161,6 +169,34 @@ def analyze_archive(
     runtime: AppRuntime = Depends(get_runtime),
 ):
     return runtime.worker.run_two_pass_analysis(session.workspace_id)
+
+
+@router.post("/analysis/ai-map")
+def ai_architectural_map(
+    body: AiDeepMapBody,
+    session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Run spend-governed AI Architectural Mapping on 1 conversation or a bounded batch (<= 20)."""
+    from model_invoke import ModelCallError
+    from scia_api.ai_architectural_mapper import run_ai_architectural_map
+
+    try:
+        return run_ai_architectural_map(
+            runtime,
+            session.workspace_id,
+            conversation_id=body.conversation_id,
+            limit=body.limit,
+            provider=body.provider,
+            model=body.model,
+            billed=body.billed,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except ModelCallError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
 
 
 @router.post("/candidates/{candidate_id}/review")

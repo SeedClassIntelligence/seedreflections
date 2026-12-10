@@ -299,7 +299,7 @@
       setStatus('');
       setReadingBusy(false);
       show('sweep-banner', false);
-      setError('This page could not be read. Open a supported conversation (ChatGPT, Claude, Gemini, DeepSeek, Perplexity, or Grok) and try again.');
+      setError('This page could not be read. Open a supported conversation (ChatGPT, Claude, Gemini, Google AI Studio, DeepSeek, Perplexity, or Grok) and try again.');
     }
   }
 

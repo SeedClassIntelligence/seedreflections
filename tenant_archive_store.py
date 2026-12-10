@@ -71,6 +71,11 @@ def initialize():
           byte_count INTEGER NOT NULL, source_path TEXT NOT NULL, coverage_json TEXT NOT NULL,
           created_at TEXT NOT NULL, UNIQUE(workspace_id,sha256));
         """)
+        cand_cols = {row[1] for row in db.execute("PRAGMA table_info(tenant_candidates)")}
+        if "extraction_method" not in cand_cols:
+            db.execute("ALTER TABLE tenant_candidates ADD COLUMN extraction_method TEXT NOT NULL DEFAULT 'evidence_rules_v1'")
+        if "source_quote" not in cand_cols:
+            db.execute("ALTER TABLE tenant_candidates ADD COLUMN source_quote TEXT")
 
 
 def import_json(workspace_id, content, filename="export.json"):
@@ -262,12 +267,89 @@ def analyze(workspace_id, conversation_id):
         seen = set()
         for message in detail["messages"]:
             for found in detect_candidates(message["role"], message["content"], seen):
-                db.execute("INSERT INTO tenant_candidates VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                           (uuid.uuid4().hex, workspace_id, conversation_id, message["id"], found["kind"], found["title"], found["interpretation"],
-                            found["confidence"], found["rationale"], "pending", None, _now()))
+                db.execute(
+                    """INSERT INTO tenant_candidates
+                       (id, workspace_id, conversation_id, message_id, kind, title, interpretation,
+                        confidence, rationale, status, reviewed_at, created_at, extraction_method, source_quote)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (uuid.uuid4().hex, workspace_id, conversation_id, message["id"], found["kind"], found["title"], found["interpretation"],
+                     found["confidence"], found["rationale"], "pending", None, _now(), "evidence_rules_v1", found.get("excerpt")),
+                )
                 created += 1
         db.execute("UPDATE tenant_conversations SET analysis_status='analyzed' WHERE id=? AND workspace_id=?", (conversation_id, workspace_id))
     return {"conversation_id": conversation_id, "candidates_created": created, "existing": 0, "abstained": created == 0}
+
+
+def insert_ai_candidates(workspace_id, conversation_id, findings, model_label):
+    """Persist verified AI architectural findings as pending review candidates (never auto-accepted)."""
+    initialize()
+    method_tag = f"ai_architectural:{str(model_label or 'ai').strip()}"
+    created = 0
+    skipped = 0
+    with _connect() as db:
+        existing_titles = {
+            re.sub(r"\s+", " ", str(row[0] or "").strip().lower())
+            for row in db.execute(
+                "SELECT title FROM tenant_candidates WHERE workspace_id=? AND conversation_id=?",
+                (workspace_id, conversation_id),
+            )
+        }
+        now = _now()
+        for item in findings:
+            norm = re.sub(r"\s+", " ", str(item.get("title") or "").strip().lower())
+            if not norm or norm in existing_titles:
+                skipped += 1
+                continue
+            existing_titles.add(norm)
+            db.execute(
+                """INSERT INTO tenant_candidates
+                   (id, workspace_id, conversation_id, message_id, kind, title, interpretation,
+                    confidence, rationale, status, reviewed_at, created_at, extraction_method, source_quote)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    uuid.uuid4().hex,
+                    workspace_id,
+                    conversation_id,
+                    str(item["message_id"]),
+                    str(item.get("kind") or "idea"),
+                    str(item["title"])[:240],
+                    str(item["interpretation"])[:2000],
+                    float(item.get("confidence") or 0.8),
+                    str(item.get("rationale") or f"AI architectural analysis ({model_label})"),
+                    "pending",
+                    None,
+                    now,
+                    method_tag,
+                    str(item.get("quote") or "")[:600] or None,
+                ),
+            )
+            created += 1
+        db.execute(
+            "UPDATE tenant_conversations SET analysis_status='analyzed' WHERE id=? AND workspace_id=?",
+            (conversation_id, workspace_id),
+        )
+    return {"conversation_id": conversation_id, "created": created, "skipped_duplicates": skipped, "method": method_tag}
+
+
+def list_conversations_needing_ai_map(workspace_id, limit=5):
+    """Return substantive conversations that do not yet have AI architectural findings."""
+    initialize()
+    lim = max(1, min(int(limit or 5), 25))
+    with _connect() as db:
+        rows = db.execute(
+            """SELECT v.id FROM tenant_conversations v
+               WHERE v.workspace_id=? AND v.message_count >= 2
+                 AND NOT EXISTS (
+                   SELECT 1 FROM tenant_candidates c
+                   WHERE c.workspace_id=v.workspace_id
+                     AND c.conversation_id=v.id
+                     AND c.extraction_method LIKE 'ai_architectural%'
+                 )
+               ORDER BY v.message_count DESC, COALESCE(v.updated_at, v.created_at) DESC
+               LIMIT ?""",
+            (workspace_id, lim),
+        ).fetchall()
+    return [row[0] for row in rows]
 
 
 CANDIDATE_STATUSES = ("pending", "deferred", "accepted", "rejected")
@@ -337,8 +419,9 @@ def get_candidate_detail(workspace_id, candidate_id, window=2):
             related=db.execute("""SELECT COUNT(*) FROM tenant_candidate_links WHERE workspace_id=? AND status='pending'
               AND (left_candidate_id=? OR right_candidate_id=?)""",(workspace_id,candidate_id,candidate_id)).fetchone()[0]
         except Exception: related=0
-    return {"candidate":dict(row),"context":[dict(item)|{"is_source":item["id"]==row["message_id"]} for item in context],
-            "message_total":total,"related_suggestions":related,"method":"evidence_rules_v1"}
+    row_dict = dict(row)
+    return {"candidate":row_dict,"context":[dict(item)|{"is_source":item["id"]==row["message_id"]} for item in context],
+            "message_total":total,"related_suggestions":related,"method":row_dict.get("extraction_method") or "evidence_rules_v1"}
 
 
 def review(workspace_id, candidate_id, action):

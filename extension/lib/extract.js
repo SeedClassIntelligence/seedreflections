@@ -8,6 +8,7 @@
     { platform: 'chatgpt', label: 'ChatGPT', hosts: ['chatgpt.com', 'chat.openai.com'], idPattern: /\/c\/([0-9a-zA-Z-]{8,})/, titleSuffix: /\s*[|\-–]\s*ChatGPT\s*$/i, genericTitle: /^ChatGPT$/i },
     { platform: 'claude', label: 'Claude', hosts: ['claude.ai'], idPattern: /\/chat\/([0-9a-zA-Z-]{8,})/, titleSuffix: /\s*[|\-–]\s*Claude\s*$/i, genericTitle: /^Claude$/i },
     { platform: 'gemini', label: 'Gemini', hosts: ['gemini.google.com'], idPattern: /\/app\/([0-9a-zA-Z_-]{6,})/, titleSuffix: /\s*[|\-–]\s*Gemini\s*$/i, genericTitle: /^(Google )?Gemini$/i },
+    { platform: 'aistudio', label: 'Google AI Studio', hosts: ['aistudio.google.com'], idPattern: /\/(?:app\/)?prompts\/([0-9a-zA-Z_-]{4,})/, titleSuffix: /\s*[|\-–]\s*Google AI Studio\s*$/i, genericTitle: /^Google AI Studio$/i },
     { platform: 'deepseek', label: 'DeepSeek', hosts: ['chat.deepseek.com'], idPattern: /\/a\/chat\/s\/([0-9a-zA-Z_-]{6,})/, titleSuffix: /\s*[|\-–]\s*DeepSeek\s*$/i, genericTitle: /^DeepSeek$/i },
     { platform: 'perplexity', label: 'Perplexity', hosts: ['www.perplexity.ai', 'perplexity.ai'], idPattern: /\/search\/([0-9a-zA-Z._-]{6,})/, titleSuffix: /\s*[|\-–]\s*Perplexity\s*$/i, genericTitle: /^Perplexity$/i },
     { platform: 'grok', label: 'Grok', hosts: ['grok.com'], idPattern: /\/(?:chat|c)\/([0-9a-zA-Z_-]{6,})/, titleSuffix: /\s*[|\-–]\s*Grok\s*$/i, genericTitle: /^Grok$/i }
@@ -28,8 +29,8 @@
   }
 
   // Detect UI chrome buttons/toolbars embedded inside AI message containers (e.g. "Copy code", "Edit", feedback icons)
-  var CHROME_TAGS = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, SVG: 1, BUTTON: 1, TEXTAREA: 1, INPUT: 1, SELECT: 1, CANVAS: 1, AUDIO: 1, VIDEO: 1, 'PLASMO-CSUI': 1 };
-  var CHROME_LABELS = /^(copy|copy code|copied!?|edit|retry|regenerate|read aloud|good response|bad response|share|export|switch model|like|dislike|more actions|sources|cite|convert chat to pdf|convert to pdf|chatgpt can make mistakes\.?\s*(?:check important info\.?)?|claude can make mistakes\.?.*)$/i;
+  var CHROME_TAGS = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, SVG: 1, BUTTON: 1, TEXTAREA: 1, INPUT: 1, SELECT: 1, CANVAS: 1, AUDIO: 1, VIDEO: 1, 'PLASMO-CSUI': 1, 'MAT-ICON': 1, 'MS-CHAT-TURN-OPTIONS': 1, 'MS-TURN-ACTIONS': 1, 'MS-FEEDBACK-BUTTONS': 1 };
+  var CHROME_LABELS = /^(copy|copy code|copy as markdown|copied!?|edit|retry|rerun|rerun this turn|regenerate|read aloud|good response|bad response|share|export|switch model|like|dislike|more actions|sources|cite|compare|branch from here|delete|user|model|thoughts|thinking process|expand to view model thoughts|collapse to hide model thoughts|convert chat to pdf|convert to pdf|chatgpt can make mistakes\.?\s*(?:check important info\.?)?|claude can make mistakes\.?.*|google ai models may make mistakes\.?.*)$/i;
 
   function isSkippedNode(el) {
     if (!el || el.nodeType !== 1) return false;
@@ -43,7 +44,7 @@
       var testId = (el.getAttribute('data-testid') || '').toLowerCase();
       if (/(^|[-_])(copy-turn|copy-code|action-bar|turn-action|feedback|citation-pill)([-_]|$)|^copy$/.test(testId)) return true;
       var cls = typeof el.className === 'string' ? el.className : '';
-      if (/\bsr-only\b|\bvisually-hidden\b|\bturn-action-controls\b|acrobat-chatgpt/i.test(cls)) return true;
+      if (/\bsr-only\b|\bvisually-hidden\b|\bturn-action-controls\b|\bturn-footer\b|\bactions-container\b|\bauthor-label\b|\bturn-options\b|\bturn-header\b|\bthought-header\b|\bmodel-thought-toggle\b|\bmat-mdc-icon-button\b|acrobat-chatgpt/i.test(cls)) return true;
     }
     return false;
   }
@@ -903,6 +904,83 @@
       });
       return out;
     },
+    aistudio: function (doc) {
+      function isInsideThoughtChunk(node, stopEl) {
+        var cur = node;
+        while (cur && cur !== stopEl) {
+          var t = (cur.tagName || '').toUpperCase();
+          var cls = typeof cur.className === 'string' ? cur.className : '';
+          if (t === 'MS-THOUGHT-CHUNK' || /\bthought-container\b|\bmodel-thought\b/i.test(cls)) return true;
+          cur = cur.parentElement;
+        }
+        return false;
+      }
+      function inferAiStudioRole(el, idx) {
+        var rAttr = (el.getAttribute && el.getAttribute('data-turn-role')) || '';
+        if (!rAttr && el.querySelector) {
+          var innerRole = el.querySelector('[data-turn-role]');
+          if (innerRole) rAttr = innerRole.getAttribute('data-turn-role') || '';
+        }
+        if (/^(user|human)$/i.test(rAttr.trim())) return 'user';
+        if (/^(model|assistant|gemini)$/i.test(rAttr.trim())) return 'assistant';
+        var cls = (typeof el.className === 'string' ? el.className : '');
+        if (el.querySelector) {
+          var sub = el.querySelector('.chat-turn-container, .user-prompt-container, .model-prompt-container');
+          if (sub && typeof sub.className === 'string') cls += ' ' + sub.className;
+        }
+        if (/\buser-prompt-container\b|\bturn-user\b|\buser\b/i.test(cls) && !/\bmodel-prompt-container\b|\bmodel\b/i.test(cls)) return 'user';
+        if (/\bmodel-prompt-container\b|\bturn-model\b|\bmodel\b/i.test(cls)) return 'assistant';
+        var author = el.querySelector && el.querySelector('.author-label, [data-testid="turn-author"]');
+        if (author) {
+          var aText = clean(author.textContent || '').toLowerCase();
+          if (aText === 'user' || aText === 'you') return 'user';
+          if (aText === 'model' || aText === 'gemini' || aText === 'assistant') return 'assistant';
+        }
+        return idx % 2 === 0 ? 'user' : 'assistant';
+      }
+      function extractAiStudioBody(el, role) {
+        var chunks = queryAllDeep(el, 'ms-text-chunk, ms-cmark-node, ms-prompt-chunk, .user-prompt-container, .model-prompt-container, .turn-content');
+        var nonThought = chunks.filter(function (c) { return !isInsideThoughtChunk(c, el); });
+        var pool = nonThought.length ? nonThought : chunks;
+        var parts = [];
+        pool.forEach(function (c) {
+          if (hasAncestorIn(c, pool) || isInsideChromeContainer(c)) return;
+          var md = markdownOf(c);
+          if (!md && role === 'user' && c.querySelector) {
+            var ta = c.querySelector('textarea');
+            if (ta && ta.value) md = clean(ta.value);
+          }
+          if (md && !CHROME_LABELS.test(md)) parts.push(md);
+        });
+        var joined = clean(parts.join('\n\n'));
+        if (!joined) {
+          joined = markdownOf(el);
+          if (!joined && role === 'user' && el.querySelector) {
+            var turnTa = el.querySelector('textarea');
+            if (turnTa && turnTa.value) joined = clean(turnTa.value);
+          }
+        }
+        return clean(joined.replace(/^(?:User|Model)\s*\n+/i, ''));
+      }
+      function readSelector(sel, priority, name) {
+        var nodes = queryAllDeep(doc, sel);
+        var items = [];
+        nodes.forEach(function (el) {
+          if (hasAncestorIn(el, nodes) || isInsideChromeContainer(el)) return;
+          var role = inferAiStudioRole(el, items.length);
+          var text = extractAiStudioBody(el, role);
+          if (!text) return;
+          items.push({ role: role, text: text, domId: readDomId(el), _el: el });
+        });
+        return { name: name, priority: priority, items: items, stats: roleStatsOf(items) };
+      }
+      var candidates = [
+        readSelector('ms-chat-turn', 1, 'ms_chat_turn'),
+        readSelector('[data-turn-role], .chat-turn-container', 2, 'turn_role_container'),
+        readSelector('.user-prompt-container, .model-prompt-container', 3, 'prompt_containers')
+      ];
+      return pickBestChatGptCandidate(candidates);
+    },
     deepseek: function (doc) {
       var out = [];
       var nodes = doc.querySelectorAll('[data-um-id], .ds-markdown, [class*="fbb737a4"]');
@@ -954,6 +1032,17 @@
     var oneSided = found.length >= 2 && (stats.user === 0 || stats.assistant === 0);
     var idMatch = loc.pathname.match(site.idPattern);
     var title = clean(doc.title || '').replace(site.titleSuffix, '');
+    if ((!title || site.genericTitle.test(title)) && site.platform === 'aistudio') {
+      var titleNodes = queryAllDeep(doc, 'ms-prompt-title input, input[aria-label*="name" i], input[aria-label*="title" i], .prompt-name, .actions-title, ms-toolbar h1, h1');
+      for (var ti = 0; ti < titleNodes.length; ti++) {
+        var tn = titleNodes[ti];
+        var candTitle = clean((tn && tn.value) || (tn && tn.textContent) || '').replace(site.titleSuffix, '');
+        if (candTitle && !site.genericTitle.test(candTitle) && candTitle.length <= 140) {
+          title = candTitle;
+          break;
+        }
+      }
+    }
     if (!title || site.genericTitle.test(title)) title = found[0].text.replace(/\s+/g, ' ').slice(0, 80);
     var res = {
       ok: true, platform: site.platform, platformLabel: site.label || site.platform, title: title,
@@ -976,7 +1065,7 @@
 
   function extract(doc, loc) {
     var site = siteFor(loc.hostname);
-    if (!site) return { ok: false, reason: 'unsupported_site', message: 'This page is not a supported conversation page. Open a ChatGPT, Claude, Gemini, DeepSeek, Perplexity, or Grok thread and try again.' };
+    if (!site) return { ok: false, reason: 'unsupported_site', message: 'This page is not a supported conversation page. Open a ChatGPT, Claude, Gemini, Google AI Studio, DeepSeek, Perplexity, or Grok thread and try again.' };
     var found = READERS[site.platform](doc).filter(function (m) { return m.text; });
     return buildResult(site, doc, loc, found);
   }
@@ -997,6 +1086,15 @@
         }
       }
       cur = cur.parentElement;
+    }
+    if (!candidates.length) {
+      var explicitScrollers = queryAllDeep(doc, 'ms-autoscroll-container, .chat-session-content, [data-testid="conversation-scroll"]');
+      for (var si = 0; si < explicitScrollers.length; si++) {
+        var sc = explicitScrollers[si];
+        var scSh = Number(sc.scrollHeight || 0);
+        var scCh = Number(sc.clientHeight || 0);
+        if (scSh > scCh + 40 && scCh > 80) candidates.push({ el: sc, sh: scSh, ch: scCh });
+      }
     }
     if (candidates.length) {
       // Prefer viewport-sized outer thread containers over small inner code/card scrollers
@@ -1074,7 +1172,7 @@
   async function collectFullThread(doc, loc, win, opts) {
     var options = opts || {};
     var site = siteFor(loc.hostname);
-    if (!site) return { ok: false, reason: 'unsupported_site', message: 'This page is not a supported conversation page. Open a ChatGPT, Claude, Gemini, DeepSeek, Perplexity, or Grok thread and try again.' };
+    if (!site) return { ok: false, reason: 'unsupported_site', message: 'This page is not a supported conversation page. Open a ChatGPT, Claude, Gemini, Google AI Studio, DeepSeek, Perplexity, or Grok thread and try again.' };
 
     var startedAt = Date.now();
     var quietMs = options.quietMs != null ? options.quietMs : 220;
@@ -1280,7 +1378,9 @@
       'main', 'main article', 'article', '[role="article"]', 'section',
       '[data-message-id]', '[data-message-content]', '.markdown', '[class*="markdown"]', '.prose',
       '[data-testid="user-message"]', '.font-claude-response', '.font-claude-message',
-      '[data-testid="assistant-message"]', 'user-query', 'model-response', 'message-content', '.ds-markdown', '[data-testid="answer-content"]'
+      '[data-testid="assistant-message"]', 'user-query', 'model-response', 'message-content',
+      'ms-chat-turn', '[data-turn-role]', 'ms-text-chunk', 'ms-prompt-chunk', 'ms-cmark-node', 'ms-autoscroll-container',
+      '.ds-markdown', '[data-testid="answer-content"]'
     ];
     var dataAttrNames = [];
     var classHints = [];
@@ -1338,7 +1438,7 @@
       } catch (e) {}
     }
     var report = {
-      version: '0.5.6',
+      version: '0.5.7',
       host: loc.hostname,
       pathShape: pathShape,
       supported: !!site,
@@ -1379,12 +1479,20 @@
     }
     while (box.firstChild) box.removeChild(box.firstChild);
 
+    var failed = state.status === 'error' || (state.status === 'done' && state.result && !state.result.ok);
+    var oneSidedDone = state.status === 'done' && state.result && state.result.ok && state.result.oneSided;
+    box.style.borderColor = failed ? '#dc2626' : (oneSidedDone ? '#d97706' : '#16794b');
+
     var head = doc.createElement('div');
     head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:700;margin-bottom:4px';
     var title = doc.createElement('span');
-    title.style.color = state.status === 'error' ? '#f87171' : '#3fb950';
+    title.style.color = failed ? '#f87171' : (oneSidedDone ? '#f59e0b' : '#3fb950');
     if (state.status === 'running') {
       title.textContent = 'SeedReflections Capture · Sweeping thread…';
+    } else if (failed) {
+      title.textContent = '⚠ SeedReflections Capture · Not captured';
+    } else if (oneSidedDone) {
+      title.textContent = '⚠ SeedReflections Capture · Incomplete';
     } else if (state.status === 'done') {
       title.textContent = '✓ SeedReflections Capture ready';
     } else {

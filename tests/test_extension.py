@@ -151,6 +151,15 @@ function makeEl(tag, attrs, children, text) {
         if (s === '[data-virtualized-turn-content]') return 'data-virtualized-turn-content' in this._attrs;
         if (s === '[class*="user-message"]') return this.className.includes('user-message');
         if (s === '[aria-label]') return 'aria-label' in this._attrs;
+        if (s === 'ms-chat-turn') return this.tagName === 'MS-CHAT-TURN';
+        if (s === '[data-turn-role]') return 'data-turn-role' in this._attrs;
+        if (s === '.chat-turn-container') return this.className.split(/\s+/).includes('chat-turn-container');
+        if (s === 'ms-text-chunk') return this.tagName === 'MS-TEXT-CHUNK';
+        if (s === 'ms-prompt-chunk') return this.tagName === 'MS-PROMPT-CHUNK';
+        if (s === 'ms-cmark-node') return this.tagName === 'MS-CMARK-NODE';
+        if (s === 'ms-prompt-title') return this.tagName === 'MS-PROMPT-TITLE';
+        if (s === 'ms-prompt-title input') return this.tagName === 'INPUT' && this.closest('ms-prompt-title') !== null;
+        if (s === '.author-label') return this.className.split(/\s+/).includes('author-label');
         return false;
       });
     },
@@ -399,7 +408,84 @@ if (!r7.ok || r7.oneSided !== true || r7.userCount !== 2 || r7.assistantCount !=
     console.error('CASE 9 CONTENT FAILED:', JSON.stringify(r9.messages));
     process.exit(1);
   }
-  console.log('OK', r1.messages.length, r2.messages.length, r3.messages[0].text.length, r5.messages.length, r6.messages.length, r8.messages.length, r9.messages.length);
+
+  // Case 10 (Google AI Studio: aistudio.google.com ms-chat-turn + data-turn-role + ms-thought-chunk exclusion + prompt title)
+  const aisTitle = makeEl('ms-prompt-title', {}, [makeEl('input', { 'aria-label': 'Prompt name' }, [])]);
+  aisTitle.children[0].value = 'Seed-Class Intelligence Module 1';
+  const aisTurn1 = makeEl('ms-chat-turn', {}, [
+    makeEl('div', { class: 'chat-turn-container user', 'data-turn-role': 'User' }, [
+      makeEl('div', { class: 'author-label' }, [], 'User'),
+      makeEl('ms-prompt-chunk', {}, [
+        makeEl('ms-text-chunk', {}, [
+          makeEl('ms-cmark-node', {}, [makeEl('p', {}, [], 'Define the database storage implementation for Step 8.1.')])
+        ])
+      ])
+    ])
+  ]);
+  const aisTurn2 = makeEl('ms-chat-turn', {}, [
+    makeEl('div', { class: 'chat-turn-container model', 'data-turn-role': 'Model' }, [
+      makeEl('div', { class: 'author-label' }, [], 'Model'),
+      makeEl('ms-thought-chunk', {}, [
+        makeEl('div', { class: 'thought-header' }, [], 'Thoughts'),
+        makeEl('ms-text-chunk', {}, [makeEl('p', {}, [], 'Internal hidden chain of thought that should stay excluded.')])
+      ]),
+      makeEl('ms-prompt-chunk', {}, [
+        makeEl('ms-text-chunk', {}, [
+          makeEl('ms-cmark-node', {}, [
+            makeEl('p', {}, [], 'Once these are done, the core engine (SeedFlow -> ACES -> Persona -> Memory) is functional.'),
+            makeEl('p', {}, [], 'Shall we proceed with defining the database storage implementation (Step 8.1)?')
+          ])
+        ])
+      ]),
+      makeEl('div', { class: 'turn-footer' }, [makeEl('button', {}, [], 'Rerun')])
+    ])
+  ]);
+  const root10 = makeEl('div', {}, [aisTitle, aisTurn1, aisTurn2]);
+  const doc10 = { title: 'Google AI Studio', querySelectorAll: sel => root10.querySelectorAll(sel) };
+  const r10 = E.extract(doc10, { hostname: 'aistudio.google.com', origin: 'https://aistudio.google.com', pathname: '/prompts/1abcDEF23456' });
+  if (!r10.ok || r10.platform !== 'aistudio' || r10.title !== 'Seed-Class Intelligence Module 1' || r10.messages.length !== 2 || r10.userCount !== 1 || r10.assistantCount !== 1) {
+    console.error('CASE 10 FAILED:', JSON.stringify(r10));
+    process.exit(1);
+  }
+  if (!r10.messages[1].text.includes('SeedFlow -> ACES') || r10.messages[1].text.includes('Internal hidden chain of thought')) {
+    console.error('CASE 10 CONTENT FAILED:', JSON.stringify(r10.messages));
+    process.exit(1);
+  }
+
+  // Case 11 (Banner error state: unsupported page MUST NOT render green "Capture ready" title)
+  const createdNodes = [];
+  const fakeDoc = {
+    body: {
+      children: [],
+      appendChild(n) { this.children.push(n); return n; }
+    },
+    getElementById(id) { return createdNodes.find(n => n.id === id) || null; },
+    createElement(tag) {
+      const node = {
+        tagName: tag.toUpperCase(),
+        id: '',
+        style: {},
+        textContent: '',
+        children: [],
+        get firstChild() { return this.children[0] || null; },
+        setAttribute() {},
+        appendChild(c) { this.children.push(c); return c; },
+        removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); }
+      };
+      createdNodes.push(node);
+      return node;
+    }
+  };
+  const fakeWin = {};
+  E.startTabCapture(fakeDoc, { hostname: 'example.com', origin: 'https://example.com', pathname: '/foo' }, fakeWin, true);
+  await new Promise(r => setTimeout(r, 20));
+  const banner = fakeDoc.getElementById('seedreflections-capture-banner');
+  const titleSpan = banner && banner.children[0] && banner.children[0].children[0];
+  if (!titleSpan || titleSpan.textContent.includes('ready') || titleSpan.style.color !== '#f87171') {
+    console.error('CASE 11 FAILED:', JSON.stringify({ title: titleSpan && titleSpan.textContent, color: titleSpan && titleSpan.style.color }));
+    process.exit(1);
+  }
+  console.log('OK', r1.messages.length, r2.messages.length, r3.messages[0].text.length, r5.messages.length, r6.messages.length, r8.messages.length, r9.messages.length, r10.messages.length);
 })();
 """
         done = subprocess.run([node, "-e", script], cwd=str(ROOT), capture_output=True, text=True, timeout=30)

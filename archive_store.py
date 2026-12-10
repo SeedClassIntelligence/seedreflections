@@ -858,6 +858,72 @@ def analyze_conversation(conversation_id):
         return {"created":created,"existing":0,"abstained":created==0,"method":"evidence_rules_v1"}
 
 
+def insert_ai_candidates(conversation_id, findings, model_label):
+    """Persist verified AI architectural findings as pending review candidates (local mode)."""
+    initialize()
+    method_tag = f"ai_architectural:{str(model_label or 'ai').strip()}"
+    created = 0
+    skipped = 0
+    with _connect() as db:
+        existing_titles = {
+            re.sub(r"\s+", " ", str(row[0] or "").strip().lower())
+            for row in db.execute("SELECT title FROM idea_candidates WHERE conversation_id=?", (conversation_id,))
+        }
+        now = _now()
+        for item in findings:
+            norm = re.sub(r"\s+", " ", str(item.get("title") or "").strip().lower())
+            if not norm or norm in existing_titles:
+                skipped += 1
+                continue
+            existing_titles.add(norm)
+            db.execute(
+                "INSERT INTO idea_candidates VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    uuid.uuid4().hex,
+                    conversation_id,
+                    str(item["message_id"]),
+                    str(item.get("kind") or "idea"),
+                    str(item["title"])[:240],
+                    str(item["interpretation"])[:2000],
+                    str(item.get("quote") or item["interpretation"])[:600],
+                    float(item.get("confidence") or 0.8),
+                    str(item.get("rationale") or f"AI architectural analysis ({model_label})"),
+                    method_tag,
+                    "pending",
+                    None,
+                    now,
+                ),
+            )
+            created += 1
+        total_for_conv = db.execute("SELECT COUNT(*) FROM idea_candidates WHERE conversation_id=?", (conversation_id,)).fetchone()[0]
+        db.execute(
+            """INSERT OR REPLACE INTO conversation_analysis
+               (conversation_id,method,status,candidate_count,analyzed_at) VALUES(?,?,?,?,?)""",
+            (conversation_id, method_tag, "mapped" if total_for_conv else "no_explicit_evidence", total_for_conv, now),
+        )
+    return {"conversation_id": conversation_id, "created": created, "skipped_duplicates": skipped, "method": method_tag}
+
+
+def list_conversations_needing_ai_map(limit=5):
+    """Return substantive local conversations that do not yet have AI architectural findings."""
+    initialize()
+    lim = max(1, min(int(limit or 5), 25))
+    with _connect() as db:
+        rows = db.execute(
+            """SELECT v.id FROM conversations v
+               WHERE v.message_count >= 2
+                 AND NOT EXISTS (
+                   SELECT 1 FROM idea_candidates c
+                   WHERE c.conversation_id=v.id
+                     AND c.extraction_method LIKE 'ai_architectural%'
+                 )
+               ORDER BY v.message_count DESC, COALESCE(v.updated_at, v.created_at) DESC
+               LIMIT ?""",
+            (lim,),
+        ).fetchall()
+    return [row[0] for row in rows]
+
+
 def create_analysis_job():
     initialize(); job_id=uuid.uuid4().hex; now=_now()
     with _connect() as db:
