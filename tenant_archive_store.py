@@ -355,22 +355,26 @@ def list_conversations_needing_ai_map(workspace_id, limit=5):
 CANDIDATE_STATUSES = ("pending", "deferred", "accepted", "rejected")
 
 
-def _candidate_filter(workspace_id, status, kind=None, platform=None, query=None):
+def _candidate_filter(workspace_id, status, kind=None, platform=None, query=None, method=None):
     clauses, params = ["c.workspace_id=?", "c.status=?"], [workspace_id, status]
     if kind:
         clauses.append("c.kind=?"); params.append(kind)
     if platform:
         clauses.append("LOWER(COALESCE(NULLIF(TRIM(v.platform),''),'unknown'))=?"); params.append(str(platform).lower())
+    if method == "ai":
+        clauses.append("c.extraction_method LIKE 'ai_architectural%'")
+    elif method == "rule":
+        clauses.append("(c.extraction_method IS NULL OR c.extraction_method NOT LIKE 'ai_architectural%')")
     if query and str(query).strip():
         like = f"%{str(query).strip()}%"
         clauses.append("(c.title LIKE ? OR c.interpretation LIKE ? OR v.title LIKE ?)"); params += [like, like, like]
     return " AND ".join(clauses), params
 
 
-def list_candidates(workspace_id, status="pending", limit=250, offset=0, kind=None, platform=None, query=None, sort="newest"):
+def list_candidates(workspace_id, status="pending", limit=250, offset=0, kind=None, platform=None, query=None, sort="newest", method=None):
     """Page through candidates; ``limit=None`` returns all (internal callers only)."""
     initialize()
-    where, params = _candidate_filter(workspace_id, status, kind, platform, query)
+    where, params = _candidate_filter(workspace_id, status, kind, platform, query, method=method)
     order = {"confidence": "c.confidence DESC,c.id", "oldest": "c.created_at ASC,c.id",
              "reviewed": "c.reviewed_at DESC,c.id"}.get(sort, "c.created_at DESC,c.id")
     paging = "" if limit is None else " LIMIT ? OFFSET ?"
@@ -383,9 +387,9 @@ def list_candidates(workspace_id, status="pending", limit=250, offset=0, kind=No
     return [dict(row) for row in rows]
 
 
-def count_candidates(workspace_id, status="pending", kind=None, platform=None, query=None):
+def count_candidates(workspace_id, status="pending", kind=None, platform=None, query=None, method=None):
     initialize()
-    where, params = _candidate_filter(workspace_id, status, kind, platform, query)
+    where, params = _candidate_filter(workspace_id, status, kind, platform, query, method=method)
     with _connect() as db:
         return db.execute(f"""SELECT COUNT(*) FROM tenant_candidates c JOIN tenant_conversations v
           ON v.id=c.conversation_id AND v.workspace_id=c.workspace_id WHERE {where}""", params).fetchone()[0]
@@ -439,6 +443,43 @@ def review(workspace_id, candidate_id, action):
     result = dict(candidate)
     result["status"] = mapped[action]
     return result
+
+
+def bulk_review(workspace_id, action, scope="rule_based", kind=None, platform=None, query=None):
+    """Bulk-dismiss, defer, or reopen candidates (never bulk-accept; curation protects Ideas & Decisions)."""
+    initialize()
+    mapped = {"reject": "rejected", "defer": "deferred", "reopen": "pending"}
+    if action not in mapped:
+        raise ValueError("Bulk review action must be reject, defer, or reopen")
+    if scope not in {"rule_based", "all_pending", "filtered"}:
+        raise ValueError("Bulk review scope must be rule_based, all_pending, or filtered")
+
+    clauses, params = ["workspace_id=?"], [workspace_id]
+    if action == "reopen":
+        clauses.append("status IN ('deferred','rejected')")
+    elif scope == "all_pending":
+        clauses.append("status='pending'")
+    else:
+        clauses.append("status IN ('pending','deferred')")
+
+    if scope == "rule_based":
+        clauses.append("(extraction_method IS NULL OR extraction_method NOT LIKE 'ai_architectural%')")
+    if kind:
+        clauses.append("kind=?"); params.append(kind)
+    if platform:
+        clauses.append("conversation_id IN (SELECT id FROM tenant_conversations WHERE workspace_id=? AND LOWER(COALESCE(NULLIF(TRIM(platform),''),'unknown'))=?)")
+        params.extend([workspace_id, str(platform).lower()])
+    if query and str(query).strip():
+        like = f"%{str(query).strip()}%"
+        clauses.append("(title LIKE ? OR interpretation LIKE ?)"); params.extend([like, like])
+
+    reviewed_val = None if action == "reopen" else _now()
+    with _connect() as db:
+        cur = db.execute(
+            f"UPDATE tenant_candidates SET status=?,reviewed_at=? WHERE {' AND '.join(clauses)}",
+            (mapped[action], reviewed_val, *params),
+        )
+    return {"updated": int(cur.rowcount or 0), "action": action, "scope": scope}
 
 
 def create_import_job(workspace_id, filename):
@@ -750,6 +791,25 @@ def run_analysis_job(workspace_id, job_id):
     return get_analysis_job(workspace_id,job_id)
 
 
+_NOISY_LINK_MARKERS = (
+    "ask you about something else",
+    "be found that accepts argument",
+    "pick up where we last left off",
+    "traceback",
+    "cmdlet",
+    "errorlevel",
+    "command exited with code",
+    "powershell",
+)
+
+
+def _is_noisy_link_title(text):
+    low = re.sub(r"\s+", " ", str(text or "").strip().lower())
+    if len(low) < 6:
+        return True
+    return any(marker in low for marker in _NOISY_LINK_MARKERS)
+
+
 def generate_links(workspace_id, min_score=.18, min_shared=2):
     """Propose lexical overlap across conversations (pending + accepted candidates) with bounded work."""
     from archive_store import _link_term_map, bounded_term_pairs
@@ -762,6 +822,8 @@ def generate_links(workspace_id, min_score=.18, min_shared=2):
           WHERE c.workspace_id=? AND c.status!='rejected' ORDER BY c.created_at,c.id""",(workspace_id,)).fetchall()
         prepared=[]
         for row in rows:
+            if _is_noisy_link_title(row["title"]) or _is_noisy_link_title(row["source_excerpt"][:240] if row["source_excerpt"] else ""):
+                continue
             tmap=_link_term_map(f"{row['conversation_title'] or ''} {row['title'] or ''} {row['interpretation'] or ''} {str(row['source_excerpt'] or '')[:700]}")
             prepared.append((row, set(tmap.keys()), tmap))
         term_sets=[terms for _,terms,_ in prepared]
@@ -832,3 +894,21 @@ def review_link(workspace_id,link_id,action):
         if not row: raise KeyError("Pending relationship proposal not found")
         db.execute("UPDATE tenant_candidate_links SET status=?,reviewed_at=? WHERE id=? AND workspace_id=?",(mapped[action],_now(),link_id,workspace_id))
     return {"id":link_id,"status":mapped[action]}
+
+
+def bulk_review_links(workspace_id, action, scope="all_pending", max_score=1.0):
+    """Bulk-dismiss or defer pending relationship suggestions so lexical noise clears in one click."""
+    initialize()
+    mapped = {"reject": "rejected", "defer": "deferred"}
+    if action not in mapped:
+        raise ValueError("Bulk relationship action must be reject or defer")
+    if scope not in {"all_pending", "low_confidence"}:
+        raise ValueError("Bulk relationship scope must be all_pending or low_confidence")
+    clauses = ["workspace_id=?", "status='pending'"]
+    params = [mapped[action], _now(), workspace_id]
+    if scope == "low_confidence":
+        clauses.append("score <= ?")
+        params.append(float(max_score))
+    with _connect() as db:
+        cur = db.execute(f"UPDATE tenant_candidate_links SET status=?,reviewed_at=? WHERE {' AND '.join(clauses)}", params)
+    return {"updated": int(cur.rowcount or 0), "action": action, "scope": scope}

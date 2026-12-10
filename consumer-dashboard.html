@@ -1594,6 +1594,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):
   --bg-card: #ffffff;
   --bg-elevated: #f4f6f8;
   --surface: #ffffff;
+  --surface2: #f4f6f8;
   --surface-raised: #f4f6f8;
   --border: #e4e6ef;
   --border-bright: #cdd2df;
@@ -1623,6 +1624,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):
   --bg-card: #1e1e2a;
   --bg-elevated: #252534;
   --surface: #1e1e2a;
+  --surface2: #252534;
   --surface-raised: #252534;
   --border: rgba(237, 237, 243, 0.1);
   --border-bright: rgba(237, 237, 243, 0.18);
@@ -1727,6 +1729,14 @@ body {
   border-radius: 13px !important;
   color: var(--pg-text) !important;
   box-shadow: var(--pg-shadow) !important;
+}
+.candidate-card blockquote {
+  background: var(--bg-elevated) !important;
+  color: var(--text-secondary) !important;
+  border-left: 3px solid var(--green) !important;
+  padding: 8px 10px !important;
+  border-radius: 6px !important;
+  margin: 8px 0 !important;
 }
 .card-header,
 .review-queue-head,
@@ -2374,7 +2384,7 @@ body {
 
 <div class="library-subnav" id="library-subnav" aria-label="Library views">
   <button class="library-view-tab" data-library="map" onclick="switchDashTab('map')">Conversations</button>
-  <button class="library-view-tab" data-library="review" onclick="switchDashTab('review')">Needs Review <span id="lib-review-badge" style="margin-left:4px;opacity:.85"></span></button>
+  <button class="library-view-tab" data-library="review" onclick="switchDashTab('review')">Findings <span id="lib-review-badge" style="margin-left:4px;opacity:.85"></span></button>
   <button class="library-view-tab" data-library="browser" onclick="switchDashTab('browser')">Ideas & decisions</button>
   <button class="library-view-tab" data-library="artifacts" onclick="switchDashTab('artifacts')">Work artifacts</button>
   <button class="library-view-tab" data-library="intake" onclick="switchDashTab('intake')">Sources & SeedBridge</button>
@@ -2906,11 +2916,12 @@ body {
 
 <!-- ── Idea Browser ───────────────────────────────────────────────── -->
 <div class="section" id="section-browser" style="display:none">
-  <div class="section-head review-only" style="display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap"><div><div class="journey-kicker">Review</div><div class="section-title">Confirm what becomes part of your work</div><p class="workspace-intro">Seed Reflections proposes ideas and relationships from source evidence — clearly separating fast phrase scans from AI architectural analysis. Nothing becomes accepted knowledge until you decide.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn btn-primary btn-sm" id="review-ai-deep-map-btn" onclick="runAiDeepMap()" title="Analyze your next 5 unmapped conversations with your AI model for architectural ideas and design decisions">✦ Run AI Deep Map (5 chats)</button></div></div>
+  <div class="section-head review-only" style="display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap"><div><div class="journey-kicker">Findings · AI Curation</div><div class="section-title">Curate findings with your AI</div><p class="workspace-intro">Your conversations are already searchable and active in Workspace — you never need to manually approve every thread. Use AI to surface architectural ideas, review them together in Workspace, or clear phrase-scan noise in one click.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn btn-primary btn-sm" id="review-with-ai-btn" onclick="reviewQueueWithAI()" title="Open Workspace with a summary of your pending findings so you and your AI curate them together">✦ Review with AI in Workspace</button><button class="btn btn-ghost btn-sm" id="review-ai-deep-map-btn" onclick="runAiDeepMap()" title="Analyze your next 5 unmapped conversations with your AI model for architectural ideas and design decisions">✦ AI Deep Map (5 chats)</button><button class="btn btn-ghost btn-sm" id="inbox-clear-noise-btn" onclick="bulkClearPhraseNoise()" title="Dismiss all rule-based phrase-scan noise in one click while keeping AI architectural findings and source conversations intact">Clear phrase-scan noise</button></div></div>
   <div class="inbox review-only" id="review-inbox">
     <div class="inbox-toolbar">
       <div class="inbox-tabs" role="tablist" aria-label="Review status" id="inbox-tabs"></div>
       <div class="inbox-filters" id="inbox-filters">
+        <label class="sr-only" for="inbox-method">Method</label><select id="inbox-method" onchange="inboxFilterChanged()"><option value="">All methods</option><option value="ai">✦ AI architectural only</option><option value="rule">Rule-based phrase scan</option></select>
         <label class="sr-only" for="inbox-kind">Type</label><select id="inbox-kind" onchange="inboxFilterChanged()"><option value="">All types</option></select>
         <label class="sr-only" for="inbox-source">Source</label><select id="inbox-source" onchange="inboxFilterChanged()"><option value="">All sources</option></select>
         <label class="sr-only" for="inbox-search">Search findings</label><input id="inbox-search" type="search" placeholder="Search findings" oninput="inboxSearchChanged()">
@@ -2925,7 +2936,7 @@ body {
       <section class="inbox-detail" id="inbox-detail" aria-live="polite"><div class="inbox-empty">Select a finding to read it in context.</div></section>
     </div>
     <div class="inbox-relationships" id="inbox-relationships" style="display:none">
-      <div class="review-queue-head"><div><strong>Related work suggestions</strong><div style="font-size:12px;color:var(--text-muted);margin-top:3px">Cross-conversation overlap proposed from shared source language, never declared as semantic fact. Kept apart from findings so each decision stays clear.</div></div><span id="candidate-link-count" class="seed-badge">0 pending</span></div>
+      <div class="review-queue-head" style="flex-wrap:wrap;gap:12px"><div><strong>Related work suggestions</strong><div style="font-size:12px;color:var(--text-muted);margin-top:3px">Cross-conversation overlap proposed from shared source language, never declared as semantic fact. Clear noisy lexical matches anytime and ask AI for real conceptual links.</div></div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span id="candidate-link-count" class="seed-badge">0 pending</span><button class="btn btn-primary btn-sm" id="find-links-ai-btn" onclick="reviewRelationshipsWithAI()" title="Ask your AI in Workspace to find genuine cross-platform architectural connections">✦ Find real connections with AI</button><button class="btn btn-ghost btn-sm" id="clear-all-links-btn" onclick="bulkClearRelationships()" title="Dismiss all pending lexical overlap suggestions in one click (source conversations stay intact)">Clear all lexical suggestions</button></div></div>
       <div id="candidate-link-grid" class="candidate-grid"><div style="color:var(--text-muted);font-size:12px">No pending relationship suggestions.</div></div>
     </div>
   </div>
@@ -4189,12 +4200,13 @@ async function revokeApiIntegration(integrationId) {
 }
 
 /* ── Review work inbox ───────────────────────────────────────────── */
-var INBOX = {status:'pending', kind:'', source:'', q:'', sort:'newest', items:[], total:0, selectedId:null, facets:null, pageSize:50, timer:null, linksPending:0, dirty:false};
+var INBOX = {status:'pending', kind:'', source:'', method:'', q:'', sort:'newest', items:[], total:0, selectedId:null, facets:null, pageSize:50, timer:null, linksPending:0, dirty:false};
 var INBOX_TABS = [['pending','To review'],['deferred','Deferred'],['accepted','Accepted'],['rejected','Dismissed'],['relationships','Relationships']];
 function inboxIsNarrow() { return window.matchMedia('(max-width: 900px)').matches; }
 
 function inboxQuery(offset) {
   var p = ['status=' + encodeURIComponent(INBOX.status), 'limit=' + INBOX.pageSize, 'offset=' + offset, 'sort=' + encodeURIComponent(INBOX.sort)];
+  if (INBOX.method) p.push('method=' + encodeURIComponent(INBOX.method));
   if (INBOX.kind) p.push('kind=' + encodeURIComponent(INBOX.kind));
   if (INBOX.source) p.push('source=' + encodeURIComponent(INBOX.source));
   if (INBOX.q) p.push('q=' + encodeURIComponent(INBOX.q));
@@ -4216,7 +4228,7 @@ async function loadCandidateQueue(preferId) {
     var pending = Number((facets.statuses || {}).pending || 0);
     PENDING_CANDIDATE_COUNT = pending; if (ARCHIVE_TOTALS) ARCHIVE_TOTALS.pending = pending;
     var libBadge = document.getElementById('lib-review-badge');
-    if (libBadge) libBadge.textContent = pending > 0 ? '(' + pending.toLocaleString() + ')' : '';
+    if (libBadge) libBadge.textContent = pending > 0 ? '(' + (pending > 99 ? '99+' : pending) + ')' : '';
     renderInboxTabs(); renderInboxFilters(); renderInboxList();
     var keep = preferId || INBOX.selectedId;
     var target = INBOX.items.find(function(i){ return i.id === keep; }) || (inboxIsNarrow() ? null : INBOX.items[0]);
@@ -4297,10 +4309,10 @@ async function inboxLoadMore() {
   var response = await productFetch('/archive/candidates?' + inboxQuery(INBOX.items.length)); var data = await response.json();
   if (response.ok) { INBOX.items = INBOX.items.concat(data.candidates || []); renderInboxList(); }
 }
-function inboxSetStatus(status) { INBOX.status = status; INBOX.selectedId = null; INBOX.kind = ''; INBOX.source = ''; INBOX.q = ''; document.getElementById('inbox-search').value = ''; if (status === 'relationships') { loadCandidateLinkQueue(); renderInboxTabs(); } else loadCandidateQueue(); }
-function inboxFilterChanged() { INBOX.kind = document.getElementById('inbox-kind').value; INBOX.source = document.getElementById('inbox-source').value; INBOX.sort = document.getElementById('inbox-sort').value; INBOX.selectedId = null; loadCandidateQueue(); }
+function inboxSetStatus(status) { INBOX.status = status; INBOX.selectedId = null; INBOX.kind = ''; INBOX.source = ''; INBOX.method = ''; INBOX.q = ''; document.getElementById('inbox-search').value = ''; var mSel = document.getElementById('inbox-method'); if (mSel) mSel.value = ''; if (status === 'relationships') { loadCandidateLinkQueue(); renderInboxTabs(); } else loadCandidateQueue(); }
+function inboxFilterChanged() { var mSel = document.getElementById('inbox-method'); INBOX.method = mSel ? mSel.value : ''; INBOX.kind = document.getElementById('inbox-kind').value; INBOX.source = document.getElementById('inbox-source').value; INBOX.sort = document.getElementById('inbox-sort').value; INBOX.selectedId = null; loadCandidateQueue(); }
 function inboxSearchChanged() { clearTimeout(INBOX.timer); INBOX.timer = setTimeout(function(){ INBOX.q = document.getElementById('inbox-search').value.trim(); INBOX.selectedId = null; loadCandidateQueue(); }, 300); }
-function inboxClearFilters() { INBOX.kind = ''; INBOX.source = ''; INBOX.q = ''; document.getElementById('inbox-search').value = ''; loadCandidateQueue(); }
+function inboxClearFilters() { INBOX.kind = ''; INBOX.source = ''; INBOX.method = ''; INBOX.q = ''; document.getElementById('inbox-search').value = ''; var mSel = document.getElementById('inbox-method'); if (mSel) mSel.value = ''; loadCandidateQueue(); }
 
 function highlightPassage(content, c) {
   var text = String(content || '');
@@ -4519,16 +4531,16 @@ async function loadCandidateLinkQueue() {
       var lp = item.left_platform ? String(item.left_platform) : 'Archive';
       var rp = item.right_platform ? String(item.right_platform) : 'Archive';
       var crossBadge = item.cross_platform
-        ? '<span class="candidate-kind" style="background:rgba(22,121,75,0.12);color:#16794b;border:1px solid rgba(22,121,75,0.3)">Cross-Platform: ' + escHtml(lp) + ' ↔ ' + escHtml(rp) + '</span>'
+        ? '<span class="candidate-kind" style="background:var(--green-glow);color:var(--green);border:1px solid rgba(22,121,75,0.35)">Cross-Platform: ' + escHtml(lp) + ' ↔ ' + escHtml(rp) + '</span>'
         : '<span class="candidate-kind">' + escHtml(lp) + '</span>';
       var originLabel = item.evidence_origin === 'model_assisted' ? 'Proposed · Model inference' : 'Proposed · Rule-based overlap';
       var passagesHtml = (item.left_excerpt || item.right_excerpt)
         ? '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:10px 0">' +
-            '<div style="padding:10px;border-radius:8px;border:1px solid var(--border);background:var(--surface2,#f8fafc)">' +
+            '<div style="padding:10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elevated)">' +
               '<div style="font-size:11px;font-weight:700;color:var(--text-muted);margin-bottom:4px">' + escHtml(lp) + ' · ' + escHtml(item.left_conversation) + '</div>' +
               '<div style="font-size:12.5px;line-height:1.5;color:var(--text)">“' + escHtml(String(item.left_excerpt || item.left_interpretation || '').slice(0, 260)) + '”</div>' +
             '</div>' +
-            '<div style="padding:10px;border-radius:8px;border:1px solid var(--border);background:var(--surface2,#f8fafc)">' +
+            '<div style="padding:10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elevated)">' +
               '<div style="font-size:11px;font-weight:700;color:var(--text-muted);margin-bottom:4px">' + escHtml(rp) + ' · ' + escHtml(item.right_conversation) + '</div>' +
               '<div style="font-size:12.5px;line-height:1.5;color:var(--text)">“' + escHtml(String(item.right_excerpt || item.right_interpretation || '').slice(0, 260)) + '”</div>' +
             '</div>' +
@@ -4589,6 +4601,94 @@ function discussCandidateLinkWithAI(linkId) {
     'Are these two conversations genuinely advancing the same architecture or design lineage, or is this coincidental word overlap? Explain the conceptual relationship and advise whether to Confirm or Reject.'
   ].filter(Boolean);
   if (typeof window.runPromptInWorkspace === 'function') window.runPromptInWorkspace(promptLines.join('\n'));
+}
+
+async function bulkClearPhraseNoise() {
+  var btn = document.getElementById('inbox-clear-noise-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Clearing phrase noise…'; }
+  try {
+    var resp = await productFetch('/archive/candidates/bulk-review', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'reject', scope: 'rule_based' })
+    });
+    var data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || data.error || 'Could not clear phrase-scan noise');
+    await loadCandidateQueue();
+    await loadCandidateLinkQueue();
+    var count = Number(data.updated || 0);
+    showToast(count > 0
+      ? ('Cleared ' + count.toLocaleString() + ' phrase-scan finding(s). AI architectural findings and source conversations are untouched.')
+      : 'No rule-based phrase-scan noise left to clear.');
+  } catch (err) {
+    showToast(err.message || 'Bulk cleanup failed.');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Clear phrase-scan noise'; }
+  }
+}
+
+async function bulkClearRelationships() {
+  var btn = document.getElementById('clear-all-links-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Clearing suggestions…'; }
+  try {
+    var resp = await productFetch('/archive/links/bulk-review', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'reject', scope: 'all_pending' })
+    });
+    var data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || data.error || 'Could not clear relationship suggestions');
+    await loadCandidateLinkQueue();
+    var count = Number(data.updated || 0);
+    showToast(count > 0
+      ? ('Cleared ' + count.toLocaleString() + ' lexical relationship suggestion(s). Your conversations are unchanged.')
+      : 'No pending lexical suggestions left to clear.');
+  } catch (err) {
+    showToast(err.message || 'Could not clear relationship suggestions.');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Clear all lexical suggestions'; }
+  }
+}
+
+function reviewQueueWithAI() {
+  var pendingTotal = Number(INBOX.total || PENDING_CANDIDATE_COUNT || 0);
+  var aiItems = (INBOX.items || []).filter(function(i){ return isAiArchitecturalCandidate(i); });
+  var topSamples = (aiItems.length ? aiItems : (INBOX.items || [])).slice(0, 8).map(function(i, idx) {
+    return (idx + 1) + '. [' + (i.kind || 'idea') + '] "' + (i.title || 'Untitled') + '" (from: ' + (i.conversation_title || i.platform || 'archive') + ')';
+  });
+  var promptLines = [
+    'Help me curate and review my archive findings architecturally in one place instead of clicking through items manually.',
+    '',
+    '- **Pending queue total:** ' + pendingTotal.toLocaleString() + ' finding(s)',
+    aiItems.length ? ('- **Visible AI architectural findings:** ' + aiItems.length) : '- **Mode:** Mix of rule-based phrase scans and archive threads',
+    topSamples.length ? ('\n**Sample items currently in queue:**\n' + topSamples.join('\n')) : '',
+    '',
+    'Please use `archive_inventory`, `list_findings`, and `search_archive` to:',
+    '1. Cluster the genuine core systems, products, and architectural decisions across my archive (filtering out CLI/error/phrase noise).',
+    '2. Present the top 5–10 high-value Ideas & Decisions worth keeping cleanly so I can confirm them with you here.',
+    '3. Flag what looks like phrase-scan clutter so I can safely dismiss the rest in one click.'
+  ].filter(Boolean);
+  if (typeof window.runPromptInWorkspace === 'function') {
+    window.runPromptInWorkspace(promptLines.join('\n'));
+  } else {
+    switchDashTab('workspace');
+  }
+}
+
+function reviewRelationshipsWithAI() {
+  var promptText = [
+    'Instead of lexical word-overlap pairs, examine my full cross-platform archive (`archive_inventory` + `search_archive` across ChatGPT, Claude, Antigravity, Codex, Google AI Studio) to find the REAL conceptual & architectural connections.',
+    '',
+    'Show me:',
+    '1. Which projects or threads across different AI platforms are actually building the same system or architecture.',
+    '2. The exact shared architectural concepts and evidence passages linking them.',
+    '3. Any obvious false connections or noise I should keep dismissed.'
+  ].join('\n');
+  if (typeof window.runPromptInWorkspace === 'function') {
+    window.runPromptInWorkspace(promptText);
+  } else {
+    switchDashTab('workspace');
+  }
 }
 
 async function runAiDeepMap(conversationId) {

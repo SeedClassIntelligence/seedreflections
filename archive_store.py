@@ -1225,21 +1225,25 @@ def review_candidate_link(link_id, action):
 CANDIDATE_STATUSES = ("pending", "deferred", "accepted", "rejected")
 
 
-def _candidate_filter(status, kind=None, platform=None, query=None):
+def _candidate_filter(status, kind=None, platform=None, query=None, method=None):
     clauses, params = ["c.status=?"], [status]
     if kind:
         clauses.append("c.kind=?"); params.append(kind)
     if platform:
         clauses.append("LOWER(COALESCE(NULLIF(TRIM(v.platform),''),'unknown'))=?"); params.append(str(platform).lower())
+    if method == "ai":
+        clauses.append("c.extraction_method LIKE 'ai_architectural%'")
+    elif method == "rule":
+        clauses.append("(c.extraction_method IS NULL OR c.extraction_method NOT LIKE 'ai_architectural%')")
     if query and str(query).strip():
         like = f"%{str(query).strip()}%"
         clauses.append("(c.title LIKE ? OR c.interpretation LIKE ? OR v.title LIKE ?)"); params += [like, like, like]
     return " AND ".join(clauses), params
 
 
-def list_candidates(status="pending", limit=250, offset=0, kind=None, platform=None, query=None, sort="newest"):
+def list_candidates(status="pending", limit=250, offset=0, kind=None, platform=None, query=None, sort="newest", method=None):
     initialize()
-    where, params = _candidate_filter(status, kind, platform, query)
+    where, params = _candidate_filter(status, kind, platform, query, method=method)
     order = {"confidence": "c.confidence DESC,c.id", "oldest": "c.created_at ASC,c.id",
              "reviewed": "c.reviewed_at DESC,c.id"}.get(sort, "c.created_at DESC,c.id")
     with _connect() as db:
@@ -1250,9 +1254,9 @@ def list_candidates(status="pending", limit=250, offset=0, kind=None, platform=N
     return [dict(row) for row in rows]
 
 
-def count_candidates(status="pending", kind=None, platform=None, query=None):
+def count_candidates(status="pending", kind=None, platform=None, query=None, method=None):
     initialize()
-    where, params = _candidate_filter(status, kind, platform, query)
+    where, params = _candidate_filter(status, kind, platform, query, method=method)
     with _connect() as db:
         return db.execute(f"""SELECT COUNT(*) FROM idea_candidates c JOIN conversations v ON v.id=c.conversation_id
           WHERE {where}""", params).fetchone()[0]
@@ -1302,6 +1306,61 @@ def review_candidate(candidate_id, action):
         status={"accept":"accepted","reject":"rejected","defer":"deferred","reopen":"pending"}[action]
         db.execute("UPDATE idea_candidates SET status=?,reviewed_at=? WHERE id=?",(status,None if action=="reopen" else _now(),candidate_id))
     return dict(row) | {"status":status}
+
+
+def bulk_review_candidates(action, scope="rule_based", kind=None, platform=None, query=None):
+    """Bulk-dismiss, defer, or reopen local candidates (never bulk-accept)."""
+    initialize()
+    mapped = {"reject": "rejected", "defer": "deferred", "reopen": "pending"}
+    if action not in mapped:
+        raise ValueError("Bulk review action must be reject, defer, or reopen")
+    if scope not in {"rule_based", "all_pending", "filtered"}:
+        raise ValueError("Bulk review scope must be rule_based, all_pending, or filtered")
+
+    clauses, params = [], []
+    if action == "reopen":
+        clauses.append("status IN ('deferred','rejected')")
+    elif scope == "all_pending":
+        clauses.append("status='pending'")
+    else:
+        clauses.append("status IN ('pending','deferred')")
+
+    if scope == "rule_based":
+        clauses.append("(extraction_method IS NULL OR extraction_method NOT LIKE 'ai_architectural%')")
+    if kind:
+        clauses.append("kind=?"); params.append(kind)
+    if platform:
+        clauses.append("conversation_id IN (SELECT id FROM conversations WHERE LOWER(COALESCE(NULLIF(TRIM(platform),''),'unknown'))=?)")
+        params.append(str(platform).lower())
+    if query and str(query).strip():
+        like = f"%{str(query).strip()}%"
+        clauses.append("(title LIKE ? OR interpretation LIKE ?)"); params.extend([like, like])
+
+    reviewed_val = None if action == "reopen" else _now()
+    with _connect() as db:
+        cur = db.execute(
+            f"UPDATE idea_candidates SET status=?,reviewed_at=? WHERE {' AND '.join(clauses)}",
+            (mapped[action], reviewed_val, *params),
+        )
+    return {"updated": int(cur.rowcount or 0), "action": action, "scope": scope}
+
+
+def bulk_review_links(action, scope="all_pending", max_score=1.0):
+    """Bulk-dismiss or defer pending local relationship suggestions."""
+    initialize()
+    mapped = {"reject": "rejected", "defer": "deferred"}
+    if action not in mapped:
+        raise ValueError("Bulk relationship action must be reject or defer")
+    if scope not in {"all_pending", "low_confidence"}:
+        raise ValueError("Bulk relationship scope must be all_pending or low_confidence")
+    clauses = ["status='pending'"]
+    params = [mapped[action], _now()]
+    if scope == "low_confidence":
+        clauses.append("score <= ?")
+        params.append(float(max_score))
+    with _connect() as db:
+        cur = db.execute(f"UPDATE candidate_links SET status=?,reviewed_at=? WHERE {' AND '.join(clauses)}", params)
+    return {"updated": int(cur.rowcount or 0), "action": action, "scope": scope}
 
 
 initialize()

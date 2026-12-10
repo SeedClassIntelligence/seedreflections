@@ -35,6 +35,20 @@ class AiDeepMapBody(BaseModel):
     billed: str | None = Field(default=None, max_length=24)
 
 
+class BulkReviewBody(BaseModel):
+    action: str = Field(..., min_length=1, max_length=24)
+    scope: str = Field(default="rule_based", max_length=32)
+    kind: str | None = Field(default=None, max_length=64)
+    platform: str | None = Field(default=None, max_length=64)
+    q: str | None = Field(default=None, max_length=300)
+
+
+class BulkLinkReviewBody(BaseModel):
+    action: str = Field(..., min_length=1, max_length=24)
+    scope: str = Field(default="all_pending", max_length=32)
+    max_score: float = Field(default=1.0, ge=0.0, le=1.0)
+
+
 def _normalize_repo_candidate(item: dict[str, Any]) -> dict[str, Any]:
     out = dict(item)
     out.setdefault("id", out.get("candidate_id") or "")
@@ -51,6 +65,7 @@ def list_candidates(
     kind: str | None = Query(default=None, max_length=64),
     source: str | None = Query(default=None, max_length=64),
     platform: str | None = Query(default=None, max_length=64),
+    method: str | None = Query(default=None, max_length=24),
     q: str | None = Query(default=None, max_length=300),
     sort: str = Query(default="newest", max_length=32),
     session: SessionContext = Depends(require_authenticated),
@@ -61,6 +76,9 @@ def list_candidates(
     ws_id = session.workspace_id
     source_filter = (source or platform or "").strip() or None
     kind_filter = (kind or "").strip() or None
+    method_filter = (method or "").strip().lower() or None
+    if method_filter not in {None, "ai", "rule"}:
+        method_filter = None
     query_filter = (q or "").strip() or None
 
     primary_total = runtime.repo.count_candidates(ws_id, status=status)
@@ -77,9 +95,9 @@ def list_candidates(
     # Bridge legacy archive_store / tenant_archive_store candidates alongside UnifiedArchiveRepository.
     try:
         if ws_id == "local":
-            legacy_total = int(archive_store.count_candidates(status, kind_filter, source_filter, query_filter))
+            legacy_total = int(archive_store.count_candidates(status, kind_filter, source_filter, query_filter, method=method_filter))
         else:
-            legacy_total = int(tenant_archive_store.count_candidates(ws_id, status, kind_filter, source_filter, query_filter))
+            legacy_total = int(tenant_archive_store.count_candidates(ws_id, status, kind_filter, source_filter, query_filter, method=method_filter))
     except Exception:
         legacy_total = 0
 
@@ -94,6 +112,7 @@ def list_candidates(
                     platform=source_filter,
                     query=query_filter,
                     sort=sort,
+                    method=method_filter,
                 )
             else:
                 legacy_items = tenant_archive_store.list_candidates(
@@ -105,6 +124,7 @@ def list_candidates(
                     platform=source_filter,
                     query=query_filter,
                     sort=sort,
+                    method=method_filter,
                 )
         except Exception:
             legacy_items = []
@@ -126,6 +146,11 @@ def list_candidates(
             continue
         if source_filter and str(norm.get("platform") or norm.get("source_provider") or "").lower() != source_filter.lower():
             continue
+        em = str(norm.get("extraction_method") or "").lower()
+        if method_filter == "ai" and not em.startswith("ai_architectural"):
+            continue
+        if method_filter == "rule" and em.startswith("ai_architectural"):
+            continue
         if query_filter:
             hay = f"{norm.get('title','')} {norm.get('interpretation','')} {norm.get('excerpt','')}".lower()
             if query_filter.lower() not in hay:
@@ -138,11 +163,11 @@ def list_candidates(
     try:
         if ws_id == "local":
             legacy_items = archive_store.list_candidates(
-                status, limit=max(limit + offset, 250), offset=0, kind=kind_filter, platform=source_filter, query=query_filter, sort=sort
+                status, limit=max(limit + offset, 250), offset=0, kind=kind_filter, platform=source_filter, query=query_filter, sort=sort, method=method_filter
             )
         else:
             legacy_items = tenant_archive_store.list_candidates(
-                ws_id, status, limit=max(limit + offset, 250), offset=0, kind=kind_filter, platform=source_filter, query=query_filter, sort=sort
+                ws_id, status, limit=max(limit + offset, 250), offset=0, kind=kind_filter, platform=source_filter, query=query_filter, sort=sort, method=method_filter
             )
     except Exception:
         legacy_items = []
@@ -354,3 +379,73 @@ def generate_relationships(
 ):
     created = runtime.repo.generate_relationships(session.workspace_id)
     return {"created": created}
+
+
+@router.post("/candidates/bulk-review")
+def bulk_review_candidates(
+    body: BulkReviewBody,
+    session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Bulk-dismiss, defer, or reopen candidates (default scope preserves AI architectural findings)."""
+    ws_id = session.workspace_id
+    try:
+        res = (
+            archive_store.bulk_review_candidates(
+                body.action,
+                scope=body.scope,
+                kind=body.kind,
+                platform=body.platform,
+                query=body.q,
+            )
+            if ws_id == "local"
+            else tenant_archive_store.bulk_review(
+                ws_id,
+                body.action,
+                scope=body.scope,
+                kind=body.kind,
+                platform=body.platform,
+                query=body.q,
+            )
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    runtime.event_bus.publish(
+        ws_id,
+        "candidate.bulk_reviewed",
+        {"action": body.action, "scope": body.scope, "updated": res.get("updated", 0)},
+    )
+    return {"ok": True, **res}
+
+
+@router.post("/relationships/bulk-review")
+def bulk_review_relationships(
+    body: BulkLinkReviewBody,
+    session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Bulk-dismiss or defer noisy lexical relationship suggestions in one click."""
+    ws_id = session.workspace_id
+    try:
+        res = (
+            archive_store.bulk_review_links(
+                body.action,
+                scope=body.scope,
+                max_score=body.max_score,
+            )
+            if ws_id == "local"
+            else tenant_archive_store.bulk_review_links(
+                ws_id,
+                body.action,
+                scope=body.scope,
+                max_score=body.max_score,
+            )
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    runtime.event_bus.publish(
+        ws_id,
+        "relationship.bulk_reviewed",
+        {"action": body.action, "scope": body.scope, "updated": res.get("updated", 0)},
+    )
+    return {"ok": True, **res}

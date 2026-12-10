@@ -203,6 +203,15 @@ class AiArchitecturalMapAndReviewUiTests(unittest.TestCase):
         self.assertIn("id=\"ai-deep-map-btn\"", dash)
         self.assertIn("id=\"review-ai-deep-map-btn\"", dash)
         self.assertIn("id=\"inbox-discuss-ai\"", dash)
+        # Dark-mode regression guards: no hardcoded white card backgrounds on passage boxes
+        self.assertNotIn("var(--surface2,#f8fafc)", dash)
+        dark_block = dash.split(':root[data-theme="dark"] {', 1)[1].split("}", 1)[0]
+        self.assertIn("--surface2:", dark_block)
+        # Bulk cleanup & AI-assisted review helpers present
+        self.assertIn("async function bulkClearPhraseNoise()", dash)
+        self.assertIn("async function bulkClearRelationships()", dash)
+        self.assertIn("function reviewQueueWithAI()", dash)
+        self.assertIn("function reviewRelationshipsWithAI()", dash)
 
         # Verify all inline <script> blocks parse with zero JS syntax errors
         node = shutil.which("node")
@@ -215,6 +224,79 @@ class AiArchitecturalMapAndReviewUiTests(unittest.TestCase):
                 tmp_js.write_text(body, encoding="utf-8")
                 chk = subprocess.run([node, "--check", str(tmp_js)], capture_output=True, text=True, timeout=15)
                 self.assertEqual(chk.returncode, 0, f"Script #{idx} syntax error: {chk.stderr}")
+
+    def test_bulk_review_and_method_filters_clear_noise_without_touching_ai_findings(self):
+        # Seed two conversations with rule-based phrase matches + AI architectural findings + lexical links
+        payload = json.dumps(
+            [
+                {
+                    "id": "conv-noise-1",
+                    "title": "Decision framework chat",
+                    "mapping": {
+                        "m1": {"id": "m1", "message": {"author": {"role": "user"}, "content": {"parts": ["We decided to separate lexical scanning from AI architectural mapping."]}}},
+                        "m2": {"id": "m2", "message": {"author": {"role": "assistant"}, "content": {"parts": ["I suggest we keep a deterministic two-pass boundary for safety and cost control."]}}},
+                    },
+                },
+                {
+                    "id": "conv-noise-2",
+                    "title": "Boundary control chat",
+                    "mapping": {
+                        "m3": {"id": "m3", "message": {"author": {"role": "user"}, "content": {"parts": ["We decided to enforce deterministic boundary safety for prepaid budgets."]}}},
+                        "m4": {"id": "m4", "message": {"author": {"role": "assistant"}, "content": {"parts": ["I suggest we keep deterministic boundary safety active for every batch run."]}}},
+                    },
+                },
+            ]
+        ).encode("utf-8")
+        archive_store.import_json(payload, filename="chatgpt.json")
+        convs = archive_store.list_conversations(limit=10)
+        c1, c2 = convs[0]["id"], convs[1]["id"]
+        archive_store.analyze_conversation(c1)
+        archive_store.analyze_conversation(c2)
+
+        d1 = archive_store.get_conversation(c1)
+        archive_store.insert_ai_candidates(
+            c1,
+            [
+                {
+                    "kind": "architecture",
+                    "title": "Two-pass lexical vs AI architectural separation",
+                    "interpretation": "Keep deterministic boundary scans distinct from spend-governed AI architectural analysis.",
+                    "message_id": d1["messages"][0]["id"],
+                    "quote": "separate lexical scanning from AI architectural mapping",
+                    "rationale": "AI architectural analysis (glm-5.3-flash): Core pipeline separation.",
+                    "confidence": 0.93,
+                }
+            ],
+            "glm-5.3-flash",
+        )
+        archive_store.generate_candidate_links(min_score=0.05, min_shared=1)
+
+        app = create_app(data_dir=self.tmp, mode="local", legacy_data_bridge=True)
+        client = TestClient(app)
+
+        # Method filters return exact slices
+        ai_only = client.get("/api/v2/candidates?status=pending&method=ai").json()
+        rule_only = client.get("/api/v2/candidates?status=pending&method=rule").json()
+        self.assertEqual(ai_only["total"], 1)
+        self.assertGreaterEqual(rule_only["total"], 2)
+
+        # Bulk-accept must ALWAYS be rejected (400)
+        bad_bulk = client.post("/api/v2/candidates/bulk-review", json={"action": "accept", "scope": "rule_based"})
+        self.assertEqual(bad_bulk.status_code, 400)
+
+        # Clear rule-based phrase-scan noise in one click -> AI architectural finding survives!
+        cleared = client.post("/api/v2/candidates/bulk-review", json={"action": "reject", "scope": "rule_based"})
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        self.assertGreaterEqual(cleared.json()["updated"], 2)
+
+        remaining_pending = client.get("/api/v2/candidates?status=pending").json()
+        self.assertEqual(remaining_pending["total"], 1)
+        self.assertTrue(remaining_pending["candidates"][0]["extraction_method"].startswith("ai_architectural:"))
+
+        # Clear all pending lexical relationships in one click
+        cleared_links = client.post("/api/v2/relationships/bulk-review", json={"action": "reject", "scope": "all_pending"})
+        self.assertEqual(cleared_links.status_code, 200, cleared_links.text)
+        self.assertEqual(archive_store.count_candidate_links("pending"), 0)
 
 
 if __name__ == "__main__":
