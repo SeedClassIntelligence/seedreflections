@@ -1971,6 +1971,7 @@ def iter_conversations_from_file(path: Path, root: Path, provider: str, project_
             # Every intact member has been yielded; refuse to report the archive as fully synced.
             raise IncompleteSourceError(relative, zip_failures)
         return
+    if suffix == ".mbox" and provider == "exports":
         with path.open("rb") as mbox_stream:
             yield from _iter_mbox_stream(mbox_stream, relative)
         return

@@ -65,9 +65,13 @@ def _openrouter_fast_models() -> tuple[str, str]:
 def _workspace_ai_settings(workspace_id: str) -> dict[str, Any]:
     try:
         ws = workspace_store.load_workspace(workspace_id=workspace_id)
-        return dict(ws.get("settings") or {})
-    except Exception:
+    except Exception as exc:
+        raise ValueError(
+            f"Could not read saved AI settings ({exc}); refusing to choose a billing or privacy mode automatically."
+        ) from None
+    if not isinstance(ws, dict):
         return {}
+    return dict(ws.get("settings") or {})
 
 
 def resolve_mapper_route(

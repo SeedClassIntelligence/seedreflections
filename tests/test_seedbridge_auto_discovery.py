@@ -513,6 +513,55 @@ class SeedBridgeAutoDiscoveryTests(unittest.TestCase):
             # Verify exports label explicitly names ChatGPT
             self.assertIn("ChatGPT", source_formats.provider_catalog()["exports"]["name"])
 
+    def test_standalone_mbox_file_imports_directly_through_seedbridge(self):
+        import archive_store
+        import connector_store
+
+        sample_mbox = (
+            "From sender@example.com Wed Dec  9 12:00:00 2026\r\n"
+            "From: Founder <sender@example.com>\r\n"
+            "To: team@example.com\r\n"
+            "Subject: SCIA Architecture Review Notes\r\n"
+            "Date: Wed, 09 Dec 2026 12:00:00 +0000\r\n"
+            "X-Gmail-Labels: Inbox,Important\r\n"
+            "Content-Type: text/plain; charset=utf-8\r\n"
+            "\r\n"
+            "Please keep standalone Gmail .mbox exports working cleanly through SeedBridge.\r\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            exports_dir = root / "Downloads"
+            exports_dir.mkdir(parents=True)
+            mbox_path = exports_dir / "All mail Including Spam and Trash.mbox"
+            mbox_path.write_bytes(sample_mbox.encode("utf-8"))
+
+            # 1. Direct parser check via iter_conversations_from_file
+            direct = list(source_formats.iter_conversations_from_file(mbox_path, exports_dir, "exports"))
+            self.assertEqual(len(direct), 1)
+            self.assertEqual(direct[0]["source_platform"], "gmail")
+            self.assertIn("SCIA Architecture Review Notes", direct[0]["title"])
+
+            # 2. Full SeedBridge/connector sync check
+            orig_arch_db = archive_store.DB_PATH
+            orig_conn_db = connector_store.DB_PATH
+            db_file = root / "archive.db"
+            archive_store.DB_PATH = db_file
+            connector_store.DB_PATH = db_file
+            try:
+                archive_store.initialize()
+                conn = connector_store.add_connector("exports", str(exports_dir))
+                sync = connector_store.sync_connector(conn["id"])
+                self.assertEqual(sync["status"], "synced")
+                self.assertEqual(sync["files_changed"], 1)
+                self.assertEqual(sync["conversations"], 1)
+                self.assertEqual(sync["errors"], [])
+                stored = archive_store.list_conversations(limit=10)
+                self.assertEqual(len(stored), 1)
+                self.assertIn("SCIA Architecture Review Notes", stored[0]["title"])
+            finally:
+                archive_store.DB_PATH = orig_arch_db
+                connector_store.DB_PATH = orig_conn_db
+
 
 if __name__ == "__main__":
     unittest.main()

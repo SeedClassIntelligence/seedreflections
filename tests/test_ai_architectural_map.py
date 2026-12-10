@@ -637,6 +637,14 @@ class AiArchitecturalMapAndReviewUiTests(unittest.TestCase):
                 self.assertEqual(r3b.status_code, 400, r3b.text)
                 r3c = client.get("/api/v2/analysis/ai-map/plan?provider=ollama")
                 self.assertEqual(r3c.status_code, 400, r3c.text)
+
+            # Case 4: If reading saved AI settings fails, MUST fail closed (400) — never silently pick Managed/platform AI!
+            with patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-or-platform-paid-1234567890"}), \
+                 patch.object(app.state.runtime.gateway, "catalog_status", return_value=no_ollama_catalog), \
+                 patch.object(workspace_store, "load_workspace", side_effect=RuntimeError("simulated settings db failure")):
+                r4 = client.get("/api/v2/analysis/ai-map/plan?limit=5")
+                self.assertEqual(r4.status_code, 400, r4.text)
+                self.assertIn("saved AI settings", r4.json()["detail"])
         finally:
             workspace_store.DB_PATH = orig_ws_db
             secret_store.DB_PATH = orig_sec_db
