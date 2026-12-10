@@ -444,24 +444,55 @@
       }
     }
 
-    // Fallback: check if incoming[0] matches a recent tail item inside res (e.g. a trailing streaming/spinner item shifted)
-    var searchFrom = Math.max(0, res.length - Math.max(incoming.length * 2, 12));
-    for (var tailIdx = res.length - 1; tailIdx >= searchFrom; tailIdx--) {
-      if (sameItem(res[tailIdx], incoming[0])) {
-        var aligned = res.slice(0, tailIdx);
-        for (var x = 0; x < incoming.length; x++) {
-          if (tailIdx + x < res.length && sameItem(res[tailIdx + x], incoming[x])) {
-            aligned.push(pickFuller(res[tailIdx + x], incoming[x]));
-          } else {
-            aligned.push(incoming[x]);
+    // Fallback 1: check if ANY item in incoming anchors onto a recent item inside res (handles scroll jitter/re-mounting)
+    var searchFrom = Math.max(0, res.length - Math.max(incoming.length * 3, 24));
+    for (var inIdx = 0; inIdx < incoming.length; inIdx++) {
+      for (var tailIdx = res.length - 1; tailIdx >= searchFrom; tailIdx--) {
+        if (sameItem(res[tailIdx], incoming[inIdx])) {
+          // Update matched item with fuller text and append only genuinely unseen trailing items
+          res[tailIdx] = pickFuller(res[tailIdx], incoming[inIdx]);
+          var insertAt = tailIdx + 1;
+          for (var nextIdx = inIdx + 1; nextIdx < incoming.length; nextIdx++) {
+            var cand = incoming[nextIdx];
+            if (insertAt < res.length && sameItem(res[insertAt], cand)) {
+              res[insertAt] = pickFuller(res[insertAt], cand);
+              insertAt++;
+            } else {
+              // Check if cand already exists ahead in res (e.g. partial virtualized re-order)
+              var aheadIdx = -1;
+              for (var scan = insertAt; scan < res.length; scan++) {
+                if (sameItem(res[scan], cand)) { aheadIdx = scan; break; }
+              }
+              if (aheadIdx !== -1) {
+                res[aheadIdx] = pickFuller(res[aheadIdx], cand);
+                insertAt = aheadIdx + 1;
+              } else {
+                res.splice(insertAt, 0, cand);
+                insertAt++;
+              }
+            }
           }
+          return res;
         }
-        if (aligned.length >= res.length) return aligned;
       }
     }
 
-    // Disjoint window (scroll jumped past previous window): append in sweep order
-    return res.concat(incoming);
+    // Fallback 2: Disjoint window — append unseen items, never duplicating an existing domId or long identical message (>= 60 chars)
+    var recentWindowStart = Math.max(0, res.length - 36);
+    for (var d = 0; d < incoming.length; d++) {
+      var inc = incoming[d];
+      var dupIdx = -1;
+      for (var rScan = res.length - 1; rScan >= 0; rScan--) {
+        if (inc.domId && res[rScan].domId && inc.domId === res[rScan].domId) { dupIdx = rScan; break; }
+        if (rScan >= recentWindowStart && String(inc.text || '').length >= 60 && res[rScan].sig === inc.sig) { dupIdx = rScan; break; }
+      }
+      if (dupIdx !== -1) {
+        res[dupIdx] = pickFuller(res[dupIdx], inc);
+      } else {
+        res.push(inc);
+      }
+    }
+    return res;
   }
 
   function inferChatGptTurnRole(el, idx) {
