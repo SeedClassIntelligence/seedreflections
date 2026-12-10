@@ -115,25 +115,69 @@ class SeedBridgeDeviceStore:
         platform_os: str = "",
     ) -> dict[str, Any]:
         now = _now()
+        clean_name = name[:80].strip() or "My Computer"
+        clean_os = platform_os[:40].strip()
+        superseded_ids: list[str] = []
+        inherited_auth = "[]"
+        inherited_folders = "[]"
         with closing(self._connect()) as db, db:
+            # If this exact computer is re-pairing (e.g. reinstall/upgrade), inherit its prior
+            # authorized sources & custom folders and retire the superseded duplicate row(s) so
+            # the user never sees two stacked cards for the same machine.
+            prior_rows = db.execute(
+                """
+                SELECT * FROM seedbridge_devices
+                WHERE workspace_id = ? AND owner_id = ? AND revoked_at IS NULL
+                  AND LOWER(TRIM(name)) = LOWER(TRIM(?)) AND device_id != ?
+                ORDER BY last_seen_at DESC
+                """,
+                (workspace_id, owner_id, clean_name, device_id),
+            ).fetchall()
+            merged_auth: list[str] = []
+            merged_folders: list[dict[str, Any]] = []
+            seen_folder_paths: set[str] = set()
+            for pr in prior_rows:
+                superseded_ids.append(pr["device_id"])
+                for p in json.loads(pr["authorized_providers_json"] or "[]"):
+                    if p not in merged_auth:
+                        merged_auth.append(p)
+                raw_folders = pr["custom_folders_json"] if "custom_folders_json" in pr.keys() else "[]"
+                for f in json.loads(raw_folders or "[]"):
+                    fp = str(f.get("path") or "").strip().lower()
+                    if fp and fp not in seen_folder_paths:
+                        seen_folder_paths.add(fp)
+                        merged_folders.append(f)
+            if merged_auth:
+                inherited_auth = json.dumps(merged_auth)
+            if merged_folders:
+                inherited_folders = json.dumps(merged_folders)
+
             db.execute(
                 """
                 INSERT INTO seedbridge_devices (
                     device_id, workspace_id, owner_id, name, platform_os, state,
-                    paused, authorized_providers_json, discovered_json, progress_json,
+                    paused, authorized_providers_json, custom_folders_json, discovered_json, progress_json,
                     errors_json, total_delivered, created_at, last_seen_at,
                     sync_requested_at, rescan_requested_at, revoked_at
-                ) VALUES (?, ?, ?, ?, ?, 'scanning', 0, '[]', '[]', '{}', '[]', 0, ?, ?, 0, ?, NULL)
+                ) VALUES (?, ?, ?, ?, ?, 'scanning', 0, ?, ?, '[]', '{}', '[]', 0, ?, ?, 0, ?, NULL)
                 ON CONFLICT(device_id) DO UPDATE SET
                     name = excluded.name,
                     platform_os = excluded.platform_os,
                     last_seen_at = excluded.last_seen_at,
                     revoked_at = NULL
                 """,
-                (device_id, workspace_id, owner_id, name[:80], platform_os[:40], now, now, now),
+                (device_id, workspace_id, owner_id, clean_name, clean_os, inherited_auth, inherited_folders, now, now, now),
             )
+            if superseded_ids:
+                placeholders = ",".join("?" for _ in superseded_ids)
+                db.execute(
+                    f"UPDATE seedbridge_devices SET revoked_at = ? WHERE device_id IN ({placeholders})",
+                    (now, *superseded_ids),
+                )
             row = db.execute("SELECT * FROM seedbridge_devices WHERE device_id = ?", (device_id,)).fetchone()
-        return self._row_to_dict(row)
+        out = self._row_to_dict(row)
+        out["superseded_device_ids"] = superseded_ids
+        return out
 
     def get_device(self, workspace_id: str, owner_id: str, device_id: str) -> dict[str, Any] | None:
         with closing(self._connect()) as db:
@@ -153,7 +197,26 @@ class SeedBridgeDeviceStore:
                 """,
                 (workspace_id, owner_id),
             ).fetchall()
-        return [self._row_to_dict(r) for r in rows]
+        devices = [self._row_to_dict(r) for r in rows]
+        # Collapse any legacy duplicate registrations for the same physical computer (same name)
+        # into one card, preferring online + configured (authorized providers / folders) + newest seen.
+        by_name: dict[str, dict[str, Any]] = {}
+        for dev in devices:
+            key = str(dev.get("name") or dev.get("device_id") or "").strip().lower()
+            prev = by_name.get(key)
+            if prev is None:
+                by_name[key] = dev
+                continue
+            def _score(d: dict[str, Any]) -> tuple[int, int, int, int]:
+                return (
+                    1 if d.get("online") else 0,
+                    1 if (d.get("authorized_providers") or d.get("custom_folders")) else 0,
+                    int(d.get("last_sync_at") or 0),
+                    int(d.get("last_seen_at") or 0),
+                )
+            if _score(dev) > _score(prev):
+                by_name[key] = dev
+        return list(by_name.values())
 
     def set_authorized_providers(
         self,

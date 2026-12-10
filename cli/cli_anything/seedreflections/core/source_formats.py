@@ -188,7 +188,7 @@ def provider_catalog() -> dict[str, dict[str, Any]]:
             home / "Library" / "Application Support" / "Jan" / "data" / "threads" if sys.platform == "darwin" else None,
             home / ".local" / "share" / "Jan" / "data" / "threads" if os.name != "nt" else None,
         ) if p]},
-        "exports": {"name": "AI Exports & Google Takeout (Downloads)", "paths": downloads_paths},
+        "exports": {"name": "ChatGPT, Claude, Gemini & Google Takeout Exports (Downloads)", "paths": downloads_paths},
         "aider": {"name": "Aider", "paths": []},
         "open_webui": {"name": "Open WebUI export", "paths": []},
         "librechat": {"name": "LibreChat export", "paths": []},

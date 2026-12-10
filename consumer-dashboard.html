@@ -2532,7 +2532,7 @@ body {
         <div id="seedbridge-manual-local-box" style="margin-top:10px">
           <div style="display:grid;grid-template-columns:minmax(150px,.35fr) minmax(260px,1fr) auto;gap:8px;align-items:center">
             <select id="connector-provider" class="filter-select" aria-label="AI application">
-              <option value="antigravity">Antigravity</option><option value="codex">Codex</option><option value="claude_code">Claude Code</option><option value="gemini_cli">Gemini CLI</option><option value="opencode">OpenCode</option><option value="jan">Jan</option><option value="exports">AI Exports (Downloads)</option><option value="aider">Aider</option><option value="open_webui">Open WebUI export</option><option value="claude_cowork">Claude Cowork · preview required</option><option value="cursor">Cursor · preview required</option><option value="folder">Other AI or work folder</option>
+              <option value="antigravity">Antigravity</option><option value="codex">Codex</option><option value="claude_code">Claude Code</option><option value="gemini_cli">Gemini CLI</option><option value="opencode">OpenCode</option><option value="jan">Jan</option><option value="exports">ChatGPT, Claude, Gemini &amp; Takeout Exports (Downloads)</option><option value="aider">Aider</option><option value="open_webui">Open WebUI export</option><option value="claude_cowork">Claude Cowork · preview required</option><option value="cursor">Cursor · preview required</option><option value="folder">Other AI or work folder</option>
             </select>
             <input id="connector-root-path" class="chat-input" style="width:100%;box-sizing:border-box" placeholder="Paste a custom local conversation folder path" aria-label="Conversation folder path">
             <button class="btn btn-primary" onclick="connectConversationSource()">Preview source</button>
@@ -3709,7 +3709,7 @@ async function loadConnectedSources() {
 }
 
 function providerLabel(provider) {
-  return ({antigravity:'Antigravity',codex:'Codex',claude_code:'Claude Code',claude_cowork:'Claude Cowork',cursor:'Cursor',gemini_cli:'Gemini CLI',opencode:'OpenCode',jan:'Jan',exports:'AI Exports (Downloads)',aider:'Aider',open_webui:'Open WebUI export',folder:'AI or work folder'})[provider] || provider;
+  return ({antigravity:'Antigravity',codex:'Codex',claude_code:'Claude Code',claude_cowork:'Claude Cowork',cursor:'Cursor',gemini_cli:'Gemini CLI',opencode:'OpenCode',jan:'Jan',exports:'ChatGPT, Claude, Gemini & Google Takeout Exports (Downloads)',aider:'Aider',open_webui:'Open WebUI export',folder:'AI or work folder'})[provider] || provider;
 }
 
 var _seedBridgePollTimer = null;
@@ -3825,15 +3825,18 @@ async function loadSeedBridgeDevices(silent) {
           + aiDiscovered.map(function (p) {
               var checked = authSet[p.provider] ? ' checked' : '';
               var isDownloads = p.provider === 'exports';
+              var displayName = isDownloads ? 'ChatGPT, Claude, Gemini & Google Takeout Exports (Downloads)' : (p.name || providerLabel(p.provider));
               var badge = isDownloads ? ' <span style="font-size:11px;color:#e3a94a">(opt-in · personal Downloads folder)</span>' : '';
+              var exportsHint = isDownloads ? '<div style="font-size:11px;color:var(--text-muted);margin-left:22px;margin-top:2px">Covers ChatGPT data exports (conversations.json / .zip), Claude exports, Gemini/Google Takeout zips, printed AI PDFs, and clipped Markdown.</div>' : '';
               var pathHint = (p.paths && p.paths[0]) ? '<div style="font-size:11px;color:var(--text-dim);margin-left:22px;word-break:break-all">' + escHtml(p.paths[0]) + '</div>' : '';
               return '<label style="display:block;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);cursor:pointer">'
                 + '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">'
-                + '<span style="display:flex;align-items:center;gap:8px"><input type="checkbox" value="' + escHtml(p.provider) + '"' + checked + '> <strong>' + escHtml(p.name || providerLabel(p.provider)) + '</strong>' + badge + '</span>'
+                + '<span style="display:flex;align-items:center;gap:8px"><input type="checkbox" value="' + escHtml(p.provider) + '"' + checked + '> <strong>' + escHtml(displayName) + '</strong>' + badge + '</span>'
                 + '<span style="font-size:12px;color:var(--text-muted)">' + Number(p.conversation_count || 0).toLocaleString() + ' conversations · ' + Number(p.message_count || 0).toLocaleString() + ' messages</span>'
-                + '</div>' + pathHint + '</label>';
+                + '</div>' + exportsHint + pathHint + '</label>';
             }).join('')
           + '</div>'
+          + '<div style="font-size:11.5px;color:var(--text-muted);margin-top:8px;line-height:1.45"><strong>Looking for ChatGPT, Claude, or Gemini web chats?</strong> Web apps do not store local chat folders on Windows — export them to <code>Downloads</code> (picked up automatically above), drop the file under <strong>Upload export</strong>, or capture open tabs with the <strong>Browser Clipper</strong>.</div>'
           + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">'
           + '<button type="button" class="btn btn-primary btn-sm" onclick="saveSeedBridgeAuthorization(\'' + escHtml(dev.device_id) + '\')">Save &amp; Sync Selected</button>'
           + '</div>';

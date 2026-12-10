@@ -485,6 +485,34 @@ class SeedBridgeAutoDiscoveryTests(unittest.TestCase):
                 self.assertTrue(info["has_boot"])
                 self.assertIn("install", info["argv"])
 
+    def test_re_pairing_same_computer_deduplicates_devices_and_preserves_authorizations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            data_dir.mkdir(parents=True, exist_ok=True)
+            app = create_app(mode="local", data_dir=data_dir)
+            client = TestClient(app)
+
+            # Pair DESKTOP-TEST first time and authorize providers
+            p1 = client.post("/api/v2/seedbridge/pair/start").json()
+            c1 = client.post("/api/v2/seedbridge/device/claim", json={"code": p1["code"], "name": "DESKTOP-TEST", "platform_os": "Windows"}).json()
+            dev1 = c1["device_id"]
+            auth = client.post(f"/api/v2/seedbridge/devices/{dev1}/authorize", json={"providers": ["codex", "exports"]})
+            self.assertEqual(auth.status_code, 200)
+
+            # Re-pair the exact same computer -> must supersede dev1, inherit authorized_providers, and list ONLY 1 card!
+            p2 = client.post("/api/v2/seedbridge/pair/start").json()
+            c2 = client.post("/api/v2/seedbridge/device/claim", json={"code": p2["code"], "name": "DESKTOP-TEST", "platform_os": "Windows"}).json()
+            dev2 = c2["device_id"]
+            self.assertNotEqual(dev1, dev2)
+
+            listed = client.get("/api/v2/seedbridge/devices").json()["devices"]
+            self.assertEqual(len(listed), 1)
+            self.assertEqual(listed[0]["device_id"], dev2)
+            self.assertEqual(sorted(listed[0]["authorized_providers"]), ["codex", "exports"])
+
+            # Verify exports label explicitly names ChatGPT
+            self.assertIn("ChatGPT", source_formats.provider_catalog()["exports"]["name"])
+
 
 if __name__ == "__main__":
     unittest.main()

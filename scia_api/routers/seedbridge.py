@@ -138,6 +138,11 @@ def claim_seedbridge_device(
         name=body.name.strip(),
         platform_os=body.platform_os.strip(),
     )
+    for old_id in device.pop("superseded_device_ids", []) or []:
+        try:
+            companion_pairing.revoke(old_id, claimed["workspace_id"])
+        except Exception:
+            pass
     return {
         "device_id": claimed["device_id"],
         "token": claimed["token"],
