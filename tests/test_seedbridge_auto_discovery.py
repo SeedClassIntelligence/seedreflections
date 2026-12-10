@@ -424,6 +424,66 @@ class SeedBridgeAutoDiscoveryTests(unittest.TestCase):
             self.assertEqual(rem.status_code, 200)
             self.assertEqual(rem.json()["device"]["custom_folders"], [])
 
+    def test_windows_installer_auto_unpacks_when_launched_directly_from_zip_preview(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            data_dir.mkdir(parents=True, exist_ok=True)
+            app = create_app(mode="local", data_dir=data_dir)
+            client = TestClient(app)
+
+            resp = client.get("/api/v2/seedbridge/download?code=srpair_TestCode1234567890abcd")
+            self.assertEqual(resp.status_code, 200)
+            zf = zipfile.ZipFile(io.BytesIO(resp.content))
+            cmd_text = zf.read("Install-SeedBridge.cmd").decode("utf-8")
+            self.assertIn('if not exist "seedbridge_client.py"', cmd_text)
+            self.assertIn("-EncodedCommand", cmd_text)
+            self.assertIn("SR_CODE=srpair_TestCode1234567890abcd", cmd_text)
+
+            if os.name == "nt":
+                # Simulate Windows Explorer running ONLY Install-SeedBridge.cmd inside a temp ZIP-preview directory
+                # while the real ZIP (with a stub seedbridge_client.py) sits in USERPROFILE\Downloads.
+                fake_profile = Path(tmp) / "profile"
+                fake_dl = fake_profile / "Downloads"
+                fake_localapp = fake_profile / "AppData" / "Local"
+                fake_dl.mkdir(parents=True)
+                fake_localapp.mkdir(parents=True)
+                marker_file = Path(tmp) / "ran_ok.json"
+                stub_zip = fake_dl / "seedreflections-seedbridge (2).zip"
+                stub_client = (
+                    "import json, pathlib, sys\n"
+                    f"out = pathlib.Path(r'{marker_file}')\n"
+                    "boot = pathlib.Path('pair_bootstrap.json')\n"
+                    "out.write_text(json.dumps({'argv': sys.argv[1:], 'has_boot': boot.is_file()}), encoding='utf-8')\n"
+                )
+                with zipfile.ZipFile(stub_zip, "w") as sz:
+                    sz.writestr("seedbridge_client.py", stub_client)
+                    sz.writestr("pair_bootstrap.json", json.dumps({"server": "https://seedreflections.com", "code": "srpair_TestCode1234567890abcd"}))
+                    sz.writestr("Install-SeedBridge.cmd", cmd_text)
+
+                # Explorer extracts ONLY the .cmd into a GUID_zipname.hex temp dir (without seedbridge_client.py!)
+                preview_dir = Path(tmp) / "12087e78-f1fa-4c95-a90a-a1061bc885ae_seedreflections-seedbridge (2).zip.5ae"
+                preview_dir.mkdir(parents=True)
+                preview_cmd = preview_dir / "Install-SeedBridge.cmd"
+                # Remove interactive `timeout /t 4` in test run so it finishes immediately
+                preview_cmd.write_text(cmd_text.replace("timeout /t 4 >nul", ""), encoding="utf-8")
+
+                env = os.environ.copy()
+                env["USERPROFILE"] = str(fake_profile)
+                env["LOCALAPPDATA"] = str(fake_localapp)
+                run = subprocess.run(
+                    ["cmd.exe", "/c", str(preview_cmd)],
+                    cwd=str(preview_dir),
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertEqual(run.returncode, 0, run.stdout + "\n" + run.stderr)
+                self.assertTrue(marker_file.is_file(), f"Installer did not execute unpacked client:\n{run.stdout}\n{run.stderr}")
+                info = json.loads(marker_file.read_text(encoding="utf-8"))
+                self.assertTrue(info["has_boot"])
+                self.assertIn("install", info["argv"])
+
 
 if __name__ == "__main__":
     unittest.main()
