@@ -105,7 +105,7 @@ def main():
     artifact_id = (made.get("artifact") or {}).get("artifact_id")
     check("a work artifact saves", status == 201 and artifact_id, (status, made))
     if artifact_id:
-        status, edited = call("POST", f"/api/v2/artifacts/{artifact_id}", {"content": "Launch the beta in four steps."}, token)
+        status, edited = call("POST", f"/api/v2/artifacts/{artifact_id}", {"title": "Journey plan", "content": "Launch the beta in four steps."}, token)
         check("a work artifact edits", status == 200 and edited["artifact"]["content"].endswith("four steps."), (status, edited))
         status, exported = call("GET", f"/api/v2/artifacts/{artifact_id}/export", token=token)
         check("a work artifact exports as Markdown", status == 200 and "four steps" in exported.get("markdown", ""), (status, exported))
