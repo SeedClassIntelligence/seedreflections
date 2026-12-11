@@ -235,6 +235,12 @@ class Stage1RealWorkToolsTests(unittest.TestCase):
                 self.assertIn("<workspace_working_memory>", seen_system_prompts[-1])
                 self.assertIn("Pro tier target is $19/month", seen_system_prompts[-1])
 
+                # Hosted mode MUST also refuse direct /work/python-runs/*/approve with 403
+                self.assertEqual(
+                    client.post("/api/v2/work/python-runs/fake/approve", headers=h1, json={"code_sha256": "0" * 64}).status_code,
+                    403,
+                )
+
                 # Memory REST API lists & deletes notes cleanly
                 mem_list = client.get("/api/v2/work/memory", headers=h1).json()
                 self.assertEqual(mem_list["total"], 1)
@@ -242,7 +248,7 @@ class Stage1RealWorkToolsTests(unittest.TestCase):
                 self.assertEqual(client.delete(f"/api/v2/work/memory/{nid}", headers=h1).status_code, 200)
                 self.assertEqual(client.get("/api/v2/work/memory", headers=h1).json()["total"], 0)
 
-            # Verify local mode STILL allows run_python end-to-end
+            # Verify local mode PAUSES run_python for explicit user approval (never executes automatically!)
             local_turn = {"n": 0}
             local_tools: list[list[str]] = []
 
@@ -263,7 +269,7 @@ class Stage1RealWorkToolsTests(unittest.TestCase):
                     )
                     yield GatewayEvent(kind="done", prompt_tokens=50, completion_tokens=20)
                     return
-                yield GatewayEvent(kind="delta", text="Created local tiers.csv.")
+                yield GatewayEvent(kind="delta", text="Script is ready for your approval.")
                 yield GatewayEvent(kind="done", prompt_tokens=50, completion_tokens=10)
 
             gw_local = ModelGatewayV2(monthly_budget_usd=20.0, transport_fn=scripted_local_transport)
@@ -276,7 +282,39 @@ class Stage1RealWorkToolsTests(unittest.TestCase):
                 self.assertEqual(lresp.status_code, 200, lresp.text)
                 self.assertIn("run_python", local_tools[0])
                 levts = _parse_sse(lresp.text)
-                self.assertIn("file_created", [n for n, _ in levts])
+                levt_names = [n for n, _ in levts]
+                # ZERO auto-execution: must emit python_approval_required, NOT file_created!
+                self.assertIn("python_approval_required", levt_names)
+                self.assertNotIn("file_created", levt_names)
+                pending_run = next(p["run"] for n, p in levts if n == "python_approval_required")
+
+                # Mismatched code_sha256 MUST be rejected (400)
+                bad_hash = local_client.post(
+                    f"/api/v2/work/python-runs/{pending_run['run_id']}/approve",
+                    json={"code_sha256": "f" * 64},
+                )
+                self.assertEqual(bad_hash.status_code, 400)
+
+                # Explicit approval with matching code_sha256 executes once and creates tiers.csv
+                approved = local_client.post(
+                    f"/api/v2/work/python-runs/{pending_run['run_id']}/approve",
+                    json={"code_sha256": pending_run["code_sha256"]},
+                )
+                self.assertEqual(approved.status_code, 200, approved.text)
+                app_data = approved.json()
+                self.assertEqual(app_data["status"], "executed")
+                self.assertTrue(app_data["result"]["ok"])
+                self.assertIn("DONE", app_data["result"]["stdout"])
+                created_files = app_data["result"]["files_created"]
+                self.assertEqual(len(created_files), 1)
+                self.assertIn("Pro,19", local_client.get(created_files[0]["download_url"]).text)
+
+                # Replaying approval on the same run_id MUST fail (409)
+                replay = local_client.post(
+                    f"/api/v2/work/python-runs/{pending_run['run_id']}/approve",
+                    json={"code_sha256": pending_run["code_sha256"]},
+                )
+                self.assertEqual(replay.status_code, 409)
 
 
 if __name__ == "__main__":

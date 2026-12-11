@@ -915,6 +915,7 @@ def _prepare_work_turn(
     drafts_created: list[dict[str, Any]] = []
     proposals_created: list[dict[str, Any]] = []
     files_created: list[dict[str, Any]] = []
+    pending_python_runs: list[dict[str, Any]] = []
     memories_saved: list[dict[str, Any]] = []
     latest_plan: list[dict[str, str]] = []
     tool_trace: list[dict[str, Any]] = []
@@ -1219,16 +1220,26 @@ def _prepare_work_turn(
             fstore = getattr(runtime, "generated_files", None)
             if not fstore:
                 return {"error": "Code execution sandbox is unavailable."}
-            res = run_python_sandbox(
-                str(args.get("code") or ""),
-                workspace_id=ws_id,
-                file_store=fstore,
-                session_id=session_id,
-                staged_inputs=body.attached_files,
-            )
-            for fmeta in res.get("files_created") or []:
-                files_created.append(fmeta)
-            return res
+            try:
+                pending = fstore.create_pending_run(
+                    ws_id,
+                    session_id=session_id,
+                    code=str(args.get("code") or ""),
+                    description=str(args.get("description") or "Run Python script locally"),
+                    staged_inputs=body.attached_files,
+                )
+            except ValueError as exc:
+                return {"error": str(exc)}
+            pending_python_runs.append(pending)
+            return {
+                "status": "pending_approval",
+                "run_id": pending["run_id"],
+                "code_sha256": pending["code_sha256"],
+                "message": (
+                    "Execution paused for explicit user approval on this computer. "
+                    "Explain what the script does; it will NOT run until the user reviews the code and clicks Approve & Run."
+                ),
+            }
         if body.tool_mode == "draft_and_propose":
             if name == "draft_artifact":
                 if len(drafts_created) >= 2:
@@ -1657,6 +1668,7 @@ def _prepare_work_turn(
                     before_drafts = len(drafts_created)
                     before_props = len(proposals_created)
                     before_files = len(files_created)
+                    before_py_runs = len(pending_python_runs)
                     before_mems = len(memories_saved)
                     if seen_tool_calls[call_sig] > 1:
                         result = {
@@ -1682,6 +1694,9 @@ def _prepare_work_turn(
                     if len(files_created) > before_files:
                         for new_file in files_created[before_files:]:
                             yield ("file_created", {"file": new_file})
+                    if len(pending_python_runs) > before_py_runs:
+                        for new_run in pending_python_runs[before_py_runs:]:
+                            yield ("python_approval_required", {"run": new_run})
                     if len(memories_saved) > before_mems:
                         yield ("memory_saved", {"note": memories_saved[-1]})
                     serialized = json.dumps(result, ensure_ascii=False)[:MAX_TOOL_RESULT_CHARS]
@@ -1761,6 +1776,7 @@ def _prepare_work_turn(
                     "drafts": drafts_created,
                     "proposals": proposals_created,
                     "files": files_created,
+                    "pending_python_runs": pending_python_runs,
                     "plan": latest_plan,
                     "memories": memories_saved,
                     "usage": usage_out,
@@ -1871,3 +1887,67 @@ def cancel_deep_work_job(
     if not job:
         raise HTTPException(status_code=404, detail="Deep Work job not found")
     return {"job": job}
+
+
+class ApprovePythonRunBody(BaseModel):
+    code_sha256: str = Field(..., min_length=16, max_length=128)
+
+
+@router.post("/work/python-runs/{run_id}/approve")
+def approve_local_python_run(
+    run_id: str,
+    body: ApprovePythonRunBody,
+    session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Execute a pending local Python script ONLY after explicit human review of the exact code hash."""
+    if runtime.mode != "local":
+        raise HTTPException(
+            status_code=403,
+            detail="Python execution is disabled on the hosted service for security.",
+        )
+    fstore = getattr(runtime, "generated_files", None)
+    if not fstore:
+        raise HTTPException(status_code=503, detail="Code execution sandbox is unavailable.")
+    try:
+        claimed = fstore.claim_pending_run_for_execution(session.workspace_id, run_id, body.code_sha256)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+
+    res = run_python_sandbox(
+        claimed["code"],
+        workspace_id=session.workspace_id,
+        file_store=fstore,
+        session_id=claimed.get("session_id"),
+        staged_inputs=claimed.get("staged_inputs"),
+    )
+    fstore.finish_pending_run(session.workspace_id, run_id, status="executed", result=res)
+    return {"ok": True, "run_id": run_id, "status": "executed", "result": res}
+
+
+@router.post("/work/python-runs/{run_id}/reject")
+def reject_local_python_run(
+    run_id: str,
+    session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Reject a pending local Python script so it cannot be executed."""
+    if runtime.mode != "local":
+        raise HTTPException(
+            status_code=403,
+            detail="Python execution is disabled on the hosted service for security.",
+        )
+    fstore = getattr(runtime, "generated_files", None)
+    if not fstore:
+        raise HTTPException(status_code=503, detail="Code execution sandbox is unavailable.")
+    try:
+        out = fstore.reject_pending_run(session.workspace_id, run_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    return {"ok": True, **out}

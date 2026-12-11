@@ -11,6 +11,7 @@ const { chromium } = require('playwright'); const path = require('path'); const 
   const response = await page.goto(`chrome-extension://${id}/popup.html`);
   check('popup opens from the real extension', response && response.status() === 200, response && response.status());
   check('unpaired browser sees the pairing form only', await page.isVisible('#pair') && !(await page.isVisible('#capture')));
+  if (!(await page.isVisible('#server'))) await page.click('#manual-pair > summary');
   await page.fill('#server', 'http://example.com'); await page.fill('#token', 'sr_live_x'); await page.click('#pair-form button');
   await page.waitForTimeout(300);
   check('plain http to a remote server is refused', /https/.test(await page.innerText('#error')), await page.innerText('#error'));

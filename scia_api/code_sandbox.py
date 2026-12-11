@@ -13,6 +13,9 @@ locked-down temporary directory with:
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
 import mimetypes
 import os
 import re
@@ -181,6 +184,21 @@ class GeneratedFileStore:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_ws_gen_files_ws ON workspace_generated_files(workspace_id, created_at DESC)"
             )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS workspace_pending_python_runs(
+                    id TEXT PRIMARY KEY,
+                    workspace_id TEXT NOT NULL,
+                    session_id TEXT,
+                    code TEXT NOT NULL,
+                    code_sha256 TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    staged_inputs_json TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending_approval',
+                    result_json TEXT,
+                    created_at TEXT NOT NULL,
+                    resolved_at TEXT
+                )"""
+            )
 
     def save_file(
         self,
@@ -246,6 +264,126 @@ class GeneratedFileStore:
         if not target.is_file():
             return None
         return meta, target
+
+    def create_pending_run(
+        self,
+        workspace_id: str,
+        *,
+        session_id: str | None,
+        code: str,
+        description: str = "",
+        staged_inputs: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        ws = str(workspace_id or "").strip()
+        raw_code = str(code or "")
+        if not raw_code.strip():
+            raise ValueError("No Python code provided.")
+        if len(raw_code) > MAX_CODE_CHARS:
+            raise ValueError(f"Python script exceeds {MAX_CODE_CHARS} characters.")
+        run_id = uuid.uuid4().hex
+        digest = hashlib.sha256(raw_code.encode("utf-8")).hexdigest()
+        desc = str(description or "Run Python script locally").strip()[:200]
+        now = _now()
+        with closing(self._connect()) as conn, conn:
+            conn.execute(
+                """INSERT INTO workspace_pending_python_runs(
+                    id, workspace_id, session_id, code, code_sha256, description,
+                    staged_inputs_json, status, result_json, created_at, resolved_at
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, 'pending_approval', NULL, ?, NULL)""",
+                (run_id, ws, session_id, raw_code, digest, desc, json.dumps(staged_inputs or []), now),
+            )
+        return {
+            "run_id": run_id,
+            "session_id": session_id,
+            "code": raw_code,
+            "code_sha256": digest,
+            "description": desc,
+            "status": "pending_approval",
+            "created_at": now,
+        }
+
+    def get_pending_run(self, workspace_id: str, run_id: str) -> dict[str, Any] | None:
+        ws = str(workspace_id or "").strip()
+        rid = str(run_id or "").strip()
+        if not ws or not rid:
+            return None
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT * FROM workspace_pending_python_runs WHERE workspace_id = ? AND id = ?",
+                (ws, rid),
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "run_id": row["id"],
+            "workspace_id": row["workspace_id"],
+            "session_id": row["session_id"],
+            "code": row["code"],
+            "code_sha256": row["code_sha256"],
+            "description": row["description"],
+            "staged_inputs": json.loads(row["staged_inputs_json"] or "[]"),
+            "status": row["status"],
+            "result": json.loads(row["result_json"]) if row["result_json"] else None,
+            "created_at": row["created_at"],
+            "resolved_at": row["resolved_at"],
+        }
+
+    def claim_pending_run_for_execution(self, workspace_id: str, run_id: str, code_sha256: str) -> dict[str, Any]:
+        """Atomically verify hash and claim a single-use pending local Python run."""
+        ws = str(workspace_id or "").strip()
+        rid = str(run_id or "").strip()
+        supplied = str(code_sha256 or "").strip().lower()
+        with closing(self._connect()) as conn, conn:
+            row = conn.execute(
+                "SELECT * FROM workspace_pending_python_runs WHERE workspace_id = ? AND id = ?",
+                (ws, rid),
+            ).fetchone()
+            if not row:
+                raise KeyError("Pending Python run not found")
+            if row["status"] != "pending_approval":
+                raise RuntimeError(f"Python run is already {row['status']} and cannot be replayed")
+            if not hmac.compare_digest(str(row["code_sha256"]).lower(), supplied):
+                raise ValueError("code_sha256 mismatch: code must match the exact script shown for approval")
+            cur = conn.execute(
+                "UPDATE workspace_pending_python_runs SET status = 'executing', resolved_at = ? WHERE id = ? AND workspace_id = ? AND status = 'pending_approval'",
+                (_now(), rid, ws),
+            )
+            if cur.rowcount != 1:
+                raise RuntimeError("Python run was already claimed")
+        return {
+            "run_id": row["id"],
+            "session_id": row["session_id"],
+            "code": row["code"],
+            "code_sha256": row["code_sha256"],
+            "description": row["description"],
+            "staged_inputs": json.loads(row["staged_inputs_json"] or "[]"),
+        }
+
+    def finish_pending_run(self, workspace_id: str, run_id: str, *, status: str, result: dict[str, Any] | None = None) -> None:
+        with closing(self._connect()) as conn, conn:
+            conn.execute(
+                "UPDATE workspace_pending_python_runs SET status = ?, result_json = ?, resolved_at = ? WHERE id = ? AND workspace_id = ?",
+                (status, json.dumps(result) if result is not None else None, _now(), str(run_id), str(workspace_id)),
+            )
+
+    def reject_pending_run(self, workspace_id: str, run_id: str) -> dict[str, Any]:
+        ws = str(workspace_id or "").strip()
+        rid = str(run_id or "").strip()
+        with closing(self._connect()) as conn, conn:
+            row = conn.execute(
+                "SELECT * FROM workspace_pending_python_runs WHERE workspace_id = ? AND id = ?",
+                (ws, rid),
+            ).fetchone()
+            if not row:
+                raise KeyError("Pending Python run not found")
+            if row["status"] != "pending_approval":
+                raise RuntimeError(f"Python run is already {row['status']}")
+            now = _now()
+            conn.execute(
+                "UPDATE workspace_pending_python_runs SET status = 'rejected', resolved_at = ? WHERE id = ? AND workspace_id = ?",
+                (now, rid, ws),
+            )
+        return {"run_id": rid, "status": "rejected", "resolved_at": now}
 
 
 def run_python_sandbox(

@@ -244,6 +244,21 @@ interface MemoryNoteRecord {
   content: string;
 }
 
+interface PendingPythonRunRecord {
+  run_id: string;
+  code: string;
+  code_sha256: string;
+  description: string;
+  status: "pending_approval" | "executing" | "executed" | "rejected";
+  result?: {
+    ok?: boolean;
+    stdout?: string;
+    stderr?: string;
+    error?: string;
+    files_created?: GeneratedFileRecord[];
+  };
+}
+
 interface ThreadTurn {
   id: string;
   role: "user" | "assistant";
@@ -257,6 +272,7 @@ interface ThreadTurn {
   drafts?: ArtifactRecord[];
   proposals?: ProposalRecord[];
   files?: GeneratedFileRecord[];
+  pendingPythonRuns?: PendingPythonRunRecord[];
   memories?: MemoryNoteRecord[];
   usage?: {
     prompt_tokens: number;
@@ -2490,6 +2506,14 @@ export const AgentWorkspace: React.FC<{
             ...t,
             files: (t.files || []).some((x) => x.file_id === f.file_id) ? t.files : [...(t.files || []), f],
           }));
+        } else if (eventName === "python_approval_required" && payload.run) {
+          const r = payload.run as PendingPythonRunRecord;
+          patchAssistant((t) => ({
+            ...t,
+            pendingPythonRuns: (t.pendingPythonRuns || []).some((x) => x.run_id === r.run_id)
+              ? t.pendingPythonRuns
+              : [...(t.pendingPythonRuns || []), r],
+          }));
         } else if (eventName === "memory_saved" && payload.note) {
           const note = payload.note as MemoryNoteRecord;
           patchAssistant((t) => ({
@@ -2607,6 +2631,52 @@ export const AgentWorkspace: React.FC<{
       URL.revokeObjectURL(url);
     } catch (err) {
       setCanvasNotice((err as Error).message || "Could not download file.");
+    }
+  };
+
+  const resolvePythonRun = async (run: PendingPythonRunRecord, action: "approve" | "reject") => {
+    setTurns((prev) =>
+      prev.map((t) => ({
+        ...t,
+        pendingPythonRuns: (t.pendingPythonRuns || []).map((r) =>
+          r.run_id === run.run_id ? { ...r, status: action === "approve" ? "executing" : "rejected" } : r
+        ),
+      }))
+    );
+    try {
+      const endpoint =
+        action === "approve"
+          ? `/api/v2/work/python-runs/${encodeURIComponent(run.run_id)}/approve`
+          : `/api/v2/work/python-runs/${encodeURIComponent(run.run_id)}/reject`;
+      const resp = await apiJson<{ status: "executed" | "rejected"; result?: PendingPythonRunRecord["result"] }>(
+        endpoint,
+        {
+          method: "POST",
+          body: action === "approve" ? JSON.stringify({ code_sha256: run.code_sha256 }) : "{}",
+        }
+      );
+      const newFiles = resp.result?.files_created || [];
+      setTurns((prev) =>
+        prev.map((t) => ({
+          ...t,
+          pendingPythonRuns: (t.pendingPythonRuns || []).map((r) =>
+            r.run_id === run.run_id ? { ...r, status: resp.status, result: resp.result } : r
+          ),
+          files: newFiles.length
+            ? [...(t.files || []), ...newFiles.filter((nf) => !(t.files || []).some((ef) => ef.file_id === nf.file_id))]
+            : t.files,
+        }))
+      );
+    } catch (err) {
+      const msg = (err as Error).message || "Could not complete local Python action.";
+      setTurns((prev) =>
+        prev.map((t) => ({
+          ...t,
+          pendingPythonRuns: (t.pendingPythonRuns || []).map((r) =>
+            r.run_id === run.run_id ? { ...r, status: "pending_approval", result: { ok: false, error: msg } } : r
+          ),
+        }))
+      );
     }
   };
 
@@ -5007,6 +5077,71 @@ export const AgentWorkspace: React.FC<{
                                   Open in canvas
                                 </button>
                               </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {turn.pendingPythonRuns && turn.pendingPythonRuns.length > 0 && (
+                        <div className="aw-card-row">
+                          {turn.pendingPythonRuns.map((run) => (
+                            <div key={run.run_id} className="aw-deliverable-card" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
+                              <div className="aw-deliverable-meta">
+                                <span className="aw-deliverable-kicker">
+                                  Local Python Approval Required · {run.status.replace("_", " ")}
+                                </span>
+                                <span className="aw-deliverable-title">
+                                  {run.description || "Review Python script before running on this computer"}
+                                </span>
+                              </div>
+                              <pre
+                                style={{
+                                  margin: 0,
+                                  padding: "10px 12px",
+                                  borderRadius: 8,
+                                  background: "var(--bg-surface, #f4f5f9)",
+                                  border: "1px solid var(--border, #e4e6ef)",
+                                  fontSize: 12,
+                                  lineHeight: 1.45,
+                                  overflowX: "auto",
+                                  maxHeight: 260,
+                                }}
+                              >
+                                <code>{run.code}</code>
+                              </pre>
+                              {run.result && (run.result.stdout || run.result.stderr || run.result.error) && (
+                                <pre
+                                  style={{
+                                    margin: 0,
+                                    padding: "8px 10px",
+                                    borderRadius: 6,
+                                    background: "var(--bg-raised, #eceef5)",
+                                    fontSize: 11.5,
+                                    overflowX: "auto",
+                                    maxHeight: 180,
+                                  }}
+                                >
+                                  {[run.result.stdout, run.result.stderr, run.result.error].filter(Boolean).join("\n")}
+                                </pre>
+                              )}
+                              {run.status === "pending_approval" && (
+                                <div className="aw-deliverable-actions">
+                                  <button
+                                    type="button"
+                                    className="aw-btn-primary"
+                                    onClick={() => void resolvePythonRun(run, "approve")}
+                                  >
+                                    Approve &amp; Run Locally
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="aw-btn-ghost"
+                                    onClick={() => void resolvePythonRun(run, "reject")}
+                                  >
+                                    Reject
+                                  </button>
+                                </div>
+                              )}
                             </div>
                           ))}
                         </div>
