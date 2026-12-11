@@ -2639,7 +2639,7 @@ body {
       </select>
       <button class="btn btn-ghost" id="clean-titles-btn" onclick="cleanArchiveTitles()" title="Replace boilerplate or clipped filenames with clean readable titles">Clean titles</button>
       <button class="btn btn-primary" id="ai-deep-map-btn" onclick="runAiDeepMap()" title="Use your configured AI model to extract real architectural ideas, design decisions, and system concepts (bounded batch of 5 conversations)">✦ AI Deep Map</button>
-      <button class="btn btn-ghost" id="map-entire-archive-btn" onclick="mapEntireArchive()" title="Fast deterministic keyword/phrase scan across all conversations (free, no AI cost)">Quick phrase scan</button>
+      <button class="btn btn-ghost" id="map-entire-archive-btn" onclick="mapEntireArchive()" title="Fast deterministic keyword/phrase scan across all conversations (free, no AI cost)">Scan all threads (free)</button>
       <button class="btn btn-ghost" onclick="downloadReadableLibrary('zip')" title="Download an offline, searchable HTML &amp; Markdown copy of your conversations">Download readable (.zip)</button>
       <button class="btn btn-primary" onclick="switchDashTab('intake')">＋ Add history</button>
       <span id="archive-map-count" style="font-size:12px;color:var(--text-muted)"></span>
@@ -3625,7 +3625,7 @@ async function mapEntireArchive() {
     showToast(error.message || 'Archive mapping failed.');
     await loadArchiveAnalysisOverview();
   } finally {
-    if (button) { button.disabled = false; button.textContent = 'Quick phrase scan'; }
+    if (button) { button.disabled = false; button.textContent = 'Scan all threads (free)'; }
   }
 }
 
