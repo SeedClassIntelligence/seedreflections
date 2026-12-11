@@ -9,7 +9,7 @@ conversation files incrementally via SHA-256 hashing.
 """
 from __future__ import annotations
 
-import argparse, base64, ctypes, hashlib, json, os, platform, shutil, socket, sqlite3, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, zipfile
+import argparse, base64, ctypes, hashlib, json, os, platform, secrets, shutil, socket, sqlite3, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, zipfile
 from contextlib import contextmanager
 from ctypes import wintypes
 from datetime import datetime, timezone
@@ -242,6 +242,41 @@ def _load_saved_token(config):
     return token
 
 
+def _installation_id_path():
+    return _config_path().parent / "installation_id"
+
+
+def _load_or_create_installation_id():
+    """Return a persistent random ID unique to this local SeedBridge installation."""
+    path = _installation_id_path()
+    try:
+        if path.is_file():
+            existing = path.read_text(encoding="utf-8").strip()
+            if existing.startswith("sbinst_") and 16 <= len(existing) <= 80:
+                return existing
+    except OSError:
+        pass
+    # Also check legacy config.json if it already recorded an installation_id
+    try:
+        cfg = load_config(False)
+        existing = str(cfg.get("installation_id") or "").strip()
+        if existing.startswith("sbinst_") and 16 <= len(existing) <= 80:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(existing, encoding="utf-8")
+            return existing
+    except Exception:
+        pass
+    new_id = "sbinst_" + secrets.token_hex(16)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(new_id, encoding="utf-8")
+    if os.name != "nt":
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    return new_id
+
+
 def claim_pair_code(server, code, name=None):
     """Exchange a short-lived single-use srpair_ code for a revocable device token (never shown to users)."""
     new_server = _validate_server_url(server)
@@ -250,11 +285,17 @@ def claim_pair_code(server, code, name=None):
         raise ValueError("A valid short-lived SeedBridge pairing code is required")
     device_name = (name or socket.gethostname() or "My Computer").strip()[:80]
     plat_os = f"{platform.system()} {platform.release()}".strip()[:40]
+    installation_id = _load_or_create_installation_id()
     status_code, result = _request(
         new_server,
         "/api/v2/seedbridge/device/claim",
         "",
-        {"code": clean_code, "name": device_name, "platform_os": plat_os},
+        {
+            "code": clean_code,
+            "name": device_name,
+            "platform_os": plat_os,
+            "installation_id": installation_id,
+        },
     )
     if status_code not in {200, 201} or not result.get("token"):
         raise RuntimeError(result.get("detail") or result.get("error") or f"Pairing failed ({status_code})")
@@ -273,6 +314,7 @@ def claim_pair_code(server, code, name=None):
         "auth_mode": "device",
         "device_id": result["device_id"],
         "device_name": device_name,
+        "installation_id": installation_id,
         "paired_at": _now(),
     })
     _atomic_json(_config_path(), current)

@@ -61,6 +61,7 @@ class ClaimBody(BaseModel):
     code: str = Field(..., min_length=10, max_length=120)
     name: str = Field(default="My Computer", min_length=1, max_length=80)
     platform_os: str = Field(default="", max_length=40)
+    installation_id: str = Field(default="", max_length=80)
 
 
 class DeviceReportBody(BaseModel):
@@ -137,12 +138,14 @@ def claim_seedbridge_device(
         owner_id=claimed["owner_id"],
         name=body.name.strip(),
         platform_os=body.platform_os.strip(),
+        installation_id=body.installation_id.strip(),
     )
     for old_id in device.pop("superseded_device_ids", []) or []:
-        try:
-            companion_pairing.revoke(old_id, claimed["workspace_id"])
-        except Exception:
-            pass
+        companion_pairing.revoke(
+            claimed["workspace_id"],
+            claimed["owner_id"],
+            old_id,
+        )
     return {
         "device_id": claimed["device_id"],
         "token": claimed["token"],

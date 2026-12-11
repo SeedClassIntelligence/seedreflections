@@ -78,6 +78,8 @@ class SeedBridgeDeviceStore:
             cols = {r[1] for r in db.execute("PRAGMA table_info(seedbridge_devices)").fetchall()}
             if "custom_folders_json" not in cols:
                 db.execute("ALTER TABLE seedbridge_devices ADD COLUMN custom_folders_json TEXT NOT NULL DEFAULT '[]'")
+            if "installation_id" not in cols:
+                db.execute("ALTER TABLE seedbridge_devices ADD COLUMN installation_id TEXT NOT NULL DEFAULT ''")
 
     def _row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
         now = _now()
@@ -88,6 +90,7 @@ class SeedBridgeDeviceStore:
             "owner_id": row["owner_id"],
             "name": row["name"],
             "platform_os": row["platform_os"] or "",
+            "installation_id": (row["installation_id"] if "installation_id" in row.keys() else "") or "",
             "state": "paused" if row["paused"] else (row["state"] or "idle"),
             "paused": bool(row["paused"]),
             "online": (now - last_seen) <= ONLINE_WINDOW_SECONDS and row["revoked_at"] is None,
@@ -113,26 +116,30 @@ class SeedBridgeDeviceStore:
         owner_id: str,
         name: str,
         platform_os: str = "",
+        installation_id: str = "",
     ) -> dict[str, Any]:
         now = _now()
         clean_name = name[:80].strip() or "My Computer"
         clean_os = platform_os[:40].strip()
+        clean_inst = str(installation_id or "").strip()[:80]
         superseded_ids: list[str] = []
         inherited_auth = "[]"
         inherited_folders = "[]"
         with closing(self._connect()) as db, db:
-            # If this exact computer is re-pairing (e.g. reinstall/upgrade), inherit its prior
-            # authorized sources & custom folders and retire the superseded duplicate row(s) so
-            # the user never sees two stacked cards for the same machine.
-            prior_rows = db.execute(
-                """
-                SELECT * FROM seedbridge_devices
-                WHERE workspace_id = ? AND owner_id = ? AND revoked_at IS NULL
-                  AND LOWER(TRIM(name)) = LOWER(TRIM(?)) AND device_id != ?
-                ORDER BY last_seen_at DESC
-                """,
-                (workspace_id, owner_id, clean_name, device_id),
-            ).fetchall()
+            # ONLY supersede/inherit when a persistent installation_id explicitly matches a prior
+            # active device for the same workspace & owner. Never match by computer name alone:
+            # two unrelated machines sharing a hostname must stay separate and require fresh consent.
+            prior_rows = []
+            if len(clean_inst) >= 16:
+                prior_rows = db.execute(
+                    """
+                    SELECT * FROM seedbridge_devices
+                    WHERE workspace_id = ? AND owner_id = ? AND revoked_at IS NULL
+                      AND installation_id = ? AND device_id != ?
+                    ORDER BY last_seen_at DESC
+                    """,
+                    (workspace_id, owner_id, clean_inst, device_id),
+                ).fetchall()
             merged_auth: list[str] = []
             merged_folders: list[dict[str, Any]] = []
             seen_folder_paths: set[str] = set()
@@ -155,18 +162,19 @@ class SeedBridgeDeviceStore:
             db.execute(
                 """
                 INSERT INTO seedbridge_devices (
-                    device_id, workspace_id, owner_id, name, platform_os, state,
+                    device_id, workspace_id, owner_id, name, platform_os, installation_id, state,
                     paused, authorized_providers_json, custom_folders_json, discovered_json, progress_json,
                     errors_json, total_delivered, created_at, last_seen_at,
                     sync_requested_at, rescan_requested_at, revoked_at
-                ) VALUES (?, ?, ?, ?, ?, 'scanning', 0, ?, ?, '[]', '{}', '[]', 0, ?, ?, 0, ?, NULL)
+                ) VALUES (?, ?, ?, ?, ?, ?, 'scanning', 0, ?, ?, '[]', '{}', '[]', 0, ?, ?, 0, ?, NULL)
                 ON CONFLICT(device_id) DO UPDATE SET
                     name = excluded.name,
                     platform_os = excluded.platform_os,
+                    installation_id = excluded.installation_id,
                     last_seen_at = excluded.last_seen_at,
                     revoked_at = NULL
                 """,
-                (device_id, workspace_id, owner_id, clean_name, clean_os, inherited_auth, inherited_folders, now, now, now),
+                (device_id, workspace_id, owner_id, clean_name, clean_os, clean_inst, inherited_auth, inherited_folders, now, now, now),
             )
             if superseded_ids:
                 placeholders = ",".join("?" for _ in superseded_ids)
@@ -197,26 +205,7 @@ class SeedBridgeDeviceStore:
                 """,
                 (workspace_id, owner_id),
             ).fetchall()
-        devices = [self._row_to_dict(r) for r in rows]
-        # Collapse any legacy duplicate registrations for the same physical computer (same name)
-        # into one card, preferring online + configured (authorized providers / folders) + newest seen.
-        by_name: dict[str, dict[str, Any]] = {}
-        for dev in devices:
-            key = str(dev.get("name") or dev.get("device_id") or "").strip().lower()
-            prev = by_name.get(key)
-            if prev is None:
-                by_name[key] = dev
-                continue
-            def _score(d: dict[str, Any]) -> tuple[int, int, int, int]:
-                return (
-                    1 if d.get("online") else 0,
-                    1 if (d.get("authorized_providers") or d.get("custom_folders")) else 0,
-                    int(d.get("last_sync_at") or 0),
-                    int(d.get("last_seen_at") or 0),
-                )
-            if _score(dev) > _score(prev):
-                by_name[key] = dev
-        return list(by_name.values())
+        return [self._row_to_dict(r) for r in rows]
 
     def set_authorized_providers(
         self,

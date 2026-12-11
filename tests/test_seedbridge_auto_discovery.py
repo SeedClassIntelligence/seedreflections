@@ -485,30 +485,81 @@ class SeedBridgeAutoDiscoveryTests(unittest.TestCase):
                 self.assertTrue(info["has_boot"])
                 self.assertIn("install", info["argv"])
 
-    def test_re_pairing_same_computer_deduplicates_devices_and_preserves_authorizations(self):
+    def test_re_pairing_requires_matching_installation_id_and_revokes_old_token(self):
+        import companion_pairing
+
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = Path(tmp) / "data"
             data_dir.mkdir(parents=True, exist_ok=True)
             app = create_app(mode="local", data_dir=data_dir)
             client = TestClient(app)
 
-            # Pair DESKTOP-TEST first time and authorize providers
+            # 1. Pair Installation A ("DESKTOP-TEST", installation_id="sbinst_aaaa1111aaaa1111") and authorize providers
             p1 = client.post("/api/v2/seedbridge/pair/start").json()
-            c1 = client.post("/api/v2/seedbridge/device/claim", json={"code": p1["code"], "name": "DESKTOP-TEST", "platform_os": "Windows"}).json()
-            dev1 = c1["device_id"]
-            auth = client.post(f"/api/v2/seedbridge/devices/{dev1}/authorize", json={"providers": ["codex", "exports"]})
+            c1 = client.post(
+                "/api/v2/seedbridge/device/claim",
+                json={"code": p1["code"], "name": "DESKTOP-TEST", "platform_os": "Windows", "installation_id": "sbinst_aaaa1111aaaa1111"},
+            ).json()
+            dev_a, tok_a = c1["device_id"], c1["token"]
+            auth = client.post(f"/api/v2/seedbridge/devices/{dev_a}/authorize", json={"providers": ["codex", "exports"]})
             self.assertEqual(auth.status_code, 200)
 
-            # Re-pair the exact same computer -> must supersede dev1, inherit authorized_providers, and list ONLY 1 card!
+            # 2. Unrelated Device B with the EXACT SAME computer name but DIFFERENT installation_id:
+            #    MUST NOT inherit authorized_providers, MUST NOT revoke dev_a, and BOTH must remain listed!
             p2 = client.post("/api/v2/seedbridge/pair/start").json()
-            c2 = client.post("/api/v2/seedbridge/device/claim", json={"code": p2["code"], "name": "DESKTOP-TEST", "platform_os": "Windows"}).json()
-            dev2 = c2["device_id"]
-            self.assertNotEqual(dev1, dev2)
+            c2 = client.post(
+                "/api/v2/seedbridge/device/claim",
+                json={"code": p2["code"], "name": "DESKTOP-TEST", "platform_os": "Windows", "installation_id": "sbinst_bbbb2222bbbb2222"},
+            ).json()
+            dev_b, tok_b = c2["device_id"], c2["token"]
+            self.assertEqual(c2["device"]["authorized_providers"], [])
+            # Device A's token MUST still work!
+            rep_a_before = client.post("/api/v2/seedbridge/device/report", json={"state": "idle"}, headers={"Authorization": f"Bearer {tok_a}"})
+            self.assertEqual(rep_a_before.status_code, 200)
 
-            listed = client.get("/api/v2/seedbridge/devices").json()["devices"]
-            self.assertEqual(len(listed), 1)
-            self.assertEqual(listed[0]["device_id"], dev2)
-            self.assertEqual(sorted(listed[0]["authorized_providers"]), ["codex", "exports"])
+            # 3. Unrelated Device C with the SAME computer name and NO installation_id:
+            #    MUST also require fresh authorization (authorized_providers == []) and leave A & B untouched!
+            p3 = client.post("/api/v2/seedbridge/pair/start").json()
+            c3 = client.post(
+                "/api/v2/seedbridge/device/claim",
+                json={"code": p3["code"], "name": "DESKTOP-TEST", "platform_os": "Windows"},
+            ).json()
+            dev_c = c3["device_id"]
+            self.assertEqual(c3["device"]["authorized_providers"], [])
+            listed_before = client.get("/api/v2/seedbridge/devices").json()["devices"]
+            self.assertEqual({d["device_id"] for d in listed_before}, {dev_a, dev_b, dev_c})
+
+            # 4. Genuine re-pair of Installation A (same installation_id="sbinst_aaaa1111aaaa1111"):
+            #    MUST inherit ["codex", "exports"], supersede dev_a, AND actually revoke tok_a!
+            p4 = client.post("/api/v2/seedbridge/pair/start").json()
+            c4 = client.post(
+                "/api/v2/seedbridge/device/claim",
+                json={"code": p4["code"], "name": "DESKTOP-TEST", "platform_os": "Windows", "installation_id": "sbinst_aaaa1111aaaa1111"},
+            ).json()
+            dev_a2, tok_a2 = c4["device_id"], c4["token"]
+            self.assertNotEqual(dev_a, dev_a2)
+            self.assertEqual(sorted(c4["device"]["authorized_providers"]), ["codex", "exports"])
+
+            # Old token tok_a MUST be genuinely revoked (verified both via companion_pairing.verify AND live HTTP 401)!
+            self.assertIsNone(companion_pairing.verify(tok_a))
+            rep_a_after = client.post("/api/v2/seedbridge/device/report", json={"state": "idle"}, headers={"Authorization": f"Bearer {tok_a}"})
+            self.assertEqual(rep_a_after.status_code, 401)
+            # New token tok_a2 and unrelated Device B token tok_b MUST still work!
+            rep_a2 = client.post("/api/v2/seedbridge/device/report", json={"state": "idle"}, headers={"Authorization": f"Bearer {tok_a2}"})
+            self.assertEqual(rep_a2.status_code, 200)
+            rep_b = client.post("/api/v2/seedbridge/device/report", json={"state": "idle"}, headers={"Authorization": f"Bearer {tok_b}"})
+            self.assertEqual(rep_b.status_code, 200)
+
+            listed_after = client.get("/api/v2/seedbridge/devices").json()["devices"]
+            self.assertEqual({d["device_id"] for d in listed_after}, {dev_a2, dev_b, dev_c})
+
+            # 5. Client installation_id persists stably across calls on the same local machine
+            cfg_dir = Path(tmp) / "sb_home"
+            with patch.object(seedbridge_client, "_config_path", return_value=cfg_dir / "config.json"):
+                id1 = seedbridge_client._load_or_create_installation_id()
+                id2 = seedbridge_client._load_or_create_installation_id()
+                self.assertTrue(id1.startswith("sbinst_"))
+                self.assertEqual(id1, id2)
 
             # Verify exports label explicitly names ChatGPT
             self.assertIn("ChatGPT", source_formats.provider_catalog()["exports"]["name"])
