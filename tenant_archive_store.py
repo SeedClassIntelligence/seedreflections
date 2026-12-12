@@ -81,27 +81,37 @@ def initialize():
             db.execute("ALTER TABLE tenant_candidates ADD COLUMN source_quote TEXT")
 
 
+_SECONDARY_CAPTURE_PREFIXES = ("ext-", "pdf-", "md-")
+
+
 def _cleanup_superseded_clipper_stub(db, workspace_id, item_platform, source_id, new_msg_count):
-    """Remove a smaller browser-clipper stub (`ext-<platform>-<id>`) once a fuller export of the same thread arrives."""
-    if not source_id or str(source_id).startswith("ext-"):
+    """Remove smaller secondary captures (`ext-`/`pdf-`/`md-<platform>-<id>`) once a fuller canonical export arrives."""
+    sid_str = str(source_id or "")
+    if not sid_str or any(sid_str.startswith(p) for p in _SECONDARY_CAPTURE_PREFIXES):
         return
-    stub_source_id = f"ext-{item_platform}-{source_id}"
-    stub = db.execute(
-        "SELECT id, message_count FROM tenant_conversations WHERE workspace_id=? AND platform=? AND source_id=?",
-        (workspace_id, item_platform, stub_source_id),
-    ).fetchone()
-    if stub and int(stub["message_count"] or 0) <= int(new_msg_count or 0):
-        db.execute("DELETE FROM tenant_messages WHERE workspace_id=? AND conversation_id=?", (workspace_id, stub["id"]))
-        db.execute("DELETE FROM tenant_candidates WHERE workspace_id=? AND conversation_id=?", (workspace_id, stub["id"]))
-        db.execute("DELETE FROM tenant_conversations WHERE id=? AND workspace_id=?", (stub["id"], workspace_id))
+    for kind_prefix in _SECONDARY_CAPTURE_PREFIXES:
+        stub_source_id = f"{kind_prefix}{item_platform}-{sid_str}"
+        stub = db.execute(
+            "SELECT id, message_count FROM tenant_conversations WHERE workspace_id=? AND platform=? AND source_id=?",
+            (workspace_id, item_platform, stub_source_id),
+        ).fetchone()
+        if stub and int(stub["message_count"] or 0) <= int(new_msg_count or 0):
+            db.execute("DELETE FROM tenant_messages WHERE workspace_id=? AND conversation_id=?", (workspace_id, stub["id"]))
+            db.execute("DELETE FROM tenant_candidates WHERE workspace_id=? AND conversation_id=?", (workspace_id, stub["id"]))
+            db.execute("DELETE FROM tenant_conversations WHERE id=? AND workspace_id=?", (stub["id"], workspace_id))
 
 
 def _existing_fuller_canonical_for_clip(db, workspace_id, item_platform, source_id, clip_msg_count):
-    """If a browser clip (`ext-<platform>-<id>`) has <= messages than an already-imported full export, return the canonical row."""
-    prefix = f"ext-{item_platform}-"
-    if not source_id or not str(source_id).startswith(prefix):
+    """If a secondary capture (`ext-`/`pdf-`/`md-<platform>-<id>`) has <= messages than an already-imported canonical export, return the canonical row."""
+    sid_str = str(source_id or "")
+    if not sid_str:
         return None
-    canonical_source_id = str(source_id)[len(prefix):]
+    canonical_source_id = ""
+    for kind_prefix in _SECONDARY_CAPTURE_PREFIXES:
+        full_prefix = f"{kind_prefix}{item_platform}-"
+        if sid_str.startswith(full_prefix):
+            canonical_source_id = sid_str[len(full_prefix):]
+            break
     if not canonical_source_id:
         return None
     canon = db.execute(
@@ -733,22 +743,24 @@ def deduplicate_exact_duplicates(workspace_id, *, dry_run=True):
         ).fetchall()
         by_plat_src = {(r["platform"], r["source_id"]): r for r in rows}
 
-        # 1) Superseded browser-clipper stubs
+        # 1) Superseded secondary captures (ext-/pdf-/md-<platform>-<id>) covered by a fuller canonical export
         for r in rows:
             sid = str(r["source_id"] or "")
             plat = str(r["platform"] or "")
-            prefix = f"ext-{plat}-"
-            if sid.startswith(prefix):
-                canon = by_plat_src.get((plat, sid[len(prefix):]))
-                if canon and int(canon["message_count"] or 0) >= int(r["message_count"] or 0):
-                    remove_ids.append(r["id"])
-                    details.append({
-                        "id": r["id"],
-                        "title": r["title"],
-                        "platform": plat,
-                        "reason": "superseded_clipper_stub",
-                        "kept_id": canon["id"],
-                    })
+            for kind_prefix in _SECONDARY_CAPTURE_PREFIXES:
+                prefix = f"{kind_prefix}{plat}-"
+                if sid.startswith(prefix):
+                    canon = by_plat_src.get((plat, sid[len(prefix):]))
+                    if canon and int(canon["message_count"] or 0) >= int(r["message_count"] or 0):
+                        remove_ids.append(r["id"])
+                        details.append({
+                            "id": r["id"],
+                            "title": r["title"],
+                            "platform": plat,
+                            "reason": f"superseded_{kind_prefix.rstrip('-')}_capture",
+                            "kept_id": canon["id"],
+                        })
+                    break
 
         # 2) Exact duplicate uploaded documents (identical normalized text hash + title)
         doc_groups = {}

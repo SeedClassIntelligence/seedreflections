@@ -1073,7 +1073,7 @@ const partialDoc = {
             tenant_archive_store.import_document_path(ws, pdf_path, "Core_Body.pdf")
             self.assertEqual(tenant_archive_store.count_conversations(ws), 1)
 
-            # 2) Partial browser clip followed by fuller ChatGPT export MUST supersede the ext- stub (not leave 2 copies)
+            # 2) Partial browser clip + printed PDF + clipper MD followed by fuller ChatGPT export MUST supersede all three stubs
             cid_raw = "67153f4c-2d78-8012-b2c1-97def3e45e22"
             clip_payload = json.dumps({
                 "conversations": [{
@@ -1083,8 +1083,26 @@ const partialDoc = {
                     "messages": [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello"}],
                 }]
             })
+            pdf_stub_payload = json.dumps({
+                "conversations": [{
+                    "id": f"pdf-chatgpt-{cid_raw}",
+                    "title": "Core Body Functions Business Ideas",
+                    "source_platform": "chatgpt",
+                    "messages": [{"role": "user", "content": "Turn 0"}, {"role": "assistant", "content": "Turn 1"}, {"role": "user", "content": "Turn 2"}],
+                }]
+            })
+            md_stub_payload = json.dumps({
+                "conversations": [{
+                    "id": f"md-chatgpt-{cid_raw}",
+                    "title": "Core Body Functions Business Ideas",
+                    "source_platform": "chatgpt",
+                    "messages": [{"role": "user", "content": "Turn 0"}, {"role": "assistant", "content": "Turn 1"}],
+                }]
+            })
             tenant_archive_store.import_json(ws, clip_payload, "clip.json")
-            self.assertEqual(tenant_archive_store.count_conversations(ws), 2)  # PDF + clip
+            tenant_archive_store.import_json(ws, pdf_stub_payload, "pdf_stub.json")
+            tenant_archive_store.import_json(ws, md_stub_payload, "md_stub.json")
+            self.assertEqual(tenant_archive_store.count_conversations(ws), 4)  # PDF + 3 stubs
 
             full_payload = json.dumps({
                 "conversations": [{
@@ -1095,10 +1113,12 @@ const partialDoc = {
                 }]
             })
             tenant_archive_store.import_json(ws, full_payload, "conversations-002.json")
-            self.assertEqual(tenant_archive_store.count_conversations(ws), 2)  # PDF + full export (clip stub removed!)
+            self.assertEqual(tenant_archive_store.count_conversations(ws), 2)  # PDF + full export (all 3 stubs removed!)
 
-            # 3) Re-sending a smaller browser clip after the full export MUST NOT re-create the stub
+            # 3) Re-sending smaller ext-/pdf-/md- captures after the full export MUST NOT re-create duplicates
             tenant_archive_store.import_json(ws, clip_payload, "clip2.json")
+            tenant_archive_store.import_json(ws, pdf_stub_payload, "pdf_stub2.json")
+            tenant_archive_store.import_json(ws, md_stub_payload, "md_stub2.json")
             self.assertEqual(tenant_archive_store.count_conversations(ws), 2)
 
             # 4) Re-importing a fresh ChatGPT export with 30 messages MUST update in place (still 2 total, 30 messages)
