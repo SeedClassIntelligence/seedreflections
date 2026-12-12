@@ -572,3 +572,18 @@ def poll_clipper_pair(body: ClipperPairPollBody):
     if result["status"] in {"invalid", "expired"}:
         raise HTTPException(status_code=410 if result["status"] == "expired" else 400, detail="Pairing session is invalid or expired.")
     return result
+
+
+class DeduplicateBody(BaseModel):
+    dry_run: bool = True
+
+
+@router.post("/archive/deduplicate")
+def deduplicate_archive(
+    body: DeduplicateBody,
+    session: SessionContext = Depends(require_editor),
+):
+    """Preview (dry_run=true) or remove exact duplicate uploaded documents and superseded clipper stubs."""
+    if session.workspace_id == "local":
+        return {"dry_run": body.dry_run, "duplicate_count": 0, "removed_count": 0, "items": []}
+    return tenant_archive_store.deduplicate_exact_duplicates(session.workspace_id, dry_run=body.dry_run)

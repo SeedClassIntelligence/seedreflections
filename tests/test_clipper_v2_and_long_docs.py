@@ -1055,6 +1055,88 @@ const partialDoc = {
             archive_store.DB_PATH = old_db
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_pdf_and_chatgpt_reimport_deduplication_and_clipper_stub_cleanup(self):
+        import tenant_archive_store
+
+        tmp = Path(tempfile.mkdtemp(prefix="sr-dedupe-"))
+        old_db = tenant_archive_store.DB_PATH
+        try:
+            tenant_archive_store.DB_PATH = tmp / "tenant.db"
+            tenant_archive_store.initialize()
+            ws = "ws-dedupe"
+
+            # 1) Uploading the exact same PDF twice MUST result in 1 conversation (deterministic doc-<sha256> ID)
+            pdf_bytes = _make_text_pdf_bytes(["Volume I\nExecutive Identity content."])
+            pdf_path = tmp / "Core_Body.pdf"
+            pdf_path.write_bytes(pdf_bytes)
+            tenant_archive_store.import_document_path(ws, pdf_path, "Core_Body.pdf")
+            tenant_archive_store.import_document_path(ws, pdf_path, "Core_Body.pdf")
+            self.assertEqual(tenant_archive_store.count_conversations(ws), 1)
+
+            # 2) Partial browser clip followed by fuller ChatGPT export MUST supersede the ext- stub (not leave 2 copies)
+            cid_raw = "67153f4c-2d78-8012-b2c1-97def3e45e22"
+            clip_payload = json.dumps({
+                "conversations": [{
+                    "id": f"ext-chatgpt-{cid_raw}",
+                    "title": "Core Body Functions Business Ideas",
+                    "source_platform": "chatgpt",
+                    "messages": [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello"}],
+                }]
+            })
+            tenant_archive_store.import_json(ws, clip_payload, "clip.json")
+            self.assertEqual(tenant_archive_store.count_conversations(ws), 2)  # PDF + clip
+
+            full_payload = json.dumps({
+                "conversations": [{
+                    "id": cid_raw,
+                    "title": "Core Body Functions Business Ideas",
+                    "source_platform": "chatgpt",
+                    "messages": [{"role": "user" if i % 2 == 0 else "assistant", "content": f"Turn {i}"} for i in range(20)],
+                }]
+            })
+            tenant_archive_store.import_json(ws, full_payload, "conversations-002.json")
+            self.assertEqual(tenant_archive_store.count_conversations(ws), 2)  # PDF + full export (clip stub removed!)
+
+            # 3) Re-sending a smaller browser clip after the full export MUST NOT re-create the stub
+            tenant_archive_store.import_json(ws, clip_payload, "clip2.json")
+            self.assertEqual(tenant_archive_store.count_conversations(ws), 2)
+
+            # 4) Re-importing a fresh ChatGPT export with 30 messages MUST update in place (still 2 total, 30 messages)
+            newer_payload = json.dumps({
+                "conversations": [{
+                    "id": cid_raw,
+                    "title": "Core Body Functions Business Ideas",
+                    "source_platform": "chatgpt",
+                    "messages": [{"role": "user" if i % 2 == 0 else "assistant", "content": f"Turn {i}"} for i in range(30)],
+                }]
+            })
+            res_newer = tenant_archive_store.import_json(ws, newer_payload, "conversations-new.json")
+            self.assertEqual(res_newer["message_count"], 30)
+            self.assertEqual(tenant_archive_store.count_conversations(ws), 2)
+
+            # 5) Legacy exact-duplicate PDF rows + distinct same-title Codex sessions: deduplicate removes ONLY exact doc duplicates
+            legacy_doc_1 = json.dumps({"conversations": [{"id": "rand-old-1", "title": "Old PDF", "messages": [{"role": "user", "content": "Same body"}]}]})
+            legacy_doc_2 = json.dumps({"conversations": [{"id": "rand-old-2", "title": "Old PDF", "messages": [{"role": "user", "content": "Same body"}]}]})
+            codex_1 = json.dumps({"conversations": [{"id": "codex-sess-1", "title": "CAS Codex Agent", "source_platform": "codex", "messages": [{"role": "user", "content": "Task A"}]}]})
+            codex_2 = json.dumps({"conversations": [{"id": "codex-sess-2", "title": "CAS Codex Agent", "source_platform": "codex", "messages": [{"role": "user", "content": "Task B"}]}]})
+            tenant_archive_store.import_json(ws, legacy_doc_1, "old1.pdf")
+            tenant_archive_store.import_json(ws, legacy_doc_2, "old2.pdf")
+            tenant_archive_store.import_json(ws, codex_1, "codex1.json")
+            tenant_archive_store.import_json(ws, codex_2, "codex2.json")
+
+            preview = tenant_archive_store.deduplicate_exact_duplicates(ws, dry_run=True)
+            self.assertEqual(preview["duplicate_count"], 1)
+            self.assertEqual(preview["removed_count"], 0)
+
+            applied = tenant_archive_store.deduplicate_exact_duplicates(ws, dry_run=False)
+            self.assertEqual(applied["removed_count"], 1)
+            # Both distinct Codex sessions are preserved untouched
+            codex_rows = tenant_archive_store.list_conversations(ws, platform="codex")
+            self.assertEqual(len(codex_rows), 2)
+        finally:
+            tenant_archive_store.DB_PATH = old_db
+            shutil.rmtree(tmp, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()
