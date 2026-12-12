@@ -18,23 +18,52 @@
   }
 
   function buildPayload(captured) {
-    return {
-      conversation: {
-        id: stableId(captured), title: captured.title, source_platform: captured.platform, url: captured.url,
-        captured_at: new Date().toISOString(),
-        messages: captured.messages.map(function (m, i) { return { id: 'm' + (i + 1), role: m.role, content: m.text }; })
-      }
+    var conv = {
+      id: stableId(captured), title: captured.title, source_platform: captured.platform, url: captured.url,
+      captured_at: new Date().toISOString(),
+      messages: captured.messages.map(function (m, i) { return { id: 'm' + (i + 1), role: m.role, content: m.text }; })
     };
+    if (captured.captureMode || captured.coverageRatio != null || captured.completeCoverage != null) {
+      conv.capture_metadata = {
+        capture_mode: captured.captureMode || 'snapshot',
+        complete_coverage: captured.completeCoverage !== undefined ? !!captured.completeCoverage : null,
+        coverage_ratio: captured.coverageRatio != null ? captured.coverageRatio : null,
+        word_count: captured.wordCount != null ? captured.wordCount : null,
+        char_count: captured.charCount != null ? captured.charCount : null
+      };
+    }
+    return { conversation: conv };
   }
 
   async function post(server, token, path, body, fetchImpl) {
-    var response = await (fetchImpl || fetch)(normalizeServer(server) + path, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(body || {})
-    });
-    var data = {}; try { data = await response.json(); } catch (e) {}
-    if (response.status === 401) throw new Error('The connection token was not accepted. Create a new one in SeedReflections settings.');
-    if (!response.ok) throw new Error(data.error || 'The server answered with an error (' + response.status + ').');
-    return data;
+    var doFetch = fetchImpl || fetch;
+    var url = normalizeServer(server) + path;
+    var serialized = JSON.stringify(body || {});
+    var lastErr = null;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        var response = await doFetch(url, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: serialized
+        });
+        var data = {}; try { data = await response.json(); } catch (e) {}
+        if (response.status === 401) throw new Error('The connection token was not accepted. Create a new one in SeedReflections settings.');
+        if (response.status >= 500 && attempt === 0) {
+          lastErr = new Error(data.error || 'The server answered with an error (' + response.status + ').');
+          await new Promise(function (r) { setTimeout(r, 600); });
+          continue;
+        }
+        if (!response.ok) throw new Error(data.error || 'The server answered with an error (' + response.status + ').');
+        return data;
+      } catch (e) {
+        if (attempt === 0 && e && !/connection token|server answered/i.test(String(e.message || ''))) {
+          lastErr = e;
+          await new Promise(function (r) { setTimeout(r, 600); });
+          continue;
+        }
+        throw e;
+      }
+    }
+    throw lastErr || new Error('Could not reach SeedReflections.');
   }
 
   async function postPublic(server, path, body, fetchImpl) {

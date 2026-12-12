@@ -229,40 +229,143 @@
     return out;
   }
 
-  function queryAllDeep(root, selector) {
+  var _activeMdCache = null;
+  var _activeDocScopes = null;
+  var _activeDocRoot = null;
+
+  function toNodeSet(list) {
+    if (typeof Set === 'function') return new Set(list || []);
+    return null;
+  }
+
+  function hasInSetOrList(node, setObj, list) {
+    if (setObj) return setObj.has(node);
+    return list.indexOf(node) !== -1;
+  }
+
+  function filterOutNested(nodes) {
+    if (!nodes || nodes.length <= 1) return nodes ? nodes.slice() : [];
+    var setObj = toNodeSet(nodes);
     var out = [];
-    if (!root || typeof root.querySelectorAll !== 'function') return out;
-    var visited = [];
-    function collect(scope) {
-      if (!scope || visited.indexOf(scope) !== -1) return;
-      visited.push(scope);
-      try {
-        var hits = scope.querySelectorAll(selector);
-        for (var i = 0; i < hits.length; i++) {
-          if (out.indexOf(hits[i]) === -1) out.push(hits[i]);
+    for (var i = 0; i < nodes.length; i++) {
+      var cur = nodes[i] && nodes[i].parentElement;
+      var nested = false;
+      while (cur) {
+        if (hasInSetOrList(cur, setObj, nodes)) { nested = true; break; }
+        cur = cur.parentElement;
+      }
+      if (!nested) out.push(nodes[i]);
+    }
+    return out;
+  }
+
+  function filterToLeafNodes(nodes) {
+    if (!nodes || nodes.length <= 1) return nodes ? nodes.slice() : [];
+    var setObj = toNodeSet(nodes);
+    var hasChild = typeof Set === 'function' ? new Set() : null;
+    var hasChildArr = hasChild ? null : [];
+    for (var i = 0; i < nodes.length; i++) {
+      var cur = nodes[i] && nodes[i].parentElement;
+      while (cur) {
+        if (hasInSetOrList(cur, setObj, nodes)) {
+          if (hasChild) hasChild.add(cur);
+          else if (hasChildArr.indexOf(cur) === -1) hasChildArr.push(cur);
         }
-      } catch (e) {}
+        cur = cur.parentElement;
+      }
+    }
+    var out = [];
+    for (var j = 0; j < nodes.length; j++) {
+      if (!hasInSetOrList(nodes[j], hasChild, hasChildArr)) out.push(nodes[j]);
+    }
+    return out;
+  }
+
+  function collectDeepScopes(root) {
+    var scopes = [];
+    var visitedSet = typeof Set === 'function' ? new Set() : null;
+    var visitedArr = visitedSet ? null : [];
+    function visit(scope) {
+      if (!scope) return;
+      if (visitedSet) {
+        if (visitedSet.has(scope)) return;
+        visitedSet.add(scope);
+      } else {
+        if (visitedArr.indexOf(scope) !== -1) return;
+        visitedArr.push(scope);
+      }
+      scopes.push(scope);
       var all = null;
       try { all = scope.querySelectorAll('*'); } catch (e) {}
       if (!all || !all.length) return;
       for (var j = 0; j < all.length; j++) {
         var node = all[j];
-        if (node && node.shadowRoot) collect(node.shadowRoot);
-        if (node && node.tagName && node.tagName.toUpperCase() === 'IFRAME') {
+        if (!node) continue;
+        var tag = node.tagName ? node.tagName.toUpperCase() : '';
+        if (tag === 'PLASMO-CSUI') continue;
+        if (node.shadowRoot) visit(node.shadowRoot);
+        if (tag === 'IFRAME') {
           try {
-            if (node.contentDocument && node.contentDocument.querySelectorAll) collect(node.contentDocument);
+            if (node.contentDocument && node.contentDocument.querySelectorAll) visit(node.contentDocument);
           } catch (e) {}
         }
       }
     }
-    collect(root);
+    visit(root);
+    return scopes;
+  }
+
+  function beginDomPass(doc) {
+    _activeDocRoot = doc;
+    _activeDocScopes = collectDeepScopes(doc);
+  }
+
+  function endDomPass() {
+    _activeDocRoot = null;
+    _activeDocScopes = null;
+  }
+
+  function queryAllDeep(root, selector) {
+    var out = [];
+    if (!root || typeof root.querySelectorAll !== 'function') return out;
+    var seenSet = typeof Set === 'function' ? new Set() : null;
+    function addHits(scope) {
+      try {
+        var hits = scope.querySelectorAll(selector);
+        for (var i = 0; i < hits.length; i++) {
+          var h = hits[i];
+          if (seenSet) {
+            if (!seenSet.has(h)) { seenSet.add(h); out.push(h); }
+          } else if (out.indexOf(h) === -1) {
+            out.push(h);
+          }
+        }
+      } catch (e) {}
+    }
+    if (root === _activeDocRoot && _activeDocScopes) {
+      for (var s = 0; s < _activeDocScopes.length; s++) addHits(_activeDocScopes[s]);
+      return out;
+    }
+    // Fast path for subtree queries when the active document pass already confirmed there are no shadow/iframe roots
+    if (_activeDocScopes && _activeDocScopes.length === 1 && root !== _activeDocRoot) {
+      addHits(root);
+      return out;
+    }
+    var scopes = collectDeepScopes(root);
+    for (var k = 0; k < scopes.length; k++) addHits(scopes[k]);
     return out;
   }
 
   function hasAncestorIn(el, list) {
+    if (!list || !list.length) return false;
+    var setObj = list._seedSet || null;
+    if (!setObj && typeof Set === 'function' && list.length > 16) {
+      setObj = new Set(list);
+      try { list._seedSet = setObj; } catch (e) {}
+    }
     var cur = el && el.parentElement;
     while (cur) {
-      if (list.indexOf(cur) !== -1) return true;
+      if (setObj ? setObj.has(cur) : list.indexOf(cur) !== -1) return true;
       cur = cur.parentElement;
     }
     return false;
@@ -297,6 +400,21 @@
 
   function markdownOf(el) {
     if (!el) return '';
+    if (_activeMdCache && typeof el === 'object' && el.nodeType === 1) {
+      var rawTc = String(el.textContent || '');
+      var tcLen = rawTc.length;
+      var kidLen = el.childNodes ? el.childNodes.length : 0;
+      var head = rawTc.slice(0, 32);
+      var tail = tcLen > 32 ? rawTc.slice(-32) : head;
+      var cached = _activeMdCache.get(el);
+      if (cached && cached.len === tcLen && cached.kids === kidLen && cached.head === head && cached.tail === tail) {
+        return cached.md;
+      }
+      var computed = clean(serializeChildren(el, { listDepth: 0 }));
+      if (!computed) computed = clean(el.innerText !== undefined ? el.innerText : rawTc);
+      _activeMdCache.set(el, { len: tcLen, kids: kidLen, head: head, tail: tail, md: computed });
+      return computed;
+    }
     var md = clean(serializeChildren(el, { listDepth: 0 }));
     if (md) return md;
     return clean(el.innerText !== undefined ? el.innerText : el.textContent);
@@ -342,7 +460,13 @@
   }
 
   function snapshotItems(site, doc) {
-    var raw = READERS[site.platform](doc);
+    beginDomPass(doc);
+    var raw;
+    try {
+      raw = READERS[site.platform](doc);
+    } finally {
+      endDomPass();
+    }
     var out = [];
     for (var i = 0; i < raw.length; i++) {
       if (!raw[i] || !raw[i].text) continue;
@@ -385,11 +509,24 @@
     var dir = direction === 'up' ? 'up' : 'down';
     var res = existing.slice();
 
+    // 0) O(N) fast-path when existing and incoming have identical length and items (common on un-virtualized huge threads)
+    if (incoming.length === res.length) {
+      var exact = true;
+      for (var eq = 0; eq < incoming.length; eq++) {
+        if (!sameItem(res[eq], incoming[eq])) { exact = false; break; }
+      }
+      if (exact) {
+        for (var eqU = 0; eqU < incoming.length; eqU++) res[eqU] = pickFuller(res[eqU], incoming[eqU]);
+        return res;
+      }
+    }
+
     // 1) If the entire incoming sequence already matches a contiguous slice of res, just refresh fuller text.
     if (incoming.length <= res.length) {
       for (var s = 0; s <= res.length - incoming.length; s++) {
+        if (!sameItem(res[s], incoming[0])) continue;
         var allMatch = true;
-        for (var j = 0; j < incoming.length; j++) {
+        for (var j = 1; j < incoming.length; j++) {
           if (!sameItem(res[s + j], incoming[j])) { allMatch = false; break; }
         }
         if (allMatch) {
@@ -404,7 +541,7 @@
     for (var i0 = 0; i0 < res.length; i0++) if (!res[i0].domId) { allHaveIds = false; break; }
     for (var i1 = 0; i1 < incoming.length; i1++) if (!incoming[i1].domId) { allHaveIds = false; break; }
     if (allHaveIds) {
-      var idIndex = {};
+      var idIndex = Object.create(null);
       for (var k = 0; k < res.length; k++) idIndex[res[k].domId] = k;
       if (dir === 'up') {
         var prefix = [];
@@ -422,16 +559,20 @@
         var insertAfter = res.length - 1;
         for (var p = 0; p < incoming.length; p++) {
           var item = incoming[p];
-          var foundIdx = -1;
-          for (var r = 0; r < res.length; r++) {
-            if (res[r].domId === item.domId) { foundIdx = r; break; }
-          }
-          if (foundIdx !== -1) {
+          var foundIdx = idIndex[item.domId];
+          if (foundIdx !== undefined) {
             res[foundIdx] = pickFuller(res[foundIdx], item);
             insertAfter = foundIdx;
           } else {
-            res.splice(insertAfter + 1, 0, item);
-            insertAfter += 1;
+            var posIns = insertAfter + 1;
+            res.splice(posIns, 0, item);
+            insertAfter = posIns;
+            // Refresh shifted indices only if inserted before the tail
+            if (posIns < res.length - 1) {
+              for (var rFix = posIns; rFix < res.length; rFix++) idIndex[res[rFix].domId] = rFix;
+            } else {
+              idIndex[item.domId] = posIns;
+            }
           }
         }
         return res;
@@ -565,20 +706,24 @@
 
   function extractChatGptTurnBody(el) {
     if (!el || !el.querySelectorAll) return markdownOf(el);
+    var fullMd = markdownOf(el).replace(/^(?:#{1,6}\s*|\*\*)?(?:you|chatgpt|assistant)\s+said:?(?:\*\*)?\s*(?:[\r\n]+|$)/i, '').trim();
     // Capture ALL non-nested content blocks inside a turn so multi-part responses
     // (reasoning summary + main answer + tables/code + 2026 data-markdown-copy blocks) are never truncated.
     var partNodes = queryAllDeep(el, '[data-message-author-role], [data-markdown-copy], [data-virtualized-turn-content], .markdown, .prose, [class*="markdown"], [data-message-content], [data-testid="user-message"], [class*="user-message"], .whitespace-pre-wrap');
-    var topParts = [];
-    for (var i = 0; i < partNodes.length; i++) {
-      if (!hasAncestorIn(partNodes[i], partNodes)) topParts.push(partNodes[i]);
-    }
+    if (!partNodes.length) return fullMd;
+    var topParts = filterOutNested(partNodes);
     var joined = [];
+    var seenParts = typeof Set === 'function' ? new Set() : null;
     for (var j = 0; j < topParts.length; j++) {
       var pText = markdownOf(topParts[j]);
-      if (pText && joined.indexOf(pText) === -1) joined.push(pText);
+      if (!pText) continue;
+      if (seenParts) {
+        if (!seenParts.has(pText)) { seenParts.add(pText); joined.push(pText); }
+      } else if (joined.indexOf(pText) === -1) {
+        joined.push(pText);
+      }
     }
     var partsMd = clean(joined.join('\n\n'));
-    var fullMd = markdownOf(el).replace(/^(?:#{1,6}\s*)?(?:you|chatgpt|assistant)\s+said:?\s*\n+/i, '').trim();
     if (fullMd && fullMd.length >= partsMd.length) return fullMd;
     return partsMd || fullMd;
   }
@@ -596,14 +741,15 @@
       var ariaIsAnchor = al.length <= 60 && (/^you said\b/.test(al) || /^(chatgpt|assistant) said\b/.test(al));
       if (!textIsAnchor && !ariaIsAnchor) continue;
       var role = (/^you said\b/.test(ht) || /^you said\b/.test(al)) ? 'user' : 'assistant';
-      rawMarkers.push({ el: h, role: role, len: textIsAnchor ? ht.length : 0 });
+      rawMarkers.push({ el: h, role: role, len: textIsAnchor ? ht.length : 0, label: ht });
     }
     if (!rawMarkers.length) return [];
     // Deduplicate nested markers (e.g. <div class="sr-only"><h5>ChatGPT said:</h5></div>) — keep outermost only!
     var markerEls = rawMarkers.map(function (m) { return m.el; });
+    var outerSet = toNodeSet(filterOutNested(markerEls));
     var markers = [];
     for (var d = 0; d < rawMarkers.length; d++) {
-      if (!hasAncestorIn(rawMarkers[d].el, markerEls)) {
+      if (hasInSetOrList(rawMarkers[d].el, outerSet, markerEls)) {
         markers.push(rawMarkers[d]);
       }
     }
@@ -613,10 +759,24 @@
   function findChatGptHeadingTurns(doc) {
     var markers = findChatGptHeadingMarkers(doc);
     if (!markers.length) return [];
-    function countContainedMarkers(container) {
-      var n = 0;
+    // Precompute marker count per ancestor in O(M * depth) instead of O(M^2 * depth)
+    var ancestorCounts = typeof Map === 'function' ? new Map() : null;
+    if (ancestorCounts) {
       for (var k = 0; k < markers.length; k++) {
-        var c = markers[k].el;
+        var aNode = markers[k].el;
+        var aDepth = 0;
+        while (aNode && aDepth < 16) {
+          ancestorCounts.set(aNode, (ancestorCounts.get(aNode) || 0) + 1);
+          aNode = aNode.parentElement;
+          aDepth++;
+        }
+      }
+    }
+    function countContainedMarkers(container) {
+      if (ancestorCounts) return ancestorCounts.get(container) || 0;
+      var n = 0;
+      for (var m = 0; m < markers.length; m++) {
+        var c = markers[m].el;
         while (c) {
           if (c === container) { n++; break; }
           c = c.parentElement;
@@ -625,21 +785,27 @@
       return n;
     }
     var out = [];
-    var seen = [];
+    var seenSet = typeof Set === 'function' ? new Set() : null;
+    var seenArr = seenSet ? null : [];
     for (var j = 0; j < markers.length; j++) {
       var cur = markers[j].el;
       var chosen = null;
       var deepestSingle = cur;
+      var highestSingle = cur;
       for (var depth = 0; depth < 12 && cur; depth++) {
         var cTag = (cur.tagName || '').toUpperCase();
         if (isInsideChromeContainer(cur) || cTag === 'MAIN' || cTag === 'BODY' || cTag === 'HTML') break;
         if (countContainedMarkers(cur) > 1) break;
         deepestSingle = cur;
-        var bodyMd = extractChatGptTurnBody(cur);
-        if (bodyMd && bodyMd.length > markers[j].len + 1) {
-          chosen = { role: markers[j].role, text: bodyMd, domId: readDomId(cur), _el: cur };
-        }
+        highestSingle = cur;
         cur = cur.parentElement;
+      }
+      // Extract once from the highest single-marker turn container (preserves short replies like "yes" / "1" / "ok")
+      if (highestSingle) {
+        var bodyMd = extractChatGptTurnBody(highestSingle);
+        if (bodyMd && !/^(?:you|chatgpt|assistant)\s+said:?\s*$/i.test(bodyMd) && !isIconOrChromeOnlyText(bodyMd)) {
+          chosen = { role: markers[j].role, text: bodyMd, domId: readDomId(highestSingle), _el: highestSingle };
+        }
       }
       // Flat-sibling fallback: if "You said:" and "ChatGPT said:" share a parent directly with their content siblings,
       // collect sibling nodes after deepestSingle up to the next marker!
@@ -660,8 +826,9 @@
           chosen = { role: markers[j].role, text: joinedSib, domId: readDomId(deepestSingle), _el: deepestSingle };
         }
       }
-      if (chosen && seen.indexOf(chosen._el) === -1) {
-        seen.push(chosen._el);
+      if (chosen && !hasInSetOrList(chosen._el, seenSet, seenArr)) {
+        if (seenSet) seenSet.add(chosen._el);
+        else seenArr.push(chosen._el);
         out.push(chosen);
       }
     }
@@ -767,7 +934,8 @@
     return pa.length - pb.length;
   }
 
-  function collectChatGptCandidates(doc) {
+  function collectChatGptCandidates(doc, opts) {
+    var allStrategies = !!(opts && opts.allStrategies);
     var candidates = [];
 
     // Strategy 1: Classic ChatGPT attribute selector (normalize model/chatgpt -> assistant, human -> user)
@@ -783,7 +951,8 @@
       var text = markdownOf(el);
       if (text) c1.push({ role: role, text: text, domId: readDomId(el), _el: el });
     });
-    candidates.push({ name: 'author_role', priority: 1, items: c1, stats: roleStatsOf(c1) });
+    var s1 = roleStatsOf(c1);
+    candidates.push({ name: 'author_role', priority: 1, items: c1, stats: s1 });
 
     // Strategy 2: Conversation-turn / data-turn / data-turn-id containers
     var c2 = [];
@@ -794,19 +963,20 @@
       if (!text) return;
       c2.push({ role: inferChatGptTurnRole(el, c2.length), text: text, domId: readDomId(el), _el: el });
     });
-    candidates.push({ name: 'conversation_turn', priority: 2, items: c2, stats: roleStatsOf(c2) });
+    var s2 = roleStatsOf(c2);
+    candidates.push({ name: 'conversation_turn', priority: 2, items: c2, stats: s2 });
+
+    // Fast path on massive threads: if Strategy 1 or 2 already captured both user & assistant turns cleanly,
+    // skip redundant full-DOM Strategies 3-6 unless diagnose() explicitly requested all tiers.
+    if (!allStrategies && ((s2.hasBoth && s2.count >= 2 && s2.chars >= s1.chars * 0.9) || (s1.hasBoth && s1.count >= 2 && s2.count === 0))) {
+      return candidates;
+    }
 
     // Strategy 3: Semantic <article>, role="article", or <section> turn blocks (ChatGPT 2026 uses plain <section> inside <main>)
     var c3 = [];
-    var articleNodes = queryAllDeep(doc, 'article, [role="article"], section[data-testid], section[data-turn-id], main section');
-    // Filter to leaf turn sections (avoid matching an outer wrapper <section> that contains child turn <section>s)
+    var articleNodes = filterToLeafNodes(queryAllDeep(doc, 'article, [role="article"], section[data-testid], section[data-turn-id], main section'));
     articleNodes.forEach(function (el) {
       if (isInsideChromeContainer(el)) return;
-      var hasChildMatch = false;
-      for (var k = 0; k < articleNodes.length; k++) {
-        if (articleNodes[k] !== el && domNodeContains(el, articleNodes[k])) { hasChildMatch = true; break; }
-      }
-      if (hasChildMatch) return;
       // If a single <section> pairs BOTH a user prompt and an assistant reply, split it by heading anchors
       var innerMarkers = findChatGptHeadingMarkers(el);
       if (innerMarkers.length >= 2) {
@@ -820,11 +990,19 @@
       if (!text) return;
       c3.push({ role: inferChatGptTurnRole(el, c3.length), text: text, domId: readDomId(el), _el: el });
     });
-    candidates.push({ name: 'semantic_article', priority: 3, items: c3, stats: roleStatsOf(c3) });
+    var s3 = roleStatsOf(c3);
+    candidates.push({ name: 'semantic_article', priority: 3, items: c3, stats: s3 });
+    if (!allStrategies && s3.hasBoth && s3.count >= 2) {
+      return candidates;
+    }
 
     // Strategy 4: Accessible "You said:" / "ChatGPT said:" heading & aria-label anchors (handles nested sr-only & flat siblings)
     var c4 = findChatGptHeadingTurns(doc);
-    candidates.push({ name: 'heading_anchors', priority: 4, items: c4, stats: roleStatsOf(c4) });
+    var s4 = roleStatsOf(c4);
+    candidates.push({ name: 'heading_anchors', priority: 4, items: c4, stats: s4 });
+    if (!allStrategies && s4.hasBoth && s4.count >= 2) {
+      return candidates;
+    }
 
     // Strategy 5: Markdown/prose/2026 data-markdown-copy + user-message blocks
     var c5 = [];
@@ -902,19 +1080,27 @@
     claude: function (doc) {
       var out = [];
       var user = '[data-testid="user-message"]';
-      var assistant = '.font-claude-response, .font-claude-message, [data-testid="assistant-message"]';
-      doc.querySelectorAll(user + ', ' + assistant).forEach(function (el) {
-        if (el.parentElement && el.parentElement.closest(assistant)) return;          // skip nested matches
-        out.push({ role: el.matches(user) ? 'user' : 'assistant', text: markdownOf(el), domId: readDomId(el), _el: el });
+      var assistant = '.font-claude-response, .font-claude-message, [data-testid="assistant-message"], .standard-markdown, .progressive-markdown';
+      var nodes = filterOutNested(queryAllDeep(doc, user + ', ' + assistant));
+      nodes.forEach(function (el) {
+        if (isInsideChromeContainer(el)) return;
+        var isUser = el.matches && el.matches(user);
+        if (!isUser && el.parentElement && el.parentElement.closest && el.parentElement.closest(assistant)) return;
+        var text = markdownOf(el);
+        if (!text) return;
+        out.push({ role: isUser ? 'user' : 'assistant', text: text, domId: readDomId(el), _el: el });
       });
       return out;
     },
     gemini: function (doc) {
       var out = [];
-      doc.querySelectorAll('user-query, model-response').forEach(function (el) {
+      queryAllDeep(doc, 'user-query, model-response').forEach(function (el) {
+        if (isInsideChromeContainer(el)) return;
         var isUser = el.tagName.toLowerCase() === 'user-query';
         var body = isUser ? (el.querySelector('.query-text') || el) : (el.querySelector('message-content, .model-response-text') || el);
-        out.push({ role: isUser ? 'user' : 'assistant', text: markdownOf(body), domId: readDomId(el), _el: el });
+        var text = markdownOf(body);
+        if (!text) return;
+        out.push({ role: isUser ? 'user' : 'assistant', text: text, domId: readDomId(el), _el: el });
       });
       return out;
     },
@@ -1101,25 +1287,146 @@
     return count;
   }
 
+  function prepareUnvirtualizedCapture(doc, win) {
+    var handle = { doc: doc, win: win, styleEl: null, dispatchedBeforePrint: false };
+    try {
+      if (doc && typeof doc.createElement === 'function') {
+        var existing = doc.getElementById && doc.getElementById('seedreflections-capture-unvirtualize');
+        if (!existing) {
+          var styleEl = doc.createElement('style');
+          styleEl.id = 'seedreflections-capture-unvirtualize';
+          styleEl.textContent = '[data-virtualized-turn-content],[data-testid^="conversation-turn-"],article,main section,ms-chat-turn,user-query,model-response{content-visibility:visible !important;contain-intrinsic-size:auto !important;}';
+          var host = doc.head || doc.documentElement || doc.body;
+          if (host && typeof host.appendChild === 'function') {
+            host.appendChild(styleEl);
+            handle.styleEl = styleEl;
+          }
+        }
+      }
+    } catch (e) {}
+    try {
+      if (win && typeof win.dispatchEvent === 'function' && typeof win.Event === 'function') {
+        win.dispatchEvent(new win.Event('beforeprint'));
+        handle.dispatchedBeforePrint = true;
+      }
+    } catch (e) {}
+    return handle;
+  }
+
+  function restoreUnvirtualizedCapture(handle) {
+    if (!handle) return;
+    try {
+      if (handle.dispatchedBeforePrint && handle.win && typeof handle.win.dispatchEvent === 'function' && typeof handle.win.Event === 'function') {
+        handle.win.dispatchEvent(new handle.win.Event('afterprint'));
+      }
+    } catch (e) {}
+    try {
+      if (handle.styleEl && handle.styleEl.parentNode) {
+        handle.styleEl.parentNode.removeChild(handle.styleEl);
+      }
+    } catch (e) {}
+  }
+
+  function countNonChromeTextChars(node) {
+    if (!node) return 0;
+    if (node.nodeType === 3) {
+      var v = String(node.nodeValue || '').replace(/\s+/g, ' ').trim();
+      return v.length;
+    }
+    if (node.nodeType !== 1) return 0;
+    if (isSkippedNode(node) || isInsideChromeContainer(node)) return 0;
+    var total = 0;
+    if (node.shadowRoot && node.shadowRoot.childNodes && node.shadowRoot.childNodes.length) {
+      for (var s = 0; s < node.shadowRoot.childNodes.length; s++) {
+        total += countNonChromeTextChars(node.shadowRoot.childNodes[s]);
+      }
+      if (total > 0) return total;
+    }
+    var kids = node.childNodes || [];
+    for (var i = 0; i < kids.length; i++) {
+      total += countNonChromeTextChars(kids[i]);
+    }
+    return total;
+  }
+
+  function estimatePrintableMainChars(doc) {
+    if (!doc || typeof doc.querySelectorAll !== 'function') return 0;
+    var roots = queryAllDeep(doc, 'main, [role="main"], #thread, ms-autoscroll-container, .chat-session-content');
+    var best = 0;
+    for (var i = 0; i < roots.length; i++) {
+      if (!roots[i] || isInsideChromeContainer(roots[i])) continue;
+      var c = countNonChromeTextChars(roots[i]);
+      if (c > best) best = c;
+    }
+    return best;
+  }
+
   function extract(doc, loc) {
     var site = siteFor(loc.hostname);
     if (!site) return { ok: false, reason: 'unsupported_site', message: 'This page is not a supported conversation page. Open a ChatGPT, Claude, Gemini, Google AI Studio, DeepSeek, Perplexity, or Grok thread and try again.' };
-    var found = READERS[site.platform](doc).filter(function (m) { return m.text; });
-    var extra = null;
+    var prevCache = _activeMdCache;
+    if (!prevCache && typeof WeakMap === 'function') _activeMdCache = new WeakMap();
+    beginDomPass(doc);
+    var found, printableMainChars;
+    try {
+      found = READERS[site.platform](doc).filter(function (m) { return m.text; });
+      printableMainChars = estimatePrintableMainChars(doc);
+    } finally {
+      endDomPass();
+      _activeMdCache = prevCache;
+    }
+    var capturedChars = charCountOf(found);
+    var coverageRatio = printableMainChars > 0 ? Math.min(1, capturedChars / printableMainChars) : 1;
+    var underCaptured = printableMainChars >= 2000 && coverageRatio < 0.65;
+    var extra = {
+      printableMainChars: printableMainChars,
+      coverageRatio: Math.round(coverageRatio * 1000) / 1000,
+      underCaptured: underCaptured,
+      estimatedPages: Math.max(1, Math.round(wordCountOf(found) / 350))
+    };
     if (site.platform === 'aistudio') {
       var shellCount = countAiStudioTurnShells(doc);
       if (shellCount > found.length) {
-        extra = {
-          notice: 'Google AI Studio virtualizes off-screen turns — captured ' + found.length + ' of ' + shellCount + ' turns. Run "Capture full thread" to scroll-hydrate all turns, or import the prompt JSON from Google Drive → Google AI Studio.'
-        };
+        extra.notice = 'Google AI Studio virtualizes off-screen turns — captured ' + found.length + ' of ' + shellCount + ' turns. Run "Capture full thread" to scroll-hydrate all turns, or import the prompt JSON from Google Drive → Google AI Studio.';
       }
+    } else if (underCaptured) {
+      extra.notice = 'Warning: Captured ~' + Math.round(coverageRatio * 100) + '% of the printable page text (' + found.length + ' messages). Run "Capture full thread (100%)" or click "Copy layout report" so we can match this site layout.';
     }
     return buildResult(site, doc, loc, found, extra);
   }
 
-  function findScrollContainer(doc, win, firstMsgEl) {
+  async function extractWithUnvirtualize(doc, loc, win, opts) {
+    var options = opts || {};
+    var site = siteFor(loc.hostname);
+    if (!site) return { ok: false, reason: 'unsupported_site', message: 'This page is not a supported conversation page. Open a ChatGPT, Claude, Gemini, Google AI Studio, DeepSeek, Perplexity, or Grok thread and try again.' };
+    var unvirt = prepareUnvirtualizedCapture(doc, win);
+    try {
+      if (unvirt.dispatchedBeforePrint) {
+        var waitTarget = (doc && (doc.body || doc.documentElement)) || doc;
+        await waitForSettle(waitTarget, win, options.quietMs != null ? options.quietMs : 160, options.maxWaitMs != null ? options.maxWaitMs : 900);
+      }
+      var res = extract(doc, loc);
+      if (res && res.ok) res.unvirtualizedByPrint = !!unvirt.dispatchedBeforePrint;
+      return res;
+    } finally {
+      restoreUnvirtualizedCapture(unvirt);
+    }
+  }
+
+  function listScrollContainers(doc, win, firstMsgEl) {
     var cur = firstMsgEl && firstMsgEl.parentElement ? firstMsgEl.parentElement : null;
     var candidates = [];
+    var seenSet = typeof Set === 'function' ? new Set() : null;
+    function pushCand(el, sh, ch) {
+      if (!el) return;
+      if (seenSet) {
+        if (seenSet.has(el)) return;
+        seenSet.add(el);
+      } else {
+        for (var i = 0; i < candidates.length; i++) if (candidates[i].el === el) return;
+      }
+      candidates.push({ el: el, sh: sh, ch: ch });
+    }
     while (cur && cur !== doc.body && cur !== doc.documentElement) {
       var sh = Number(cur.scrollHeight || 0);
       var ch = Number(cur.clientHeight || 0);
@@ -1129,34 +1436,44 @@
           try { overflowY = (win.getComputedStyle(cur).overflowY || '').toLowerCase(); } catch (e) {}
         }
         if (!overflowY || overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
-          candidates.push({ el: cur, sh: sh, ch: ch });
+          pushCand(cur, sh, ch);
         }
       }
       cur = cur.parentElement;
     }
-    if (!candidates.length) {
-      var explicitScrollers = queryAllDeep(doc, 'ms-autoscroll-container, .chat-session-content, [data-testid="conversation-scroll"]');
-      for (var si = 0; si < explicitScrollers.length; si++) {
-        var sc = explicitScrollers[si];
-        var scSh = Number(sc.scrollHeight || 0);
-        var scCh = Number(sc.clientHeight || 0);
-        if (scSh > scCh + 40 && scCh > 80) candidates.push({ el: sc, sh: scSh, ch: scCh });
-      }
+    var explicitScrollers = queryAllDeep(doc, 'ms-autoscroll-container, .chat-session-content, [data-testid="conversation-scroll"]');
+    for (var si = 0; si < explicitScrollers.length; si++) {
+      var sc = explicitScrollers[si];
+      var scSh = Number(sc.scrollHeight || 0);
+      var scCh = Number(sc.clientHeight || 0);
+      if (scSh > scCh + 40 && scCh > 80) pushCand(sc, scSh, scCh);
     }
+    var ordered = [];
     if (candidates.length) {
       // Prefer viewport-sized outer thread containers over small inner code/card scrollers
       var minViewportH = Math.min(240, Math.floor(Number((win && win.innerHeight) || 700) * 0.35));
       var big = candidates.filter(function (c) { return c.ch >= minViewportH; });
-      var pool = big.length ? big : candidates;
-      pool.sort(function (a, b) { return b.sh - a.sh; });
-      return pool[0].el;
+      var small = candidates.filter(function (c) { return c.ch < minViewportH; });
+      big.sort(function (a, b) { return b.sh - a.sh; });
+      small.sort(function (a, b) { return b.sh - a.sh; });
+      ordered = big.concat(small).map(function (c) { return c.el; });
     }
-    return doc.scrollingElement || doc.documentElement || doc.body;
+    var fallback = doc.scrollingElement || doc.documentElement || doc.body;
+    if (fallback && ordered.indexOf(fallback) === -1) ordered.push(fallback);
+    if (doc.documentElement && ordered.indexOf(doc.documentElement) === -1) ordered.push(doc.documentElement);
+    if (doc.body && ordered.indexOf(doc.body) === -1) ordered.push(doc.body);
+    return ordered;
+  }
+
+  function findScrollContainer(doc, win, firstMsgEl) {
+    var list = listScrollContainers(doc, win, firstMsgEl);
+    return list[0] || doc.scrollingElement || doc.documentElement || doc.body;
   }
 
   function waitForSettle(target, win, quietMs, maxWaitMs) {
     return new Promise(function (resolve) {
       var done = false;
+      var mutated = false;
       var observer = null;
       var quietTimer = null;
       var maxTimer = null;
@@ -1166,26 +1483,30 @@
         if (quietTimer) clearTimeout(quietTimer);
         if (maxTimer) clearTimeout(maxTimer);
         if (observer) try { observer.disconnect(); } catch (e) {}
-        resolve();
+        resolve({ mutated: mutated });
       }
-      function bump() {
+      function onMut() {
+        mutated = true;
         if (quietTimer) clearTimeout(quietTimer);
         quietTimer = setTimeout(finish, quietMs);
       }
       if (win && typeof win.MutationObserver === 'function' && target && target.nodeType === 1) {
         try {
-          observer = new win.MutationObserver(bump);
+          observer = new win.MutationObserver(onMut);
           observer.observe(target, { childList: true, subtree: true, characterData: true });
         } catch (e) {}
       }
       maxTimer = setTimeout(finish, maxWaitMs);
-      bump();
+      quietTimer = setTimeout(finish, quietMs);
     });
   }
 
   function scrollToPos(container, pos, win) {
     var clamped = Math.max(0, pos);
     container.scrollTop = clamped;
+    if (win && typeof win.scrollTo === 'function' && (container === (container.ownerDocument && container.ownerDocument.scrollingElement) || container.tagName === 'HTML' || container.tagName === 'BODY')) {
+      try { win.scrollTo(0, clamped); } catch (e) {}
+    }
     if (win && typeof win.Event === 'function' && typeof container.dispatchEvent === 'function') {
       try { container.dispatchEvent(new win.Event('scroll')); } catch (e) {}
     } else if (typeof container.onscroll === 'function') {
@@ -1213,7 +1534,8 @@
     return false;
   }
 
-  // Two-phase 100%-coverage collector for lazy-loaded (Gemini/ChatGPT) and virtualized (ChatGPT/Claude/DeepSeek) threads.
+  // Two-phase 100%-coverage collector for lazy-loaded (Gemini/ChatGPT) and virtualized (ChatGPT/Claude/DeepSeek/AI Studio) threads.
+  // Pre-phase triggers print-mode un-virtualization (beforeprint + content-visibility:visible) so massive 500+ page threads mount cleanly.
   // Phase 1 climbs UP to scrollTop=0, waiting out "Loading older messages..." until older batches stop prepending.
   // Phase 2 starts CLEAN from scrollTop=0 and sweeps TOP -> BOTTOM in overlapping viewport increments in exact order.
   async function collectFullThread(doc, loc, win, opts) {
@@ -1222,204 +1544,352 @@
     if (!site) return { ok: false, reason: 'unsupported_site', message: 'This page is not a supported conversation page. Open a ChatGPT, Claude, Gemini, Google AI Studio, DeepSeek, Perplexity, or Grok thread and try again.' };
 
     var startedAt = Date.now();
-    var quietMs = options.quietMs != null ? options.quietMs : 220;
-    var maxWaitMs = options.maxWaitMs != null ? options.maxWaitMs : 1400;
-    var maxUpSteps = options.maxUpSteps != null ? options.maxUpSteps : 120;
-    var maxDownSteps = options.maxDownSteps != null ? options.maxDownSteps : 2500;
+    var explicitQuiet = options.quietMs != null;
+    var explicitMaxWait = options.maxWaitMs != null;
+    var quietMs = explicitQuiet ? options.quietMs : 180;
+    var maxWaitMs = explicitMaxWait ? options.maxWaitMs : 1200;
+    var maxUpSteps = options.maxUpSteps != null ? options.maxUpSteps : 600;
+    var maxDownSteps = options.maxDownSteps != null ? options.maxDownSteps : 15000;
     var requiredTopStable = options.requiredTopStable != null ? options.requiredTopStable : 3;
     var onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
     var shouldCancel = typeof options.shouldCancel === 'function' ? options.shouldCancel : function () { return false; };
 
-    var initialRaw = READERS[site.platform](doc).filter(function (m) { return m.text; });
-    if (!initialRaw.length) {
-      return { ok: false, reason: 'no_messages', platform: site.platform,
-        message: 'No messages were found on this page. Open a conversation first. If one is open, the site may have changed its layout; use that service’s export instead.' };
-    }
+    var prevMdCache = _activeMdCache;
+    if (typeof WeakMap === 'function') _activeMdCache = new WeakMap();
 
-    var firstEl = initialRaw[0]._el || null;
-    var container = findScrollContainer(doc, win, firstEl);
-    var startScrollTop = Number(container.scrollTop || 0);
-    var initialCount = initialRaw.length;
-    var collected = snapshotItems(site, doc);
-    var cancelled = false;
-    if (onProgress) onProgress({ phase: 'climbing', count: collected.length, words: wordCountOf(collected), step: 0 });
+    var unvirt = null;
+    var container = null;
+    var startScrollTop = 0;
 
-    // Phase 1: Climb UP to the very top so lazy-loaded threads (e.g. ChatGPT "Loading older messages...", Gemini) prepend all older turns.
-    var upSteps = 0;
-    var stableTopChecks = 0;
-    var reachedTop = false;
-    var prevHeight = Number(container.scrollHeight || 0);
-    var prevTopSig = collected.length ? collected[0].sig : '';
-    var prevUpCount = collected.length;
-
-    while (upSteps < maxUpSteps) {
-      if (shouldCancel()) { cancelled = true; break; }
-      scrollToPos(container, 0, win);
-      var loadingNow = isHistoryLoading(doc, container);
-      await waitForSettle(container, win, loadingNow ? Math.max(quietMs, 350) : quietMs, loadingNow ? Math.max(maxWaitMs, 2200) : maxWaitMs);
-      upSteps++;
-      var snapUp = snapshotItems(site, doc);
-      if (snapUp.length) collected = mergeOrderedSnapshots(collected, snapUp, 'up');
-      var newHeight = Number(container.scrollHeight || 0);
-      var newTopSig = snapUp.length ? snapUp[0].sig : prevTopSig;
-      var atZero = Number(container.scrollTop || 0) <= 6;
-      var stillLoading = isHistoryLoading(doc, container);
-      if (onProgress) onProgress({ phase: stillLoading ? 'loading_older' : 'climbing', count: collected.length, words: wordCountOf(collected), step: upSteps });
-      if (!stillLoading && atZero && Math.abs(newHeight - prevHeight) <= 24 && newTopSig === prevTopSig && collected.length === prevUpCount) {
-        stableTopChecks++;
-        if (stableTopChecks >= requiredTopStable) { reachedTop = true; break; }
-      } else {
-        stableTopChecks = 0;
+    try {
+      // Measure baseline before un-virtualization so recovered counts reflect real virtualized/lazy recovery
+      beginDomPass(doc);
+      var initialRaw;
+      try {
+        initialRaw = READERS[site.platform](doc).filter(function (m) { return m.text; });
+      } finally {
+        endDomPass();
       }
-      prevHeight = newHeight;
-      prevTopSig = newTopSig;
-      prevUpCount = collected.length;
-    }
+      var initialCount = initialRaw.length;
 
-    // Phase 2: Start CLEAN at scrollTop=0 and sweep TOP -> BOTTOM in overlapping viewport windows.
-    // Never pre-splice Phase 1's bottom starting turns ahead of the top-to-bottom sweep (prevents scrambled order/duplicates).
-    if (!cancelled) {
-      scrollToPos(container, 0, win);
-      await waitForSettle(container, win, quietMs, maxWaitMs);
-    }
-    var ordered = snapshotItems(site, doc);
-    if (!ordered.length) ordered = collected.slice();
-
-    var downSteps = 0;
-    var reachedBottom = false;
-    var stableBottomChecks = 0;
-    var stallChecks = 0;
-    var clientH = Math.max(200, Number(container.clientHeight || (win && win.innerHeight) || 700));
-    var stepPx = Math.max(240, Math.floor(clientH * 0.68));
-    var pos = 0;
-    var prevActualTop = -1;
-    var prevMaxScroll = Math.max(0, Number(container.scrollHeight || 0) - clientH);
-    var prevOrderedCount = ordered.length;
-    var prevBottomSig = ordered.length ? ordered[ordered.length - 1].sig : '';
-
-    while (!cancelled && downSteps < maxDownSteps) {
-      if (shouldCancel()) { cancelled = true; break; }
-      var maxScroll = Math.max(0, Number(container.scrollHeight || 0) - clientH);
-      if (maxScroll <= 4) { reachedBottom = true; break; }
-      pos = Math.min(maxScroll, pos + stepPx);
-      scrollToPos(container, pos, win);
-      await waitForSettle(container, win, quietMs, maxWaitMs);
-      downSteps++;
-      var snapDown = snapshotItems(site, doc);
-      if (snapDown.length) ordered = mergeOrderedSnapshots(ordered, snapDown, 'down');
-      if (onProgress) onProgress({ phase: 'sweeping', count: ordered.length, words: wordCountOf(ordered), step: downSteps });
-
-      var updatedMax = Math.max(0, Number(container.scrollHeight || 0) - clientH);
-      var actualTop = Number(container.scrollTop || 0);
-      var curBottomSig = ordered.length ? ordered[ordered.length - 1].sig : prevBottomSig;
-      var maxGrew = (updatedMax - prevMaxScroll) > 40;
-      var loadingDown = isHistoryLoading(doc, container);
-
-      if (!loadingDown && !maxGrew && (pos >= updatedMax - 12 || actualTop >= updatedMax - 12)) {
-        stableBottomChecks++;
-        if (stableBottomChecks >= 2) { reachedBottom = true; break; }
-      } else {
-        stableBottomChecks = 0;
-      }
-      if (!loadingDown && !maxGrew && Math.abs(actualTop - prevActualTop) <= 2 && ordered.length === prevOrderedCount && curBottomSig === prevBottomSig && downSteps >= 6) {
-        stallChecks++;
-        if (stallChecks >= 8) {
-          if (actualTop >= updatedMax - Math.max(80, clientH * 0.25)) reachedBottom = true;
-          break;
+      // Pre-phase: trigger print-mode un-virtualization (beforeprint + content-visibility:visible)
+      unvirt = prepareUnvirtualizedCapture(doc, win);
+      if (unvirt.dispatchedBeforePrint) {
+        if (onProgress) onProgress({ phase: 'unvirtualizing', count: initialCount, words: wordCountOf(initialRaw), step: 0, percent: 0 });
+        var preTarget = (doc && (doc.body || doc.documentElement)) || doc;
+        await waitForSettle(preTarget, win, Math.min(quietMs, 180), Math.min(maxWaitMs, 1200));
+        beginDomPass(doc);
+        try {
+          var afterUnvirt = READERS[site.platform](doc).filter(function (m) { return m.text; });
+          if (afterUnvirt.length >= initialRaw.length) initialRaw = afterUnvirt;
+        } finally {
+          endDomPass();
         }
-      } else {
-        stallChecks = 0;
       }
-      prevActualTop = actualTop;
-      prevMaxScroll = updatedMax;
-      prevOrderedCount = ordered.length;
-      prevBottomSig = curBottomSig;
-    }
 
-    // For Google AI Studio virtualized ms-chat-turn components, scroll each missing turn shell directly into view so it hydrates.
-    if (!cancelled && site.platform === 'aistudio') {
-      var seenIds = {};
-      for (var oi = 0; oi < ordered.length; oi++) {
-        if (ordered[oi].domId) seenIds[ordered[oi].domId] = true;
+      if (!initialRaw.length) {
+        return { ok: false, reason: 'no_messages', platform: site.platform,
+          message: 'No messages were found on this page. Open a conversation first. If one is open, the site may have changed its layout; use that service’s export instead.' };
       }
-      var turnNodes = queryAllDeep(doc, 'ms-chat-turn');
-      var domOrderMap = {};
-      for (var oi2 = 0; oi2 < turnNodes.length; oi2++) {
-        var oKey = readDomId(turnNodes[oi2]) || ('aistudio-turn-' + oi2);
-        domOrderMap[oKey] = oi2;
-      }
-      for (var ti = 0; ti < turnNodes.length && !cancelled; ti++) {
+
+      var firstEl = initialRaw[0]._el || null;
+      var scrollPool = listScrollContainers(doc, win, firstEl);
+      var scrollPoolIdx = 0;
+      container = scrollPool[0] || doc.scrollingElement || doc.documentElement || doc.body;
+      startScrollTop = Number(container.scrollTop || 0);
+      var collected = snapshotItems(site, doc);
+      var cancelled = false;
+      if (onProgress) onProgress({ phase: 'climbing', count: collected.length, words: wordCountOf(collected), step: 0, percent: 0 });
+
+      // Phase 1: Climb UP to the very top so lazy-loaded threads (e.g. ChatGPT "Loading older messages...", Gemini) prepend all older turns.
+      var upSteps = 0;
+      var stableTopChecks = 0;
+      var reachedTop = false;
+      var prevHeight = Number(container.scrollHeight || 0);
+      var prevTopSig = collected.length ? collected[0].sig : '';
+      var prevUpCount = collected.length;
+
+      while (upSteps < maxUpSteps) {
         if (shouldCancel()) { cancelled = true; break; }
-        var turnEl = turnNodes[ti];
-        var turnKey = readDomId(turnEl) || ('aistudio-turn-' + ti);
-        if (seenIds[turnKey]) continue;
-        if (typeof turnEl.scrollIntoView === 'function') {
-          try { turnEl.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (e) { try { turnEl.scrollIntoView(); } catch (e2) {} }
+        scrollToPos(container, 0, win);
+        var loadingNow = isHistoryLoading(doc, container);
+        await waitForSettle(container, win, loadingNow ? Math.max(quietMs, 320) : quietMs, loadingNow ? Math.max(maxWaitMs, 2200) : maxWaitMs);
+        upSteps++;
+        var snapUp = snapshotItems(site, doc);
+        if (snapUp.length) collected = mergeOrderedSnapshots(collected, snapUp, 'up');
+        var newHeight = Number(container.scrollHeight || 0);
+        var newTopSig = snapUp.length ? snapUp[0].sig : prevTopSig;
+        var atZero = Number(container.scrollTop || 0) <= 6;
+        var stillLoading = isHistoryLoading(doc, container);
+        if (onProgress) onProgress({ phase: stillLoading ? 'loading_older' : 'climbing', count: collected.length, words: wordCountOf(collected), step: upSteps, percent: 0 });
+        if (!stillLoading && atZero && Math.abs(newHeight - prevHeight) <= 24 && newTopSig === prevTopSig && collected.length === prevUpCount) {
+          stableTopChecks++;
+          if (stableTopChecks >= requiredTopStable) { reachedTop = true; break; }
+        } else {
+          stableTopChecks = 0;
         }
-        await waitForSettle(container, win, Math.min(quietMs, 120), Math.min(maxWaitMs, 600));
-        var snapTurn = snapshotItems(site, doc);
-        if (snapTurn.length) {
-          ordered = mergeOrderedSnapshots(ordered, snapTurn, 'down');
-          for (var si = 0; si < snapTurn.length; si++) {
-            if (snapTurn[si].domId) seenIds[snapTurn[si].domId] = true;
+        prevHeight = newHeight;
+        prevTopSig = newTopSig;
+        prevUpCount = collected.length;
+      }
+
+      // Phase 2: Start CLEAN at scrollTop=0 and sweep TOP -> BOTTOM in overlapping viewport windows.
+      // Never pre-splice Phase 1's bottom starting turns ahead of the top-to-bottom sweep (prevents scrambled order/duplicates).
+      if (!cancelled) {
+        scrollToPos(container, 0, win);
+        await waitForSettle(container, win, quietMs, maxWaitMs);
+      }
+      var ordered = snapshotItems(site, doc);
+      if (!ordered.length) ordered = collected.slice();
+
+      var downSteps = 0;
+      var reachedBottom = false;
+      var stableBottomChecks = 0;
+      var stallChecks = 0;
+      var clientH = Math.max(200, Number(container.clientHeight || (win && win.innerHeight) || 700));
+      var initialScrollH = Number(container.scrollHeight || 0);
+      var isHugeThread = initialScrollH >= 25000;
+      var baseStepPx = Math.max(240, Math.floor(clientH * (isHugeThread ? 0.85 : 0.72)));
+      var stepQuietMs = explicitQuiet ? quietMs : (isHugeThread ? 80 : quietMs);
+      var stepMaxWaitMs = explicitMaxWait ? maxWaitMs : (isHugeThread ? 600 : maxWaitMs);
+      var pos = 0;
+      var prevPos = 0;
+      var prevActualTop = -1;
+      var prevMaxScroll = Math.max(0, initialScrollH - clientH);
+      var prevOrderedCount = ordered.length;
+      var prevBottomSig = ordered.length ? ordered[ordered.length - 1].sig : '';
+      var quietNoGrowthSteps = 0;
+      var strideMult = 1;
+      var cachedMainChars = estimatePrintableMainChars(doc);
+
+      while (!cancelled && downSteps < maxDownSteps) {
+        if (shouldCancel()) { cancelled = true; break; }
+        var curScrollH = Number(container.scrollHeight || 0);
+        if (!isHugeThread && curScrollH >= 25000) {
+          isHugeThread = true;
+          baseStepPx = Math.max(240, Math.floor(clientH * 0.85));
+          if (!explicitQuiet) stepQuietMs = 80;
+          if (!explicitMaxWait) stepMaxWaitMs = 600;
+        }
+        var maxScroll = Math.max(0, curScrollH - clientH);
+        if (maxScroll <= 4) { reachedBottom = true; break; }
+
+        var currentStepPx = Math.max(baseStepPx, Math.floor(baseStepPx * strideMult));
+        prevPos = pos;
+        pos = Math.min(maxScroll, pos + currentStepPx);
+        scrollToPos(container, pos, win);
+        var loadingBefore = isHistoryLoading(doc, container);
+        var settle = await waitForSettle(
+          container,
+          win,
+          loadingBefore ? Math.max(stepQuietMs, 300) : stepQuietMs,
+          loadingBefore ? Math.max(stepMaxWaitMs, 2200) : stepMaxWaitMs
+        );
+        downSteps++;
+        var snapDown = snapshotItems(site, doc);
+        var beforeLen = ordered.length;
+        if (snapDown.length) ordered = mergeOrderedSnapshots(ordered, snapDown, 'down');
+
+        var updatedMax = Math.max(0, Number(container.scrollHeight || 0) - clientH);
+        var actualTop = Number(container.scrollTop || 0);
+        var curBottomSig = ordered.length ? ordered[ordered.length - 1].sig : prevBottomSig;
+        var maxGrew = (updatedMax - prevMaxScroll) > 40;
+        var loadingDown = isHistoryLoading(doc, container);
+        var gotNewContent = ordered.length > beforeLen || curBottomSig !== prevBottomSig;
+
+        // If we were cruising at accelerated stride on an apparently non-virtualized thread and ANY mutation
+        // or new turn appeared, immediately rewind to prevPos and drop back to 1x overlapping stride!
+        if (strideMult > 1 && ((settle && settle.mutated) || gotNewContent || loadingDown || maxGrew)) {
+          strideMult = 1;
+          quietNoGrowthSteps = 0;
+          pos = Math.max(0, prevPos);
+          prevActualTop = actualTop;
+          prevMaxScroll = updatedMax;
+          prevOrderedCount = ordered.length;
+          prevBottomSig = curBottomSig;
+          continue;
+        }
+
+        // Track clean non-virtualized quiet steps so already-mounted 500+ page threads sweep in seconds
+        if (!(settle && settle.mutated) && !loadingDown && !maxGrew && !gotNewContent) {
+          quietNoGrowthSteps++;
+          if (quietNoGrowthSteps >= 3 && updatedMax >= clientH * 12) {
+            var curChars = charCountOf(ordered);
+            if (!cachedMainChars || curChars >= cachedMainChars * 0.75) {
+              strideMult = quietNoGrowthSteps >= 10 ? 15 : (quietNoGrowthSteps >= 6 ? 6 : 2.5);
+            }
+          }
+        } else {
+          quietNoGrowthSteps = 0;
+          strideMult = 1;
+        }
+
+        // Keep pos synced if virtualization shifted scrollTop backward or forward
+        if (actualTop < prevActualTop - 40 && actualTop < pos - 40) {
+          pos = Math.max(0, actualTop);
+        } else if (actualTop > pos + baseStepPx) {
+          pos = actualTop;
+        }
+
+        var pct = updatedMax > 0 ? Math.min(99, Math.max(1, Math.round((Math.max(actualTop, pos) / updatedMax) * 100))) : 100;
+        if (onProgress) onProgress({ phase: 'sweeping', count: ordered.length, words: wordCountOf(ordered), step: downSteps, percent: pct });
+
+        if (!loadingDown && !maxGrew && (pos >= updatedMax - 12 || actualTop >= updatedMax - 12)) {
+          stableBottomChecks++;
+          if (stableBottomChecks >= 2) { reachedBottom = true; break; }
+        } else {
+          stableBottomChecks = 0;
+        }
+
+        if (!loadingDown && !maxGrew && Math.abs(actualTop - prevActualTop) <= 2 && ordered.length === prevOrderedCount && curBottomSig === prevBottomSig && downSteps >= 6) {
+          stallChecks++;
+          // If this container isn't actually scrolling at all, try the next candidate scroll container before stalling out
+          if (stallChecks === 3 && actualTop < updatedMax - Math.max(80, clientH * 0.25) && scrollPoolIdx + 1 < scrollPool.length) {
+            scrollPoolIdx++;
+            container = scrollPool[scrollPoolIdx];
+            clientH = Math.max(200, Number(container.clientHeight || (win && win.innerHeight) || 700));
+            pos = 0;
+            stallChecks = 0;
+            prevActualTop = -1;
+            prevMaxScroll = Math.max(0, Number(container.scrollHeight || 0) - clientH);
+            continue;
+          }
+          if (stallChecks >= 12) {
+            if (actualTop >= updatedMax - Math.max(80, clientH * 0.25)) reachedBottom = true;
+            break;
+          }
+        } else {
+          stallChecks = 0;
+        }
+        prevActualTop = actualTop;
+        prevMaxScroll = updatedMax;
+        prevOrderedCount = ordered.length;
+        prevBottomSig = curBottomSig;
+      }
+
+      // Phase 3: For Google AI Studio virtualized ms-chat-turn components, scroll each missing turn shell directly into view so it hydrates.
+      if (!cancelled && site.platform === 'aistudio') {
+        var seenIds = Object.create(null);
+        for (var oi = 0; oi < ordered.length; oi++) {
+          if (ordered[oi].domId) seenIds[ordered[oi].domId] = true;
+        }
+        var turnNodes = queryAllDeep(doc, 'ms-chat-turn');
+        var domOrderMap = Object.create(null);
+        for (var oi2 = 0; oi2 < turnNodes.length; oi2++) {
+          var oKey = readDomId(turnNodes[oi2]) || ('aistudio-turn-' + oi2);
+          domOrderMap[oKey] = oi2;
+        }
+        for (var ti = 0; ti < turnNodes.length && !cancelled; ti++) {
+          if (shouldCancel()) { cancelled = true; break; }
+          var turnEl = turnNodes[ti];
+          var turnKey = readDomId(turnEl) || ('aistudio-turn-' + ti);
+          if (seenIds[turnKey]) continue;
+          if (typeof turnEl.scrollIntoView === 'function') {
+            try { turnEl.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (e) { try { turnEl.scrollIntoView(); } catch (e2) {} }
+          }
+          await waitForSettle(turnEl, win, Math.min(quietMs, 90), Math.min(maxWaitMs, 600));
+          var snapTurn = snapshotItems(site, doc);
+          if (snapTurn.length) {
+            ordered = mergeOrderedSnapshots(ordered, snapTurn, 'down');
+            for (var si = 0; si < snapTurn.length; si++) {
+              if (snapTurn[si].domId) seenIds[snapTurn[si].domId] = true;
+            }
+          }
+          var aiPct = turnNodes.length ? Math.min(99, Math.round(((ti + 1) / turnNodes.length) * 100)) : 99;
+          if (onProgress) onProgress({ phase: 'sweeping', count: ordered.length, words: wordCountOf(ordered), step: downSteps + ti + 1, percent: aiPct });
+        }
+        if (turnNodes.length && ordered.length > 1) {
+          ordered.sort(function (a, b) {
+            var ia = a.domId && Object.prototype.hasOwnProperty.call(domOrderMap, a.domId) ? domOrderMap[a.domId] : 1e9;
+            var ib = b.domId && Object.prototype.hasOwnProperty.call(domOrderMap, b.domId) ? domOrderMap[b.domId] : 1e9;
+            return ia - ib;
+          });
+        }
+      }
+
+      // If user cancelled immediately before Phase 2 collected as much as Phase 1, keep the fuller snapshot
+      if (cancelled && collected.length > ordered.length) {
+        ordered = collected;
+      }
+
+      // Phase 4: Completeness audit against the page's actual printable text (while still un-virtualized)
+      beginDomPass(doc);
+      var printableMainChars;
+      try {
+        printableMainChars = estimatePrintableMainChars(doc);
+        // Self-healing check: if ChatGPT selectors missed >35% of printable <main> text, compare heading/structural recovery
+        if (!cancelled && printableMainChars >= 2000 && charCountOf(ordered) < printableMainChars * 0.65 && site.platform === 'chatgpt') {
+          var altHeading = findChatGptHeadingTurns(doc).filter(function (m) { return m.text; });
+          var altStruct = findChatGptStructuralFallback(doc).filter(function (m) { return m.text; });
+          var bestAlt = charCountOf(altHeading) >= charCountOf(altStruct) ? altHeading : altStruct;
+          var bestAltStats = roleStatsOf(bestAlt);
+          if (bestAlt.length && bestAltStats.chars >= charCountOf(ordered) * 1.35 && (bestAltStats.hasBoth || bestAlt.length > ordered.length)) {
+            ordered = bestAlt.map(function (m) {
+              var it = { role: m.role, text: m.text, domId: m.domId || null };
+              it.sig = contentSignature(it);
+              return it;
+            });
           }
         }
-        if (onProgress) onProgress({ phase: 'sweeping', count: ordered.length, words: wordCountOf(ordered), step: downSteps + ti + 1 });
+      } finally {
+        endDomPass();
       }
-      if (turnNodes.length && ordered.length > 1) {
-        ordered.sort(function (a, b) {
-          var ia = a.domId && Object.prototype.hasOwnProperty.call(domOrderMap, a.domId) ? domOrderMap[a.domId] : 1e9;
-          var ib = b.domId && Object.prototype.hasOwnProperty.call(domOrderMap, b.domId) ? domOrderMap[b.domId] : 1e9;
-          return ia - ib;
-        });
+
+      var extraLoaded = Math.max(0, ordered.length - initialCount);
+      var durationMs = Date.now() - startedAt;
+      var finalStats = roleStatsOf(ordered);
+      var oneSided = ordered.length >= 2 && (finalStats.user === 0 || finalStats.assistant === 0);
+      var totalTurnShells = site.platform === 'aistudio' ? countAiStudioTurnShells(doc) : 0;
+      var missingVirtualized = site.platform === 'aistudio' && totalTurnShells > ordered.length;
+      var capturedChars = charCountOf(ordered);
+      var coverageRatio = printableMainChars > 0 ? Math.min(1, capturedChars / printableMainChars) : 1;
+      var underCaptured = printableMainChars >= 2000 && coverageRatio < 0.65;
+      var completeCoverage = !cancelled && reachedTop && reachedBottom && !oneSided && !missingVirtualized && !underCaptured;
+      var label = site.label || site.platform || 'AI';
+      var coverageLabel = cancelled
+        ? 'Stopped early by user — ' + ordered.length + ' messages collected so far'
+        : oneSided
+          ? 'Incomplete capture: only ' + (finalStats.assistant === 0 ? 'your messages' : label + ' replies') + ' were read (' + finalStats.user + ' you · ' + finalStats.assistant + ' ' + label + '). Click "Copy layout report" or use Print / Save PDF.'
+          : missingVirtualized
+            ? 'Google AI Studio virtualizes off-screen turns — captured ' + ordered.length + ' of ' + totalTurnShells + ' turns. Re-run Capture full thread or import the prompt JSON from Google Drive → Google AI Studio.'
+            : underCaptured
+              ? 'Incomplete capture: read ~' + Math.round(coverageRatio * 100) + '% of the printable thread text (' + ordered.length + ' messages). Click "Copy layout report" so we can match this layout, or Print / Save PDF.'
+              : completeCoverage
+                ? 'Full-thread coverage verified (top to bottom)'
+                : 'Partial scroll sweep — ' + (!reachedTop ? 'older messages may still be loading at the top' : 'stopped before reaching the bottom') + '. Re-run or use Print / Save PDF.';
+      if (extraLoaded > 0 && !oneSided) {
+        coverageLabel += ' · +' + extraLoaded + ' lazy/virtualized message' + (extraLoaded === 1 ? '' : 's') + ' recovered';
       }
+
+      return buildResult(site, doc, loc, ordered, {
+        captureMode: 'full_thread',
+        initialCount: initialCount,
+        extraLoaded: extraLoaded,
+        reachedTop: reachedTop,
+        reachedBottom: reachedBottom,
+        completeCoverage: completeCoverage,
+        oneSided: oneSided,
+        underCaptured: underCaptured,
+        printableMainChars: printableMainChars,
+        coverageRatio: Math.round(coverageRatio * 1000) / 1000,
+        estimatedPages: Math.max(1, Math.round(wordCountOf(ordered) / 350)),
+        unvirtualizedByPrint: !!(unvirt && unvirt.dispatchedBeforePrint),
+        cancelled: cancelled,
+        upSteps: upSteps,
+        downSteps: downSteps,
+        scrollHeight: Number(container.scrollHeight || 0),
+        clientHeight: clientH,
+        durationMs: durationMs,
+        notice: coverageLabel
+      });
+    } finally {
+      if (container) {
+        try { scrollToPos(container, startScrollTop, win); } catch (e) {}
+      }
+      restoreUnvirtualizedCapture(unvirt);
+      endDomPass();
+      _activeMdCache = prevMdCache;
     }
-
-    // If user cancelled immediately before Phase 2 collected as much as Phase 1, keep the fuller snapshot
-    if (cancelled && collected.length > ordered.length) {
-      ordered = collected;
-    }
-
-    // Restore the user's original scroll position cleanly
-    scrollToPos(container, startScrollTop, win);
-
-    var extraLoaded = Math.max(0, ordered.length - initialCount);
-    var durationMs = Date.now() - startedAt;
-    var finalStats = roleStatsOf(ordered);
-    var oneSided = ordered.length >= 2 && (finalStats.user === 0 || finalStats.assistant === 0);
-    var totalTurnShells = site.platform === 'aistudio' ? countAiStudioTurnShells(doc) : 0;
-    var missingVirtualized = site.platform === 'aistudio' && totalTurnShells > ordered.length;
-    var completeCoverage = !cancelled && reachedTop && reachedBottom && !oneSided && !missingVirtualized;
-    var label = site.label || site.platform || 'AI';
-    var coverageLabel = cancelled
-      ? 'Stopped early by user — ' + ordered.length + ' messages collected so far'
-      : oneSided
-        ? 'Incomplete capture: only ' + (finalStats.assistant === 0 ? 'your messages' : label + ' replies') + ' were read (' + finalStats.user + ' you · ' + finalStats.assistant + ' ' + label + '). Click "Copy layout report" or use Print / Save PDF.'
-        : missingVirtualized
-          ? 'Google AI Studio virtualizes off-screen turns — captured ' + ordered.length + ' of ' + totalTurnShells + ' turns. Re-run Capture full thread or import the prompt JSON from Google Drive → Google AI Studio.'
-          : completeCoverage
-            ? 'Full-thread coverage verified (top to bottom)'
-            : 'Partial scroll sweep — ' + (!reachedTop ? 'older messages may still be loading at the top' : 'reached step limit before bottom') + '. Re-run or use Print / Save PDF.';
-    if (extraLoaded > 0 && !oneSided) {
-      coverageLabel += ' · +' + extraLoaded + ' lazy/virtualized message' + (extraLoaded === 1 ? '' : 's') + ' recovered';
-    }
-
-    return buildResult(site, doc, loc, ordered, {
-      captureMode: 'full_thread',
-      initialCount: initialCount,
-      extraLoaded: extraLoaded,
-      reachedTop: reachedTop,
-      reachedBottom: reachedBottom,
-      completeCoverage: completeCoverage,
-      oneSided: oneSided,
-      cancelled: cancelled,
-      upSteps: upSteps,
-      downSteps: downSteps,
-      scrollHeight: Number(container.scrollHeight || 0),
-      clientHeight: clientH,
-      durationMs: durationMs,
-      notice: coverageLabel
-    });
   }
 
   function toMarkdown(captured) {
@@ -1512,7 +1982,7 @@
     var markerDebug = null;
     if (site && site.platform === 'chatgpt') {
       try {
-        chatgptTierSummary = collectChatGptCandidates(doc).map(function (c) {
+        chatgptTierSummary = collectChatGptCandidates(doc, { allStrategies: true }).map(function (c) {
           return { tier: c.name, count: c.stats.count, user: c.stats.user, assistant: c.stats.assistant, chars: c.stats.chars };
         });
         markerDebug = findChatGptHeadingMarkers(doc).slice(0, 12).map(function (m) {
@@ -1528,11 +1998,12 @@
       } catch (e) {}
     }
     var report = {
-      version: '0.5.8',
+      version: '0.5.9',
       host: loc.hostname,
       pathShape: pathShape,
       supported: !!site,
       totalElements: all.length,
+      printableMainChars: estimatePrintableMainChars(doc),
       shadowHosts: shadowHosts,
       iframes: iframes,
       turnHeadingHints: { youSaid: youSaidCount, assistantSaid: assistantSaidCount },
@@ -1570,18 +2041,19 @@
     while (box.firstChild) box.removeChild(box.firstChild);
 
     var failed = state.status === 'error' || (state.status === 'done' && state.result && !state.result.ok);
-    var oneSidedDone = state.status === 'done' && state.result && state.result.ok && state.result.oneSided;
-    box.style.borderColor = failed ? '#dc2626' : (oneSidedDone ? '#d97706' : '#16794b');
+    var incompleteDone = state.status === 'done' && state.result && state.result.ok && (state.result.oneSided || state.result.underCaptured || (state.result.captureMode === 'full_thread' && !state.result.completeCoverage));
+    box.style.borderColor = failed ? '#dc2626' : (incompleteDone ? '#d97706' : '#16794b');
 
     var head = doc.createElement('div');
     head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:700;margin-bottom:4px';
     var title = doc.createElement('span');
-    title.style.color = failed ? '#f87171' : (oneSidedDone ? '#f59e0b' : '#3fb950');
+    title.style.color = failed ? '#f87171' : (incompleteDone ? '#f59e0b' : '#3fb950');
     if (state.status === 'running') {
-      title.textContent = 'SeedReflections Capture · Sweeping thread…';
+      var pctTag = (state.phase === 'sweeping' && state.percent > 0) ? (' ' + state.percent + '%') : '';
+      title.textContent = 'SeedReflections Capture · Sweeping thread' + pctTag + '…';
     } else if (failed) {
       title.textContent = '⚠ SeedReflections Capture · Not captured';
-    } else if (oneSidedDone) {
+    } else if (incompleteDone) {
       title.textContent = '⚠ SeedReflections Capture · Incomplete';
     } else if (state.status === 'done') {
       title.textContent = '✓ SeedReflections Capture ready';
@@ -1614,7 +2086,7 @@
         : 'Scanning conversation…';
       var phaseNote = state.phase === 'loading_older'
         ? 'Waiting for older messages to load… '
-        : '';
+        : (state.phase === 'unvirtualizing' ? 'Expanding virtualized turns… ' : '');
       line.textContent = phaseNote + stats + ' — Stay on this tab until capture completes.';
     } else if (state.status === 'done' && state.result && state.result.ok) {
       var r = state.result;
@@ -1622,6 +2094,10 @@
         title.textContent = '⚠ SeedReflections Capture · Incomplete';
         title.style.color = '#f59e0b';
         line.textContent = 'Only ' + (r.userCount || 0) + ' your / ' + (r.assistantCount || 0) + ' ' + (r.platformLabel || 'AI') + ' messages detected. Open SeedReflections icon to Copy layout report or Print page to PDF.';
+      } else if (r.underCaptured) {
+        title.textContent = '⚠ SeedReflections Capture · Incomplete';
+        title.style.color = '#f59e0b';
+        line.textContent = 'Captured ~' + Math.round((r.coverageRatio || 0) * 100) + '% of printable page text (' + r.messages.length + ' messages · ' + Number(r.wordCount || 0).toLocaleString() + ' words). Open SeedReflections icon to Copy layout report or Print PDF.';
       } else {
         line.textContent = 'Captured ' + r.messages.length + ' messages (' + Number(r.wordCount || 0).toLocaleString() + ' words). Click the SeedReflections toolbar icon to Save, Print PDF, or Download.';
       }
@@ -1640,6 +2116,7 @@
       count: job.count,
       words: job.words,
       step: job.step,
+      percent: job.percent || 0,
       result: job.status === 'done' ? job.result : null,
       error: job.error || null,
       startedAt: job.startedAt,
@@ -1660,6 +2137,7 @@
       count: 0,
       words: 0,
       step: 0,
+      percent: 0,
       cancelled: false,
       result: null,
       error: null,
@@ -1677,10 +2155,11 @@
             job.count = p.count || 0;
             job.words = p.words || 0;
             job.step = p.step || 0;
+            job.percent = p.percent != null ? p.percent : job.percent;
             renderTabBanner(doc, win, job);
           }
         })
-      : Promise.resolve().then(function () { return extract(doc, loc); });
+      : extractWithUnvirtualize(doc, loc, win);
 
     runner.then(function (res) {
       job.result = res;
@@ -1728,6 +2207,8 @@
 
   var api = {
     extract: extract,
+    extractWithUnvirtualize: extractWithUnvirtualize,
+    estimatePrintableMainChars: estimatePrintableMainChars,
     collectFullThread: collectFullThread,
     startTabCapture: startTabCapture,
     getTabCapture: getTabCapture,

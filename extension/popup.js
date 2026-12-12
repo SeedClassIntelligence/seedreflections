@@ -35,18 +35,25 @@
     var roles = countRoles(result.messages);
     var label = result.platformLabel || result.platform;
     var words = result.wordCount != null ? ' · ' + result.wordCount.toLocaleString() + ' words' : '';
+    var approxPages = (result.wordCount != null && result.wordCount >= 1000)
+      ? ' (~' + Math.max(1, Math.round(result.wordCount / 350)) + ' pages)'
+      : '';
     var roleText = ' (' + roles.user + ' you · ' + roles.assistant + ' ' + label + ')';
     var oneSided = !!(result.oneSided || (result.messages.length >= 2 && (roles.user === 0 || roles.assistant === 0)));
+    var underCaptured = !!result.underCaptured;
     $('p-title').textContent = result.title;
-    $('p-meta').textContent = result.messages.length + ' messages' + roleText + words;
+    $('p-meta').textContent = result.messages.length + ' messages' + roleText + words + approxPages;
     var covEl = $('p-coverage');
-    if (result.captureMode === 'full_thread' || oneSided) {
+    if (result.captureMode === 'full_thread' || oneSided || underCaptured) {
       var badge;
       var warn = false;
       if (oneSided) {
         warn = true;
         badge = '⚠ Incomplete: ' + (roles.assistant === 0 ? '0 ' + label + ' replies read' : '0 user prompts read');
-      } else if (result.reachedTop && result.reachedBottom && !result.cancelled) {
+      } else if (underCaptured) {
+        warn = true;
+        badge = '⚠ Incomplete (~' + Math.round((result.coverageRatio || 0) * 100) + '% of printable page text)';
+      } else if (result.completeCoverage && result.reachedTop && result.reachedBottom && !result.cancelled) {
         badge = '✓ 100% top-to-bottom sweep';
         if (result.extraLoaded > 0) badge += ' (+' + result.extraLoaded + ' recovered)';
       } else if (result.cancelled) {
@@ -64,7 +71,7 @@
       covEl.className = 'coverage-pill';
       show('p-coverage', false);
     }
-    if (oneSided) show('diag-box', true);
+    if (oneSided || underCaptured) show('diag-box', true);
     var firstText = String(result.messages[0].text || '');
     var totalWordsStr = result.wordCount != null ? Number(result.wordCount).toLocaleString() + ' words' : result.messages.length + ' messages';
     if ($('p-preview-label')) {
@@ -83,13 +90,20 @@
     setReadingBusy(false);
     setStatus(oneSided
       ? 'Warning: Only one side of this chat was read. Click "Copy layout report" or use Print / Save page as PDF.'
-      : (result.captureMode === 'full_thread' ? 'Full thread ready (' + result.messages.length + ' messages).' : 'Snapshot ready.'));
+      : underCaptured
+        ? 'Warning: Only part of the printable thread was read (~' + Math.round((result.coverageRatio || 0) * 100) + '%). Click "Copy layout report" or re-run Capture full thread.'
+        : (result.captureMode === 'full_thread' ? 'Full thread ready (' + result.messages.length + ' messages).' : 'Snapshot ready.'));
   }
 
   async function saveLastCapture(result) {
     try {
+      // Clear legacy duplicate printCapture key first so massive 500+ page threads stay well within chrome.storage.local quota
+      await store().remove(['printCapture']);
       await store().set({ lastCapture: { result: result, savedAt: Date.now() } });
-    } catch (e) {}
+      return true;
+    } catch (e) {
+      return false;
+    }
   }
 
   async function syncTabCaptureState() {
@@ -163,7 +177,10 @@
           return;
         }
         if (job.status === 'running') {
-          var prefix = job.phase === 'loading_older' ? 'Waiting for older messages… ' : 'Sweeping full thread… ';
+          var pctStr = (job.phase === 'sweeping' && job.percent > 0) ? (' ' + job.percent + '%') : '';
+          var prefix = job.phase === 'loading_older'
+            ? 'Waiting for older messages… '
+            : (job.phase === 'unvirtualizing' ? 'Expanding virtualized turns… ' : 'Sweeping full thread' + pctStr + '… ');
           $('sweep-title').textContent = prefix + '(' + (job.count || 0) + ' messages · ' + Number(job.words || 0).toLocaleString() + ' words)';
           return;
         }
@@ -283,7 +300,12 @@
       }
       var run = await chrome.scripting.executeScript({
         target: { tabId: tab.id },
-        func: function () { return globalThis.__seedExtract.extract(document, location); }
+        func: function () {
+          if (globalThis.__seedExtract && globalThis.__seedExtract.extractWithUnvirtualize) {
+            return globalThis.__seedExtract.extractWithUnvirtualize(document, location, window);
+          }
+          return globalThis.__seedExtract.extract(document, location);
+        }
       });
       var result = run && run[0] && run[0].result;
       if (!result || !result.ok) {
@@ -408,7 +430,12 @@
     if (!captured) return;
     setError('');
     try {
-      await store().set({ printCapture: captured });
+      // Reuse single lastCapture storage slot (print.js reads lastCapture directly) so huge 500+ page threads never hit the 10 MB quota
+      var stored = await saveLastCapture(captured);
+      if (!stored) {
+        setError('This thread is larger than browser tab preview storage. Use Save to SeedReflections or Download .md directly — all ' + captured.messages.length + ' messages are ready.');
+        return;
+      }
       chrome.tabs.create({ url: chrome.runtime.getURL('print.html?mode=' + encodeURIComponent(mode)) });
     } catch (e) {
       setError('Could not open preview tab.');
@@ -511,10 +538,16 @@
           });
         }
       } catch (e) {}
-      var savedCount = result.message_count || captured.messages.length;
-      button.textContent = '✓ Saved (' + savedCount + ' messages)';
-      show('open-sr', true);
-      setStatus('Saved ' + savedCount + ' messages (' + Number(captured.wordCount || 0).toLocaleString() + ' words) to ' + saved.server + '.');
+      var savedCount = result.message_count != null ? Number(result.message_count) : captured.messages.length;
+      if (savedCount < captured.messages.length) {
+        button.textContent = '⚠ Saved ' + savedCount + ' of ' + captured.messages.length;
+        show('open-sr', true);
+        setStatus('Warning: SeedReflections reported ' + savedCount + ' of ' + captured.messages.length + ' messages saved. Download .md as a backup too.');
+      } else {
+        button.textContent = '✓ Saved (' + savedCount + ' messages)';
+        show('open-sr', true);
+        setStatus('Saved ' + savedCount + ' messages (' + Number(captured.wordCount || 0).toLocaleString() + ' words) to ' + saved.server + '.');
+      }
     } catch (e) {
       button.textContent = 'Save to SeedReflections';
       setStatus('');

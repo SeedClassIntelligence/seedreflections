@@ -95,7 +95,8 @@ def import_json(workspace_id, content, filename="export.json"):
         prior = db.execute("SELECT * FROM tenant_imports WHERE workspace_id=? AND sha256=?", (workspace_id, digest)).fetchone()
         if prior:
             return {"import_id": prior["id"], "platform": prior["platform"],
-                    "conversations": prior["conversation_count"], "messages": prior["message_count"], "duplicate": True}
+                    "conversations": prior["conversation_count"], "messages": prior["message_count"],
+                    "message_count": prior["message_count"], "duplicate": True}
         import_id = uuid.uuid4().hex
         normalized, message_total = [], 0
         db.execute("INSERT INTO tenant_imports VALUES(?,?,?,?,?,?,?,?)",
@@ -133,7 +134,7 @@ def import_json(workspace_id, content, filename="export.json"):
         db.execute("UPDATE tenant_imports SET conversation_count=?,message_count=? WHERE id=? AND workspace_id=?",
                    (len(normalized), message_total, import_id, workspace_id))
     return {"import_id": import_id, "platform": platform, "conversations": len(normalized),
-            "messages": message_total, "items": normalized, "duplicate": False}
+            "messages": message_total, "message_count": message_total, "items": normalized, "duplicate": False}
 
 
 def overview(workspace_id):

@@ -66,7 +66,7 @@ def _make_text_pdf_bytes(pages: list[str]) -> bytes:
 class ClipperV2AndLongDocsTests(unittest.TestCase):
     def test_clipper_v2_markdown_serializer_and_manifest(self):
         manifest = json.loads((ROOT / "extension/manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.5.8")
+        self.assertEqual(manifest["version"], "0.5.9")
         self.assertEqual(sorted(manifest["permissions"]), ["activeTab", "scripting", "storage"])
         self.assertNotIn("host_permissions", manifest)
         self.assertNotIn("content_scripts", manifest)
@@ -646,6 +646,257 @@ aiContainer.parentElement = aiDoc.body;
         self.assertTrue(res["texts"][0].startswith("First prompt:"))
         self.assertTrue(res["texts"][3].startswith("Reply 2:"))
         self.assertFalse(res["hasIconNoise"])
+
+    def test_massive_500_turn_thread_beforeprint_unvirtualize_short_turns_and_coverage_audit(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "Node.js is required to test extension/lib/extract.js")
+        js_check = r"""
+const ext = require('./extension/lib/extract.js');
+function makeNode(tag, attrs, children, parent) {
+  const node = {
+    nodeType: 1,
+    tagName: tag.toUpperCase(),
+    id: (attrs && attrs.id) || '',
+    className: (attrs && attrs.className) || '',
+    _attrs: Object.assign({}, attrs || {}),
+    childNodes: [],
+    children: [],
+    parentElement: parent || null,
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this._attrs, k) ? this._attrs[k] : null; },
+    matches(sel) {
+      return sel.split(',').some(raw => {
+        const s = raw.trim();
+        if (s === '*') return true;
+        if (s === 'main') return this.tagName === 'MAIN';
+        if (s === 'main section') return this.tagName === 'SECTION' && this.closest('main') !== null;
+        if (s === 'section') return this.tagName === 'SECTION';
+        if (s === 'h5') return this.tagName === 'H5';
+        if (s === 'h6') return this.tagName === 'H6';
+        if (s === '[class*="sr-only"]') return this.className.includes('sr-only');
+        if (s === '[data-turn-id]') return this.getAttribute('data-turn-id') !== null;
+        if (s === 'section[data-turn-id]') return this.tagName === 'SECTION' && this.getAttribute('data-turn-id') !== null;
+        if (s === '[data-markdown-copy]') return this.getAttribute('data-markdown-copy') !== null;
+        if (s === '[class*="user-message"]') return this.className.includes('user-message');
+        if (s === '[data-virtualized-turn-content]') return this.getAttribute('data-virtualized-turn-content') !== null;
+        return false;
+      });
+    },
+    closest(sel) {
+      let cur = this;
+      while (cur) { if (cur.matches && cur.matches(sel)) return cur; cur = cur.parentElement; }
+      return null;
+    },
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (n) => {
+        for (const c of n.children || []) {
+          if (c.matches && c.matches(sel)) out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    },
+    appendChild(child) {
+      child.parentElement = this;
+      child.parentNode = this;
+      this.children.push(child);
+      this.childNodes.push(child);
+      return child;
+    },
+    removeChild(child) {
+      this.children = this.children.filter(c => c !== child);
+      this.childNodes = this.childNodes.filter(c => c !== child);
+      child.parentElement = null;
+      child.parentNode = null;
+      return child;
+    },
+    get textContent() { return this.childNodes.map(c => c.nodeType === 3 ? c.nodeValue : c.textContent).join(''); },
+    set textContent(v) { this.childNodes = [{ nodeType: 3, nodeValue: String(v) }]; this.children = []; }
+  };
+  for (const ch of (children || [])) {
+    if (typeof ch === 'string') node.childNodes.push({ nodeType: 3, nodeValue: ch });
+    else node.appendChild(ch);
+  }
+  return node;
+}
+
+// Build 500 turns (250 user + 250 assistant, including short replies "yes", "1", "ok")
+const allTurnNodes = [];
+for (let i = 0; i < 500; i++) {
+  const isUser = i % 2 === 0;
+  const shortReplies = ['yes', '1', 'ok', 'proceed'];
+  const text = isUser
+    ? (i % 8 === 0 ? shortReplies[(i / 8) % shortReplies.length] : `User turn ${i}: analyze MIKH section ${i} across all architectures.`)
+    : `Assistant turn ${i}: Detailed specification for MIKH section ${i}. ` + 'Architectural continuity and evidence grounding. '.repeat(6);
+  const sec = makeNode('section', { 'data-turn-id': `turn-${i}` }, [
+    makeNode(isUser ? 'h5' : 'h6', { className: 'sr-only' }, [isUser ? 'You said:' : 'ChatGPT said:']),
+    makeNode('div', isUser ? { className: 'bg-user-message' } : { 'data-markdown-copy': '1' }, [text])
+  ]);
+  allTurnNodes.push(sec);
+}
+
+const head = makeNode('head', {}, []);
+const scroller = makeNode('div', {}, []);
+scroller.clientHeight = 800;
+scroller.scrollHeight = 520000; // ~529-page thread height!
+scroller.scrollTop = 510000;
+const main = makeNode('main', {}, [], scroller);
+scroller.appendChild(main);
+// Initially ONLY the bottom 8 turns are mounted (virtualized!)
+function mountSlice(start, end) {
+  main.children = [];
+  main.childNodes = [];
+  for (let i = start; i < end; i++) main.appendChild(allTurnNodes[i]);
+}
+mountSlice(492, 500);
+
+const doc = {
+  title: 'MIKH 529-Page Thread | ChatGPT',
+  head,
+  body: scroller,
+  documentElement: scroller,
+  scrollingElement: scroller,
+  createElement(tag) { return makeNode(tag, {}, []); },
+  getElementById(id) { return head.children.find(c => c.id === id) || null; },
+  querySelectorAll(sel) { return scroller.querySelectorAll(sel); }
+};
+
+let beforePrintFired = 0;
+let afterPrintFired = 0;
+const fakeWin = {
+  innerHeight: 800,
+  Event: function (name) { this.type = name; },
+  dispatchEvent(ev) {
+    if (ev && ev.type === 'beforeprint') {
+      beforePrintFired++;
+      mountSlice(0, 500); // ChatGPT print-mode un-virtualization!
+    } else if (ev && ev.type === 'afterprint') {
+      afterPrintFired++;
+      mountSlice(492, 500); // Restores virtualized view cleanly after capture!
+    }
+  }
+};
+
+// Also build a DOM where <main> has 10,000 chars of uncaptured printable text to test honest underCaptured detection
+const partialMain = makeNode('main', {}, [
+  makeNode('section', { 'data-turn-id': 'only-1' }, [
+    makeNode('h5', { className: 'sr-only' }, ['You said:']),
+    makeNode('div', { className: 'bg-user-message' }, ['Short prompt'])
+  ]),
+  makeNode('section', { 'data-turn-id': 'only-2' }, [
+    makeNode('h6', { className: 'sr-only' }, ['ChatGPT said:']),
+    makeNode('div', { 'data-markdown-copy': '1' }, ['Short reply'])
+  ]),
+  makeNode('div', { className: 'unknown-widget-wrapper' }, ['Unmatched printable content block. '.repeat(200)])
+]);
+const partialBody = makeNode('body', {}, [partialMain]);
+const partialDoc = {
+  title: 'Partial Layout | ChatGPT',
+  body: partialBody,
+  scrollingElement: partialBody,
+  querySelectorAll(sel) { return partialBody.querySelectorAll(sel); }
+};
+
+(async () => {
+  const t0 = Date.now();
+  const quickRes = await ext.extractWithUnvirtualize(
+    doc,
+    { hostname: 'chatgpt.com', pathname: '/c/6aaf4c35-9348-83e8-ad82-5c1c5b7265fe', origin: 'https://chatgpt.com' },
+    fakeWin,
+    { quietMs: 5, maxWaitMs: 30 }
+  );
+  const fullRes = await ext.collectFullThread(
+    doc,
+    { hostname: 'chatgpt.com', pathname: '/c/6aaf4c35-9348-83e8-ad82-5c1c5b7265fe', origin: 'https://chatgpt.com' },
+    fakeWin,
+    { quietMs: 5, maxWaitMs: 30 }
+  );
+  const elapsedMs = Date.now() - t0;
+  const partialRes = ext.extract(
+    partialDoc,
+    { hostname: 'chatgpt.com', pathname: '/c/6aaf4c35-9348-83e8-ad82-5c1c5b7265fe', origin: 'https://chatgpt.com' }
+  );
+  console.log(JSON.stringify({
+    elapsedMs,
+    beforePrintFired,
+    afterPrintFired,
+    styleRemoved: !doc.getElementById('seedreflections-capture-unvirtualize'),
+    quickCount: quickRes.messages.length,
+    fullCount: fullRes.messages.length,
+    fullComplete: fullRes.completeCoverage,
+    fullUnderCaptured: fullRes.underCaptured,
+    fullCoverageRatio: fullRes.coverageRatio,
+    fullFirstText: fullRes.messages[0].text,
+    fullLastText: fullRes.messages[fullRes.messages.length - 1].text.slice(0, 30),
+    downSteps: fullRes.downSteps,
+    extraLoaded: fullRes.extraLoaded,
+    partialUnderCaptured: partialRes.underCaptured,
+    partialCoverageRatio: partialRes.coverageRatio
+  }));
+})();
+"""
+        done = subprocess.run([node, "-e", js_check], cwd=str(ROOT), capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        res = json.loads(done.stdout.strip())
+        self.assertEqual(res["quickCount"], 500)
+        self.assertEqual(res["fullCount"], 500)
+        self.assertTrue(res["fullComplete"])
+        self.assertFalse(res["fullUnderCaptured"])
+        self.assertGreaterEqual(res["fullCoverageRatio"], 0.9)
+        self.assertEqual(res["fullFirstText"], "yes")  # Short user turn preserved!
+        self.assertTrue(res["fullLastText"].startswith("Assistant turn 499:"))
+        self.assertGreaterEqual(res["beforePrintFired"], 2)
+        self.assertEqual(res["beforePrintFired"], res["afterPrintFired"])
+        self.assertTrue(res["styleRemoved"])
+        self.assertEqual(res["extraLoaded"], 492)
+        # Adaptive stride acceleration should sweep 520,000px in far fewer than 300 steps
+        self.assertLess(res["downSteps"], 300)
+        self.assertLess(res["elapsedMs"], 8000)
+        # Honest under-capture audit flags unmatched printable text
+        self.assertTrue(res["partialUnderCaptured"])
+        self.assertLess(res["partialCoverageRatio"], 0.2)
+
+    def test_hosted_integrations_import_reports_exact_message_count_for_massive_thread(self):
+        import tenant_archive_store
+
+        old_db = tenant_archive_store.DB_PATH
+        tmp = Path(tempfile.mkdtemp(prefix="sr-massive-import-"))
+        try:
+            tenant_archive_store.DB_PATH = tmp / "tenant.db"
+            tenant_archive_store.initialize()
+            messages = [
+                {
+                    "id": f"m{i + 1}",
+                    "role": "user" if i % 2 == 0 else "assistant",
+                    "content": f"Turn {i + 1}: " + ("Long MIKH architecture paragraph. " * 80),
+                }
+                for i in range(300)
+            ]
+            payload = json.dumps(
+                {
+                    "conversations": [
+                        {
+                            "id": "ext-chatgpt-massive-529",
+                            "title": "MIKH 529-Page Thread",
+                            "source_platform": "chatgpt",
+                            "messages": messages,
+                        }
+                    ]
+                }
+            )
+            res = tenant_archive_store.import_json("ws-massive", payload, "chatgpt-api.json")
+            self.assertEqual(res["messages"], 300)
+            self.assertEqual(res["message_count"], 300)
+            self.assertEqual(res["conversations"], 1)
+            # Duplicate re-import also reports exact message_count
+            dup = tenant_archive_store.import_json("ws-massive", payload, "chatgpt-api.json")
+            self.assertTrue(dup["duplicate"])
+            self.assertEqual(dup["message_count"], 300)
+        finally:
+            tenant_archive_store.DB_PATH = old_db
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":
