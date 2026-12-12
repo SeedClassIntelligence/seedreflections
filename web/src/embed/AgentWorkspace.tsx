@@ -623,6 +623,8 @@ export const AgentWorkspace: React.FC<{
   const [streaming, setStreaming] = useState(false);
   const [sseConnected, setSseConnected] = useState(false);
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
+  const [expandedActivity, setExpandedActivity] = useState<Record<string, boolean>>({});
+  const [isScrolledUp, setIsScrolledUp] = useState(false);
 
   // Context attachments & focus
   const [focusSeed, setFocusSeed] = useState<{ seed_id: string; title: string } | null>(null);
@@ -767,6 +769,7 @@ export const AgentWorkspace: React.FC<{
   const [savingCanvas, setSavingCanvas] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const userScrolledUpRef = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -1371,10 +1374,32 @@ export const AgentWorkspace: React.FC<{
     });
   }, [companionJobs]);
 
-  // Auto-scroll when in active thread
+  // Smart auto-scroll: follow new output only when the user is already near the bottom; never fight manual scrolling
+  const handleThreadScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const away = distFromBottom > 110;
+    userScrolledUpRef.current = away;
+    setIsScrolledUp((prev) => (prev === away ? prev : away));
+  }, []);
+
+  const jumpToBottom = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    userScrolledUpRef.current = false;
+    setIsScrolledUp(false);
+    el.scrollTop = el.scrollHeight;
+  }, []);
+
   useEffect(() => {
-    if (turns.length > 0 && scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    if (turns.length > 0 && scrollRef.current && !userScrolledUpRef.current) {
+      const el = scrollRef.current;
+      window.requestAnimationFrame(() => {
+        if (!userScrolledUpRef.current && scrollRef.current === el) {
+          el.scrollTop = el.scrollHeight;
+        }
+      });
     }
   }, [turns, companionJobs]);
 
@@ -2268,6 +2293,8 @@ export const AgentWorkspace: React.FC<{
     }
 
     setPendingCloudSend(null);
+    userScrolledUpRef.current = false;
+    setIsScrolledUp(false);
     const currentConvs = [...attachedConvs];
     const currentFiles = [...attachedFiles];
     setPrompt("");
@@ -4248,7 +4275,7 @@ export const AgentWorkspace: React.FC<{
       {/* Main Split: Centered AI Playground OR Active Thread + Slide-Open Right Canvas */}
       <div className="aw-body">
         <div className="aw-stage">
-          <div className="aw-thread-scroll" ref={scrollRef}>
+          <div className="aw-thread-scroll" ref={scrollRef} onScroll={handleThreadScroll}>
             {isHomeState ? (
               <div className="aw-playground-home">
                 <div className="aw-hero-greeting">
@@ -4898,108 +4925,111 @@ export const AgentWorkspace: React.FC<{
                         {turn.streaming && <span>Streaming…</span>}
                       </div>
 
-                      {turn.steps && turn.steps.length > 0 && (
-                        <div className="aw-steps">
-                          {turn.steps.map((s) => (
-                            <div key={s.id} className={`aw-step-row ${s.status}`}>
-                              <span className={`aw-step-icon ${s.status}`}>
-                                {s.status === "done" ? "✓" : "◌"}
+                      {(() => {
+                        const steps = turn.steps || [];
+                        const plan = turn.plan || [];
+                        const tools = turn.tools || [];
+                        const hasActivity = steps.length > 0 || plan.length > 0 || tools.length > 0;
+                        if (!hasActivity) return null;
+                        const isOpen = !!expandedActivity[turn.id];
+                        const activeTool = [...tools].reverse().find((t) => t.ok === undefined);
+                        const lastTool = tools[tools.length - 1];
+                        const activeStep = [...steps].reverse().find((s) => s.status === "in_progress");
+                        const lastStep = steps[steps.length - 1];
+                        const planDone = plan.filter((st) => st.status === "done").length;
+                        const summaryLabel = turn.streaming
+                          ? (activeTool?.label || activeTool?.tool || activeStep?.label || lastTool?.label || lastStep?.label || "Working…")
+                          : tools.length > 0
+                            ? `Checked ${tools.length} step${tools.length === 1 ? "" : "s"}${plan.length ? ` · ${planDone}/${plan.length} plan` : ""}`
+                            : (lastStep?.label || `Completed ${steps.length} step${steps.length === 1 ? "" : "s"}`);
+                        return (
+                          <div className={`aw-activity-wrap ${turn.streaming ? "running" : "done"}`}>
+                            <button
+                              type="button"
+                              className="aw-activity-toggle"
+                              aria-expanded={isOpen}
+                              onClick={() =>
+                                setExpandedActivity((prev) => ({ ...prev, [turn.id]: !prev[turn.id] }))
+                              }
+                            >
+                              <span className={`aw-activity-dot ${turn.streaming ? "running" : "done"}`}>
+                                {turn.streaming ? "◌" : "✓"}
                               </span>
-                              <span>{s.label}</span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {turn.plan && turn.plan.length > 0 && (
-                        <div
-                          style={{
-                            border: "1px solid var(--aw-border-subtle)",
-                            borderRadius: 10,
-                            padding: "10px 12px",
-                            marginBottom: 10,
-                            background: "var(--aw-bg-subtle, rgba(255,255,255,0.03))",
-                          }}
-                        >
-                          <div
-                            style={{
-                              fontSize: 11.5,
-                              fontWeight: 600,
-                              color: "var(--aw-text-secondary)",
-                              marginBottom: 6,
-                              display: "flex",
-                              justifyContent: "space-between",
-                            }}
-                          >
-                            <span>Execution Plan</span>
-                            <span>
-                              {turn.plan.filter((st) => st.status === "done").length} / {turn.plan.length} done
-                            </span>
-                          </div>
-                          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                            {turn.plan.map((st, idx) => (
-                              <div
-                                key={`${turn.id}-plan-${idx}`}
-                                style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: 8,
-                                  fontSize: 12.5,
-                                  color: st.status === "pending" ? "var(--aw-text-muted)" : "var(--aw-text-primary)",
-                                }}
-                              >
-                                <span
-                                  style={{
-                                    fontWeight: 700,
-                                    color:
-                                      st.status === "done"
-                                        ? "#3fb950"
-                                        : st.status === "in_progress"
-                                          ? "#58a6ff"
-                                          : "var(--aw-text-muted)",
-                                  }}
-                                >
-                                  {st.status === "done" ? "✓" : st.status === "in_progress" ? "●" : "○"}
-                                </span>
-                                <span>{st.title}</span>
+                              <span className="aw-activity-summary">{summaryLabel}</span>
+                              {tools.length > 0 && turn.streaming && (
+                                <span className="aw-activity-count">{tools.length}</span>
+                              )}
+                              <span className="aw-activity-caret">{isOpen ? "▾" : "▸"}</span>
+                            </button>
+                            {isOpen && (
+                              <div className="aw-activity-panel">
+                                {steps.length > 0 && (
+                                  <div className="aw-steps">
+                                    {steps.map((s) => (
+                                      <div key={s.id} className={`aw-step-row ${s.status}`}>
+                                        <span className={`aw-step-icon ${s.status}`}>
+                                          {s.status === "done" ? "✓" : "◌"}
+                                        </span>
+                                        <span>{s.label}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                                {plan.length > 0 && (
+                                  <div className="aw-plan-box">
+                                    <div className="aw-plan-head">
+                                      <span>Execution Plan</span>
+                                      <span>{planDone} / {plan.length} done</span>
+                                    </div>
+                                    <div className="aw-plan-list">
+                                      {plan.map((st, idx) => (
+                                        <div key={`${turn.id}-plan-${idx}`} className={`aw-plan-item ${st.status}`}>
+                                          <span className={`aw-plan-icon ${st.status}`}>
+                                            {st.status === "done" ? "✓" : st.status === "in_progress" ? "●" : "○"}
+                                          </span>
+                                          <span>{st.title}</span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+                                {tools.length > 0 && (
+                                  <>
+                                    <div className="aw-tools-row">
+                                      {tools.map((tool, idx) => {
+                                        const tKey = `${turn.id}-${idx}`;
+                                        return (
+                                          <button
+                                            key={tKey}
+                                            type="button"
+                                            className={`aw-tool-pill ${tool.ok === true ? "ok" : tool.ok === false ? "err" : ""}`}
+                                            onClick={() =>
+                                              setExpandedTools((prev) => ({ ...prev, [tKey]: !prev[tKey] }))
+                                            }
+                                          >
+                                            <span>{tool.ok === true ? "✓" : tool.ok === false ? "!" : "…"}</span>
+                                            <span>{tool.label || tool.tool}</span>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                    {tools.map((tool, idx) => {
+                                      const tKey = `${turn.id}-${idx}`;
+                                      if (!expandedTools[tKey]) return null;
+                                      return (
+                                        <div key={`${tKey}-detail`} className="aw-tool-detail">
+                                          {`args: ${JSON.stringify(tool.args, null, 2)}`}
+                                          {tool.summary ? `\n\nresult: ${tool.summary}` : ""}
+                                        </div>
+                                      );
+                                    })}
+                                  </>
+                                )}
                               </div>
-                            ))}
+                            )}
                           </div>
-                        </div>
-                      )}
-
-                      {turn.tools && turn.tools.length > 0 && (
-                        <>
-                          <div className="aw-tools-row">
-                            {turn.tools.map((tool, idx) => {
-                              const tKey = `${turn.id}-${idx}`;
-                              return (
-                                <button
-                                  key={tKey}
-                                  type="button"
-                                  className={`aw-tool-pill ${tool.ok === true ? "ok" : tool.ok === false ? "err" : ""}`}
-                                  onClick={() =>
-                                    setExpandedTools((prev) => ({ ...prev, [tKey]: !prev[tKey] }))
-                                  }
-                                >
-                                  <span>{tool.ok === true ? "✓" : tool.ok === false ? "!" : "…"}</span>
-                                  <span>{tool.label || tool.tool}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                          {turn.tools.map((tool, idx) => {
-                            const tKey = `${turn.id}-${idx}`;
-                            if (!expandedTools[tKey]) return null;
-                            return (
-                              <div key={`${tKey}-detail`} className="aw-tool-detail">
-                                {`args: ${JSON.stringify(tool.args, null, 2)}`}
-                                {tool.summary ? `\n\nresult: ${tool.summary}` : ""}
-                              </div>
-                            );
-                          })}
-                        </>
-                      )}
+                        );
+                      })()}
 
                       {turn.content && <MarkdownView content={turn.content} />}
                       {turn.error && <div className="aw-alert">{turn.error}</div>}
@@ -5344,6 +5374,16 @@ export const AgentWorkspace: React.FC<{
               </div>
             )}
           </div>
+
+          {!isHomeState && isScrolledUp && (
+            <button
+              type="button"
+              className="aw-jump-bottom"
+              onClick={jumpToBottom}
+            >
+              ↓ Jump to latest
+            </button>
+          )}
 
           {/* Bottom Composer (only shown once conversation starts; Home state uses centered Hero Composer) */}
           {!isHomeState && <div className="aw-composer-shell">{renderComposer(false)}</div>}

@@ -50,8 +50,82 @@ _EXT_TO_IMAGE_MIME = {
 
 router = APIRouter(prefix="/api/v2", tags=["work"])
 
-MAX_AGENT_STEPS = 15
-MAX_TOOL_RESULT_CHARS = 12000
+MAX_AGENT_STEPS = 10
+MAX_DEEP_WORK_STEPS = 14
+MAX_TOOL_RESULT_CHARS = 8000
+MAX_TOOLS_PER_STEP = 4
+MAX_TOOL_CALLS_PER_TURN = 14
+MAX_DEEP_WORK_TOOL_CALLS = 22
+MAX_ARCHIVE_SEARCHES_WHEN_ATTACHED = 3
+DEFAULT_MAX_TURN_COST_USD = float(os.environ.get("SEED_REFLECTIONS_MAX_TURN_COST_USD", "0.45"))
+DEFAULT_DEEP_WORK_MAX_COST_USD = float(os.environ.get("SEED_REFLECTIONS_MAX_DEEP_WORK_COST_USD", "0.85"))
+
+_OUTLINE_HEADING_RE = re.compile(
+    r"^(?:#{1,4}\s+.+|(?:volume|vol\.?|section|sec\.?|part|chapter|appendix|document)\s+[0-9ivxlcdm]+(?:\.[0-9]+)?(?:\s*[:—–\-]\s*.*)?|[0-9]{1,2}\.[0-9]{1,2}\s+[A-Z].+)$",
+    re.IGNORECASE,
+)
+_SEARCH_STOPWORDS = {
+    "the", "and", "for", "with", "from", "that", "this", "into", "your", "have", "are", "was", "were", "all", "of", "to", "in", "on", "at", "by", "or", "as", "an", "be",
+}
+
+
+def _build_conversation_outline(msgs: list[dict[str, Any]], max_chars: int = 3600) -> list[dict[str, Any]]:
+    """Extract a compact heading/section map across all chunks of a conversation or PDF in milliseconds."""
+    entries: list[dict[str, Any]] = []
+    seen: set[tuple[int, str]] = set()
+    used_chars = 0
+    for idx, m in enumerate(msgs):
+        ordinal = int(m.get("ordinal", idx))
+        text_str = str(m.get("content", ""))
+        if not text_str:
+            continue
+        offset = 0
+        chunk_hits = 0
+        for raw_line in text_str.splitlines(keepends=True):
+            stripped = raw_line.strip()
+            line_offset = offset
+            offset += len(raw_line)
+            if not stripped or len(stripped) < 4 or len(stripped) > 130:
+                continue
+            if _OUTLINE_HEADING_RE.match(stripped):
+                norm = re.sub(r"\s+", " ", stripped)
+                key = (ordinal, norm.lower())
+                if key in seen:
+                    continue
+                seen.add(key)
+                entry = {"ordinal": ordinal, "char_offset": line_offset, "heading": norm}
+                est = len(norm) + 32
+                if used_chars + est > max_chars:
+                    return entries
+                entries.append(entry)
+                used_chars += est
+                chunk_hits += 1
+                if chunk_hits >= 14:
+                    break
+    return entries
+
+
+def _compact_older_tool_results(messages: list[dict[str, Any]], *, keep_recent_tool_msgs: int = 6, max_older_chars: int = 500) -> None:
+    """Compact older tool-result messages in place so multi-step loops don't snowball input tokens."""
+    tool_indices = [
+        i
+        for i, m in enumerate(messages)
+        if m.get("role") == "user" and isinstance(m.get("content"), str) and m["content"].startswith("TOOL RESULT (")
+    ]
+    if len(tool_indices) <= keep_recent_tool_msgs:
+        return
+    to_compact = tool_indices[:-keep_recent_tool_msgs]
+    for idx in to_compact:
+        content = str(messages[idx].get("content") or "")
+        # Always preserve compact outlines and created drafts in full
+        if content.startswith("TOOL RESULT (outline_conversation") or content.startswith("TOOL RESULT (draft_artifact"):
+            continue
+        if len(content) > max_older_chars + 120:
+            header, _, body_part = content.partition("\n")
+            messages[idx]["content"] = (
+                f"{header}\n{body_part[:max_older_chars]}\n"
+                f"... [earlier tool output compacted from {len(body_part):,} chars to save context & cost]"
+            )
 
 BASE_TOOLS = [
     {
@@ -85,6 +159,17 @@ BASE_TOOLS = [
                 "limit": {"type": "integer", "minimum": 1, "maximum": 15, "default": 8},
             },
             "required": ["query"],
+        },
+    },
+    {
+        "name": "outline_conversation",
+        "description": "Instantly extract a Table of Contents / heading map (Volume, Section, Part, Chapter, Markdown headings) across ALL messages/chunks of a long conversation or multi-page PDF in one cheap call. ALWAYS call this BEFORE doing repeated searches inside a long thread or PDF.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "conversation_id": {"type": "string"},
+            },
+            "required": ["conversation_id"],
         },
     },
     {
@@ -937,6 +1022,12 @@ def _prepare_work_turn(
             if result and "total_matches" in result:
                 return f'Archive "{q}" · {result["total_matches"]} matches' if q else f'Archive · {result["total_matches"]} chats'
             return f'Searching archive "{q}"' if q else "Searching archive"
+        if name == "outline_conversation":
+            title = str((result or {}).get("title") or "").strip()[:34]
+            cnt = (result or {}).get("heading_count")
+            if title and cnt is not None:
+                return f'Outlined "{title}" · {cnt} sections'
+            return f'Outlined "{title}"' if title else "Outlining conversation"
         if name == "read_conversation":
             title = str((result or {}).get("title") or "").strip()[:34]
             return f'Read "{title}"' if title else "Reading conversation"
@@ -985,7 +1076,17 @@ def _prepare_work_turn(
             return "Searching Google Drive"
         return name
 
+    explicit_archive_request = bool(
+        re.search(
+            r"\b(all\s+conversations|whole\s+archive|entire\s+archive|other\s+(?:chats|threads|conversations)|across\s+(?:my|the)\s+archive|search\s+my\s+archive)\b",
+            str(body.prompt or ""),
+            re.IGNORECASE,
+        )
+    )
+    archive_search_calls = 0
+
     def execute_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
+        nonlocal archive_search_calls
         if isinstance(args, dict) and args.get("__tool_args_error__"):
             return {"error": str(args["__tool_args_error__"])}
         if name == "archive_inventory":
@@ -998,6 +1099,18 @@ def _prepare_work_turn(
                 allowed_ids=project_allowed_ids,
             )
         if name == "search_archive":
+            if explicit_attached_ids and not explicit_archive_request:
+                archive_search_calls += 1
+                if archive_search_calls > MAX_ARCHIVE_SEARCHES_WHEN_ATTACHED:
+                    return {
+                        "scope_guardrail": True,
+                        "notice": (
+                            "The user attached specific source conversation(s) for this request. "
+                            "Stop searching unrelated archive chats. Use `outline_conversation`, `search_in_conversation`, "
+                            "and `read_conversation` on the attached conversation ID(s), or answer the user honestly about "
+                            "which requested documents are present vs. absent in the attached thread."
+                        ),
+                    }
             query_str = str(args.get("query") or "")
             rows, total_matches = archive_bridge.list_conversations(
                 runtime,
@@ -1023,6 +1136,34 @@ def _prepare_work_turn(
                     for r in rows
                 ],
             }
+        if name == "outline_conversation":
+            req_cid = str(args.get("conversation_id") or "").strip()
+            if project_allowed_ids is not None and req_cid not in project_allowed_ids:
+                return {"error": "This conversation is outside the active isolated project."}
+            found = archive_bridge.get_conversation(runtime, ws_id, req_cid)
+            if not found:
+                return {"error": "Conversation not found in this workspace."}
+            msgs = found.get("messages") or []
+            conv_meta = found.get("conversation") if isinstance(found.get("conversation"), dict) else found
+            cid = conv_meta.get("id") or conv_meta.get("conversation_id") or req_cid
+            title = conv_meta.get("title") or "Untitled"
+            outline = _build_conversation_outline(msgs, max_chars=4200)
+            note_source(cid, title, sorted({int(e["ordinal"]) for e in outline})[:20])
+            return {
+                "conversation_id": cid,
+                "title": title,
+                "total_messages": len(msgs),
+                "total_chars": sum(len(str(m.get("content", ""))) for m in msgs),
+                "heading_count": len(outline),
+                "headings": outline,
+                "hint": "Use read_conversation(conversation_id, start=ordinal, count=4) to read any section in full.",
+            }
+        if name == "outline_conversation":
+            title = str((result or {}).get("title") or "").strip()[:34]
+            cnt = (result or {}).get("heading_count")
+            if title and cnt is not None:
+                return f'Outlined "{title}" · {cnt} sections'
+            return f'Outlined "{title}"' if title else "Outlining conversation"
         if name == "read_conversation":
             req_cid = str(args.get("conversation_id") or "").strip()
             if project_allowed_ids is not None and req_cid not in project_allowed_ids:
@@ -1100,7 +1241,19 @@ def _prepare_work_turn(
             cid = conv_meta.get("id") or conv_meta.get("conversation_id") or str(args.get("conversation_id") or "")
             title = conv_meta.get("title") or "Untitled"
             q_lower = query_raw.lower()
-            terms = [t for t in q_lower.split() if len(t) >= 2] or [q_lower]
+            q_norm = re.sub(r"[\u2014\u2013\-_:;\"'()\[\]]+", " ", q_lower)
+            raw_tokens = [t for t in re.split(r"\s+", q_norm) if len(t) >= 2 and t not in _SEARCH_STOPWORDS]
+            # Also expand zero-padded section numbers ("01" -> "1") so "Sections 01-10" matches "SECTION 1"
+            terms: list[str] = []
+            for t in raw_tokens:
+                if t not in terms:
+                    terms.append(t)
+                if t.isdigit() and t.startswith("0") and len(t) > 1:
+                    unpadded = t.lstrip("0") or "0"
+                    if unpadded not in terms:
+                        terms.append(unpadded)
+            if not terms:
+                terms = [q_lower]
             matches = []
             matched_ordinals = []
             for idx, m in enumerate(msgs):
@@ -1109,7 +1262,7 @@ def _prepare_work_turn(
                 pos = lower.find(q_lower)
                 score = 0
                 if pos != -1:
-                    score = len(terms) + 2
+                    score = len(terms) + 3
                 else:
                     hit_positions = [lower.find(t) for t in terms if lower.find(t) != -1]
                     if not hit_positions:
@@ -1349,14 +1502,24 @@ def _prepare_work_turn(
         if mcp_server_names
         else ""
     )
+    attached_focus_prompt = (
+        "\n\nATTACHED SOURCE FOCUS: The user explicitly attached specific conversation(s)/document(s) above. "
+        "Start by inspecting the attached source(s) using the embedded <attached_outline> (or `outline_conversation`), "
+        "`search_in_conversation`, and `read_conversation`. Do NOT spam `search_archive` across unrelated workspace chats. "
+        "If some requested volumes or sections do NOT exist inside the attached thread, clearly report what IS present "
+        "and what is NOT present in the attached thread — do not burn dozens of tool calls chasing missing sections across "
+        "unrelated chats. Keep tool calls tight and purposeful (typically 2–6 calls), then deliver a complete, well-structured answer."
+        if explicit_attached_ids and not explicit_archive_request
+        else ""
+    )
     messages: list[dict[str, Any]] = [
         {
             "role": "system",
             "content": (
                 "You are the SeedReflections Workspace partner. Help the user do real, verified work using "
                 "exact full-archive analytics (`archive_inventory` — ALWAYS call this first for archive-wide counts, "
-                "most-discussed projects, platform breakdowns, or rankings), archive search (`search_archive`, "
-                "`read_conversation`, `search_in_conversation`), web research (`search_web`, `fetch_url` for URLs the user provides), "
+                "most-discussed projects, platform breakdowns, or rankings), thread/PDF outlining (`outline_conversation`), "
+                "archive search (`search_archive`, `read_conversation`, `search_in_conversation`), web research (`search_web`, `fetch_url` for URLs the user provides), "
                 + (
                     "local Python execution (`run_python` — stage outputs in `./outputs/` to produce downloadable "
                     "`.xlsx`, `.csv`, `.json`, `.html`, `.zip`, or `.md` deliverables), "
@@ -1374,8 +1537,10 @@ def _prepare_work_turn(
                 "(3) Present rankings and comparisons cleanly (tables or crisp bulleted breakdowns) using exact counts "
                 "from `archive_inventory` / `total_matches`. "
                 "(4) When an attached source is marked preview_only=\"true\" or has an archived_conversation_id, "
-                "use search_in_conversation and paged read_conversation(conversation_id, start, char_offset) "
-                "to inspect the full text rather than assuming the preview is complete."
+                "check its <attached_outline> or call `outline_conversation` first, then use `search_in_conversation` and "
+                "paged `read_conversation(conversation_id, start, char_offset)` to read the exact sections needed — "
+                "never spam repetitive searches."
+                + attached_focus_prompt
                 + project_isolation_prompt
                 + memory_block
                 + skills_block
@@ -1409,8 +1574,16 @@ def _prepare_work_turn(
                 clipped = True
             snippet_lines.append(f"[{m.get('ordinal', i)}] {m.get('role', 'user')}: {raw_c[:1200]}")
         preview_attr = ' preview_only="true"' if clipped else ""
+        outline_xml = ""
+        if clipped and len(all_msgs) > 12:
+            outline_entries = _build_conversation_outline(all_msgs, max_chars=2600)
+            if outline_entries:
+                outline_lines = [f"chunk {e['ordinal']}: {e['heading']}" for e in outline_entries]
+                outline_xml = "\n<attached_outline>\n" + "\n".join(outline_lines) + "\n</attached_outline>"
         attachment_blocks.append(
-            f"<attached_source type=\"conversation\" id=\"{cid}\" title=\"{title}\" total_messages=\"{len(all_msgs)}\" total_chars=\"{total_chars}\"{preview_attr}>\n"
+            f"<attached_source type=\"conversation\" id=\"{cid}\" title=\"{title}\" total_messages=\"{len(all_msgs)}\" total_chars=\"{total_chars}\"{preview_attr}>"
+            + outline_xml
+            + "\n"
             + "\n".join(snippet_lines)
             + "\n</attached_source>"
         )
@@ -1618,10 +1791,23 @@ def _prepare_work_turn(
         try:
             seen_tool_calls: dict[str, int] = {}
             cancelled = False
+            is_deep_turn = max_steps > MAX_AGENT_STEPS
+            max_tool_calls = MAX_DEEP_WORK_TOOL_CALLS if is_deep_turn else MAX_TOOL_CALLS_PER_TURN
+            max_turn_cost = DEFAULT_DEEP_WORK_MAX_COST_USD if is_deep_turn else DEFAULT_MAX_TURN_COST_USD
+            total_tool_calls = 0
+            budget_stop_reason = ""
             for step_idx in range(max_steps):
                 if cancel_check and cancel_check():
                     cancelled = True
                     break
+                if total_tool_calls >= max_tool_calls:
+                    budget_stop_reason = f"tool call budget ({max_tool_calls} calls)"
+                    break
+                if total_cost >= max_turn_cost * 0.78 and step_idx >= 1:
+                    budget_stop_reason = f"per-turn cost guardrail (${max_turn_cost:.2f})"
+                    break
+                if step_idx >= 2:
+                    _compact_older_tool_results(messages, keep_recent_tool_msgs=6, max_older_chars=500)
                 step_label = (
                     "Analyzing request and workspace context"
                     if step_idx == 0
@@ -1657,10 +1843,27 @@ def _prepare_work_turn(
                 messages.append({"role": "assistant", "content": "".join(step_text_parts) or "[tool_calls]"})
                 duplicate_only = True
                 last_sig = ""
+                remaining_budget = max(0, max_tool_calls - total_tool_calls)
+                allowed_this_step = min(MAX_TOOLS_PER_STEP, remaining_budget)
+                if len(step_tool_calls) > allowed_this_step:
+                    skipped_count = len(step_tool_calls) - allowed_this_step
+                    step_tool_calls = step_tool_calls[:allowed_this_step]
+                    if allowed_this_step == 0:
+                        budget_stop_reason = f"tool call budget ({max_tool_calls} calls)"
+                        break
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            f"SYSTEM BUDGET NOTICE: Executed the first {allowed_this_step} tool calls and skipped "
+                            f"{skipped_count} excess parallel calls to keep response fast and cost low. "
+                            "Synthesize your findings and answer the user directly."
+                        ),
+                    })
                 for tc in step_tool_calls:
                     if cancel_check and cancel_check():
                         cancelled = True
                         break
+                    total_tool_calls += 1
                     start_label = _format_tool_label(tc.name, tc.arguments)
                     yield ("tool_call", {"id": tc.id, "tool": tc.name, "label": start_label, "args": tc.arguments})
                     call_sig = f"{tc.name}:{json.dumps(tc.arguments, sort_keys=True, ensure_ascii=False)}"
@@ -1711,12 +1914,23 @@ def _prepare_work_turn(
                 if duplicate_only and seen_tool_calls.get(last_sig, 0) >= 3:
                     break
 
-            # Guarantee the user NEVER gets an empty reply if all agent steps were tool calls
+            # Guarantee the user NEVER gets an empty reply if all agent steps were tool calls or budget was reached
             if not cancelled and not "".join(final_answer_parts).strip():
+                _compact_older_tool_results(messages, keep_recent_tool_msgs=4, max_older_chars=380)
                 yield ("step", {"id": "work-loop", "label": "Finalizing grounded response", "status": "in_progress"})
+                budget_note = (
+                    f" Note: stopped gathering additional tool calls after reaching the {budget_stop_reason}."
+                    if budget_stop_reason
+                    else ""
+                )
                 messages.append({
                     "role": "user",
-                    "content": "Synthesize a clear, direct, grounded final response for the user now based strictly on the tool results above. Do not call any more tools and do not include raw conversation hex IDs.",
+                    "content": (
+                        "Synthesize a clear, direct, grounded final response for the user now based strictly on "
+                        "the tool results above. Explicitly list what was found, any artifacts saved, and anything "
+                        "that was NOT present in the inspected source(s). Do not call any more tools and do not "
+                        f"include raw conversation hex IDs.{budget_note}"
+                    ),
                 })
                 for evt in runtime.gateway.stream_chat(route, messages, [], caller="workspace_stream"):
                     if evt.kind == "delta":
@@ -1728,6 +1942,21 @@ def _prepare_work_turn(
                         total_cost = round(total_cost + evt.cost_usd, 6)
                         if evt.model:
                             actual_model_used = evt.model
+                if not "".join(final_answer_parts).strip():
+                    draft_titles = ", ".join(str(d.get("title") or "Draft") for d in drafts_created)
+                    fallback_lines = [
+                        f"I inspected **{len(cited_sources)}** source(s) across {total_tool_calls} step(s).",
+                    ]
+                    if draft_titles:
+                        fallback_lines.append(f"Saved draft artifact(s): **{draft_titles}** (click **Open in Canvas** below to review).")
+                    if budget_stop_reason:
+                        fallback_lines.append(
+                            f"Stopped automatically at the {budget_stop_reason} to prevent runaway spend. "
+                            "Ask me to continue from a specific Volume or Section and I will pull it directly."
+                        )
+                    fallback_msg = "\n\n".join(fallback_lines)
+                    final_answer_parts.append(fallback_msg)
+                    yield ("delta", {"text": fallback_msg})
                 yield ("step", {"id": "work-loop", "label": "Response complete", "status": "done"})
 
             routing_out = (
@@ -1832,7 +2061,7 @@ def launch_deep_work_job(
         body,
         session,
         runtime,
-        max_steps=20,
+        max_steps=MAX_DEEP_WORK_STEPS,
         cancel_check=_check_cancel,
     )
     job = store.create_job(
