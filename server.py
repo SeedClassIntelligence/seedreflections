@@ -291,9 +291,12 @@ def stream_multipart_upload(stream, content_length, content_type):
 def process_import_job(job_id, filename, staged_path):
     try:
         update_import_job(job_id, status="running", stage="validating", progress=15)
-        update_import_job(job_id, stage="extracting", progress=35)
-        archive = import_document_path(staged_path, filename)
-        update_import_job(job_id, stage="indexing", progress=80)
+        update_import_job(job_id, stage="extracting", progress=25)
+        def _on_progress(done, total):
+            pct = 25 + int(55 * (done / max(1, total)))
+            update_import_job(job_id, status="running", stage=f"extracting page {done}/{total}", progress=min(80, max(25, pct)))
+        archive = import_document_path(staged_path, filename, progress_cb=_on_progress)
+        update_import_job(job_id, stage="indexing", progress=85)
         result = {
             "import_id": archive["import_id"], "platform": archive["platform"],
             "message_count": archive["message_count"], "coverage": archive.get("coverage"),
@@ -310,7 +313,11 @@ def process_import_job(job_id, filename, staged_path):
 def process_tenant_import_job(workspace_id, job_id, filename, staged_path):
     try:
         tenant_update_import_job(workspace_id,job_id,status="running",stage="extracting",progress=25)
-        result=tenant_import_document_path(workspace_id,staged_path,filename)
+        def _on_tenant_progress(done, total):
+            pct = 25 + int(60 * (done / max(1, total)))
+            tenant_update_import_job(workspace_id,job_id,status="running",stage=f"extracting page {done}/{total}",progress=min(85, max(25, pct)))
+        result=tenant_import_document_path(workspace_id,staged_path,filename,progress_cb=_on_tenant_progress)
+        tenant_update_import_job(workspace_id,job_id,status="running",stage="preserving source",progress=92)
         source=tenant_preserve_source(workspace_id,result["import_id"],staged_path,filename,result.get("coverage") or {})
         result["source_id"]=source["id"]
         tenant_update_import_job(workspace_id,job_id,status="complete",stage="complete",progress=100,result_json=result)

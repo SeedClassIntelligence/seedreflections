@@ -1,6 +1,7 @@
 """Workspace SSE event stream, persistent Work Studio sessions, diff proposals, and decisions."""
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import os
@@ -436,7 +437,7 @@ def delete_work_session(
     return {"deleted": True, "session_id": session_id}
 
 
-MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024
+MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
 UPLOAD_CHUNK_BYTES = 64 * 1024
 
 
@@ -535,7 +536,7 @@ async def extract_workspace_attachment(
     ext = Path(filename).suffix.lower()
     binary_doc_exts = {".pdf", ".docx", ".xlsx", ".xlsm", ".zip"}
     try:
-        ingested = document_ingest.ingest_uploaded_bytes(filename, raw)
+        ingested = await asyncio.to_thread(document_ingest.ingest_uploaded_bytes, filename, raw)
         if isinstance(ingested, dict):
             coverage = ingested.get("coverage") if isinstance(ingested.get("coverage"), dict) else None
             convs = ingested.get("conversations") or []

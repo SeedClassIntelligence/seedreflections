@@ -1653,10 +1653,13 @@ export const AgentWorkspace: React.FC<{
     try {
       for (const file of arr) {
         const lowerName = file.name.toLowerCase();
+        const isLargeDocument =
+          /\.(pdf|docx|xlsx|xlsm|md|txt|html?|rtf)$/i.test(lowerName) && file.size > 5 * 1024 * 1024;
         const isArchiveExport =
           lowerName === "conversations.json" ||
           lowerName === "chat.json" ||
           lowerName.endsWith(".jsonl") ||
+          isLargeDocument ||
           ((lowerName.endsWith(".json") || lowerName.endsWith(".zip")) && file.size > 5 * 1024 * 1024);
         if (isArchiveExport) {
           const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
@@ -1684,7 +1687,13 @@ export const AgentWorkspace: React.FC<{
             stage?: string;
             progress?: number;
             error?: string;
-            result?: { conversations?: unknown[] | number; messages?: number; message_count?: number; duplicate?: boolean };
+            result?: {
+              conversations?: Array<{ id?: string; title?: string; platform?: string }> | number;
+              items?: Array<{ id?: string; title?: string; platform?: string }>;
+              messages?: number;
+              message_count?: number;
+              duplicate?: boolean;
+            };
           } | null = null;
           for (let attempt = 0; attempt < 600; attempt += 1) {
             const job = await apiJson<{
@@ -1692,7 +1701,13 @@ export const AgentWorkspace: React.FC<{
               stage?: string;
               progress?: number;
               error?: string;
-              result?: { conversations?: unknown[] | number; messages?: number; message_count?: number; duplicate?: boolean };
+              result?: {
+                conversations?: Array<{ id?: string; title?: string; platform?: string }> | number;
+                items?: Array<{ id?: string; title?: string; platform?: string }>;
+                messages?: number;
+                message_count?: number;
+                duplicate?: boolean;
+              };
             }>(`/api/v2/imports/jobs/${encodeURIComponent(accepted.job_id)}`);
             if (job.status === "complete") {
               finalJob = job;
@@ -1701,15 +1716,14 @@ export const AgentWorkspace: React.FC<{
             if (job.status === "failed") {
               throw new Error(job.error || "Archive import failed.");
             }
-            if (attempt > 0 && attempt % 5 === 0) {
-              const stageLabel = job.stage ? ` (${job.stage})` : "";
-              setImportBanner({
-                state: "working",
-                title: `Indexing ${file.name} (${sizeMb} MB)${stageLabel}…`,
-                detail: "Your conversations and suggestions will appear below as soon as indexing finishes.",
-              });
-            }
-            await new Promise((r) => window.setTimeout(r, 1000));
+            const pctLabel = typeof job.progress === "number" ? ` · ${job.progress}%` : "";
+            const stageLabel = job.stage ? ` (${job.stage}${pctLabel})` : pctLabel;
+            setImportBanner({
+              state: "working",
+              title: `Indexing ${file.name} (${sizeMb} MB)${stageLabel}…`,
+              detail: "Extracting full text and indexing into your Library so the Workspace can search every page.",
+            });
+            await new Promise((r) => window.setTimeout(r, 800));
           }
           await loadSourcesAndArtifacts(libraryQuery);
           callbacks?.onSourcesImported?.();
@@ -1722,19 +1736,34 @@ export const AgentWorkspace: React.FC<{
             continue;
           }
           const res = finalJob.result;
+          const convItems = Array.isArray(res?.items)
+            ? res.items
+            : Array.isArray(res?.conversations)
+              ? res.conversations
+              : [];
+          if (isLargeDocument && convItems.length === 1 && convItems[0]?.id) {
+            const c = convItems[0];
+            setAttachedConvs((prev) =>
+              prev.some((x) => x.conversation_id === c.id)
+                ? prev
+                : [...prev, { conversation_id: String(c.id), title: String(c.title || file.name), platform: String(c.platform || "document_upload") }]
+            );
+          }
           const convCount = Array.isArray(res?.conversations)
             ? res.conversations.length
-            : Number(res?.conversations || 0);
+            : Number(res?.conversations || convItems.length || 0);
           const msgCount = Number(res?.messages ?? res?.message_count ?? 0);
           const statsParts: string[] = [];
           if (convCount > 0) statsParts.push(`${convCount.toLocaleString()} conversation${convCount === 1 ? "" : "s"}`);
-          if (msgCount > 0) statsParts.push(`${msgCount.toLocaleString()} messages`);
+          if (msgCount > 0) statsParts.push(`${msgCount.toLocaleString()} sections/messages`);
           const statsText = statsParts.length ? statsParts.join(" · ") : "Indexed";
           const dupNote = res?.duplicate ? " (already in Library — no duplicate created)" : "";
           setImportBanner({
             state: "done",
             title: `Ready: ${file.name} — ${statsText}${dupNote}`,
-            detail: "Search or pick any conversation or suggested seed below to open it or add it straight to your Workspace.",
+            detail: isLargeDocument
+              ? "Attached to this Workspace and indexed in your Library — ask anything across all pages."
+              : "Search or pick any conversation or suggested seed below to open it or add it straight to your Workspace.",
           });
           continue;
         }

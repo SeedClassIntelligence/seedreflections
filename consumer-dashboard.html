@@ -4855,10 +4855,15 @@ function renderImportProgress(job) {
   panel.innerHTML = '<div class="import-progress-meta"><strong>' + escHtml(job.filename) + '</strong><span>' + escHtml(job.stage) + ' · ' + job.progress + '%</span></div><div class="import-progress-track"><div class="import-progress-fill" style="width:' + job.progress + '%"></div></div>' + (job.error ? '<div style="color:var(--red);font-size:12px;margin-top:8px">' + escHtml(job.error) + '</div>' : '');
 }
 
+var _activeImportPollToken = 0;
+
 async function waitForImportJob(jobId, thinkingBubble) {
+  var myToken = ++_activeImportPollToken;
   for (;;) {
+    if (myToken !== _activeImportPollToken) return;
     var response = await productFetch('/archive/jobs/' + encodeURIComponent(jobId));
     var job = await response.json();
+    if (myToken !== _activeImportPollToken) return;
     if (!response.ok) throw new Error(job.error || job.detail || 'Import job unavailable');
     renderImportProgress(job);
     if (job.status === 'complete') {
@@ -7275,6 +7280,8 @@ async function runReflectionOnSelectedThreads() {
 async function handleFileUpload(eventOrFile) {
   var isFile = (typeof File !== 'undefined') && (eventOrFile instanceof File);
   var file = isFile ? eventOrFile : (eventOrFile && eventOrFile.target && eventOrFile.target.files ? eventOrFile.target.files[0] : null);
+  // Clear input immediately so re-selecting the same file always fires onchange even while a previous job is polling
+  if (!isFile && eventOrFile && eventOrFile.target) eventOrFile.target.value = '';
   var supported = /\.(json|jsonl|pdf|docx|xlsx|xlsm|html?|txt|md|rtf|csv|tsv|zip|xml|log)$/i;
   if (!file || !supported.test(file.name)) {
     showToast('This file type is not supported yet.');
@@ -7284,6 +7291,7 @@ async function handleFileUpload(eventOrFile) {
   appendChat('Uploaded file: **' + escHtml(file.name) + '**', 'user');
 
   var thinkingBubble = appendChat('Parsing transcript archive...', 'assistant');
+  renderImportProgress({ filename: file.name, stage: 'uploading', progress: 10 });
 
   var formData = new FormData();
   formData.append('file', file);
@@ -7301,10 +7309,9 @@ async function handleFileUpload(eventOrFile) {
     await waitForImportJob(data.job_id, thinkingBubble);
   } catch (error) {
     thinkingBubble.remove();
+    renderImportProgress({ filename: file.name, stage: 'failed', progress: 100, error: error.message || 'The file could not be processed.' });
     appendChat('Import failed: ' + escHtml(error.message || 'The file could not be processed.'), 'assistant');
     showToast(error.message || 'Could not process file.');
-  } finally {
-    if (!isFile && eventOrFile && eventOrFile.target) eventOrFile.target.value = '';
   }
 }
 

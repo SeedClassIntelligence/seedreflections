@@ -898,6 +898,50 @@ const partialDoc = {
             tenant_archive_store.DB_PATH = old_db
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_large_pdf_uses_progress_callbacks_chunks_messages_and_resets_file_input(self):
+        import tenant_archive_store
+
+        pages = [f"Section {i}\n" + ("Detailed architecture notes for page content. " * 25) for i in range(1, 31)]
+        pdf_bytes = _make_text_pdf_bytes(pages)
+        tmp = Path(tempfile.mkdtemp(prefix="sr-pdf-progress-"))
+        old_db = tenant_archive_store.DB_PATH
+        try:
+            pdf_path = tmp / "Massive_Thread.pdf"
+            pdf_path.write_bytes(pdf_bytes)
+            tenant_archive_store.DB_PATH = tmp / "tenant.db"
+            tenant_archive_store.initialize()
+            ticks: list[tuple[int, int]] = []
+            res = tenant_archive_store.import_document_path(
+                "ws-pdf-prog",
+                pdf_path,
+                "Massive_Thread.pdf",
+                progress_cb=lambda done, total: ticks.append((done, total)),
+            )
+            self.assertEqual(res["coverage"]["status"], "complete")
+            self.assertEqual(res["coverage"]["detected"], 30)
+            self.assertEqual(res["coverage"]["processed"], 30)
+            self.assertGreaterEqual(len(ticks), 2)
+            self.assertEqual(ticks[-1], (30, 30))
+            # Multi-page PDF must be split into multiple readable/searchable chunks rather than 1 giant blob
+            self.assertGreater(res["message_count"], 1)
+        finally:
+            tenant_archive_store.DB_PATH = old_db
+            shutil.rmtree(tmp, ignore_errors=True)
+
+        # Verify frontend guards: immediate file-input clear + poll token + Workspace large-PDF async routing
+        dash_html = (ROOT / "consumer-dashboard.html").read_text(encoding="utf-8")
+        upload_fn_start = dash_html.index("async function handleFileUpload(eventOrFile)")
+        upload_fn_body = dash_html[upload_fn_start : upload_fn_start + 1200]
+        self.assertLess(
+            upload_fn_body.index("eventOrFile.target.value = ''"),
+            upload_fn_body.index("await productFetch('/upload_export'"),
+        )
+        self.assertIn("_activeImportPollToken", dash_html)
+
+        ws_tsx = (ROOT / "web/src/embed/AgentWorkspace.tsx").read_text(encoding="utf-8")
+        self.assertIn("isLargeDocument", ws_tsx)
+        self.assertIn("isLargeDocument ||", ws_tsx)
+
 
 if __name__ == "__main__":
     unittest.main()

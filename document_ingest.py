@@ -55,16 +55,77 @@ def _clean_pdf_page_text(text, strip_print_chrome=False):
     return cleaned.strip()
 
 
-def _pdf(content):
-    from pypdf import PdfReader
-    reader = PdfReader(io.BytesIO(content))
+def _extract_pdf_raw_pages(content, progress_cb=None):
+    """Extract per-page text using fast C-native PDFium (pypdfium2) when available, falling back to pypdf."""
     raw_pages = []
+    try:
+        import pypdfium2 as pdfium
+    except Exception:
+        pdfium = None
+
+    if pdfium is not None:
+        doc = None
+        try:
+            doc = pdfium.PdfDocument(content)
+            total = len(doc)
+            report_every = max(1, min(25, total // 20)) if total else 1
+            for index in range(1, total + 1):
+                page = None
+                textpage = None
+                try:
+                    page = doc[index - 1]
+                    textpage = page.get_textpage()
+                    text = textpage.get_text_range() or ""
+                except Exception:
+                    text = ""
+                finally:
+                    if textpage is not None:
+                        try:
+                            textpage.close()
+                        except Exception:
+                            pass
+                    if page is not None:
+                        try:
+                            page.close()
+                        except Exception:
+                            pass
+                raw_pages.append((index, text))
+                if progress_cb and (index == total or index % report_every == 0):
+                    try:
+                        progress_cb(index, total)
+                    except Exception:
+                        pass
+            return raw_pages, total
+        except Exception:
+            raw_pages = []
+        finally:
+            if doc is not None:
+                try:
+                    doc.close()
+                except Exception:
+                    pass
+
+    from pypdf import PdfReader
+
+    reader = PdfReader(io.BytesIO(content))
+    total = len(reader.pages)
+    report_every = max(1, min(15, total // 20)) if total else 1
     for index, page in enumerate(reader.pages, 1):
         try:
             text = page.extract_text() or ""
         except Exception:
             text = ""
         raw_pages.append((index, text))
+        if progress_cb and (index == total or index % report_every == 0):
+            try:
+                progress_cb(index, total)
+            except Exception:
+                pass
+    return raw_pages, total
+
+
+def _pdf(content, progress_cb=None):
+    raw_pages, total_pages = _extract_pdf_raw_pages(content, progress_cb=progress_cb)
     # Strip repeating ChatGPT print footer noise when detected across multiple pages
     banner_hits = sum(1 for _, t in raw_pages if "Take your curiosity further" in t or "Scan to get the ChatGPT app" in t)
     strip_chrome = banner_hits >= 2
@@ -80,7 +141,7 @@ def _pdf(content):
             chrome_only_pages.append(index)
         else:
             unreadable.append(index)
-    detected_content_pages = len(reader.pages) - len(chrome_only_pages)
+    detected_content_pages = total_pages - len(chrome_only_pages)
     coverage = {
         "unit": "pages",
         "detected": detected_content_pages,
@@ -155,10 +216,10 @@ def _zip(content):
                                            "unreadable": failures, "status": "complete" if not failures else "partial"}
 
 
-def extract_document(content, filename, allow_zip=True):
+def extract_document(content, filename, allow_zip=True, progress_cb=None):
     extension = Path(filename).suffix.lower()
     if extension == ".pdf":
-        text, coverage = _pdf(content)
+        text, coverage = _pdf(content, progress_cb=progress_cb)
     elif extension == ".docx":
         text, coverage = _docx(content)
     elif extension in {".xlsx", ".xlsm"}:
@@ -214,7 +275,7 @@ def archive_coverage(conversations):
     return coverage
 
 
-def import_document(content, filename):
+def import_document(content, filename, progress_cb=None):
     existing = find_source_import(content)
     if existing:
         return {**existing, "filename": Path(filename).name}
@@ -223,7 +284,7 @@ def import_document(content, filename):
         result = import_json(content, filename)
         coverage = archive_coverage(result["conversations"])
     else:
-        extracted = extract_document(content, filename)
+        extracted = extract_document(content, filename, progress_cb=progress_cb)
         coverage = extracted["coverage"]
         result = import_text(extracted["text"], Path(filename).stem, filename)
     media_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
@@ -231,11 +292,11 @@ def import_document(content, filename):
     return {**result, "coverage": coverage, "filename": Path(filename).name}
 
 
-def import_document_path(path, filename):
+def import_document_path(path, filename, progress_cb=None):
     source = Path(path)
     if source.suffix.lower() == ".json" or Path(filename).suffix.lower() == ".json":
         result = import_json_path(source, filename)
         coverage = archive_coverage(result["conversations"])
         preserve_source_path(result["import_id"], filename, "application/json", source, coverage)
         return {**result, "coverage":coverage, "filename":Path(filename).name}
-    return import_document(source.read_bytes(), filename)
+    return import_document(source.read_bytes(), filename, progress_cb=progress_cb)

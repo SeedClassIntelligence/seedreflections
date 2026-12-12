@@ -653,7 +653,7 @@ def list_import_jobs(workspace_id):
     return [get_import_job(workspace_id,row["id"]) for row in rows]
 
 
-def import_document_path(workspace_id, path, filename):
+def import_document_path(workspace_id, path, filename, progress_cb=None):
     source=Path(path)
     if Path(filename).suffix.lower()==".json":
         result=import_json_path(workspace_id,source,filename)
@@ -662,10 +662,13 @@ def import_document_path(workspace_id, path, filename):
         if not result["coverage"]["detected"]:
             result["coverage"]={"unit":"archive","detected":result["conversations"],"processed":result["conversations"],"unreadable":[],"status":"complete"}
         return result
+    from archive_store import split_text_into_messages
     from document_ingest import extract_document
-    extracted=extract_document(source.read_bytes(),filename)
+    extracted=extract_document(source.read_bytes(),filename,progress_cb=progress_cb)
+    chunks=split_text_into_messages(extracted["text"],max_chunk_chars=6000)
+    messages=chunks if chunks else [{"role":"user","content":extracted["text"]}]
     payload=[{"id":uuid.uuid4().hex,"title":Path(filename).stem,"created_at":_now(),
-              "messages":[{"role":"user","content":extracted["text"]}]}]
+              "messages":messages}]
     result=import_json(workspace_id,json.dumps(payload,ensure_ascii=False),filename)
     result["coverage"]=extracted["coverage"]
     return result
