@@ -379,11 +379,37 @@ interface CompanionJob {
   } | null;
 }
 
+interface WorkPackageAttachment {
+  id: string;
+  filename: string;
+  direction: string;
+  kind: string;
+  mime_type?: string;
+  status: string;
+  message_ordinal?: number;
+  byte_size?: number;
+  expected_byte_size?: number | null;
+  version_label?: string | null;
+  downloadable?: boolean;
+}
+
+interface WorkPackageCoverage {
+  total: number;
+  original_files_preserved?: number;
+  recovered_bytes?: number;
+  readable_text_only?: number;
+  missing: number;
+  complete: boolean;
+  status: string;
+  label: string;
+}
+
 interface SourceMessage {
   ordinal: number;
   role: string;
   content: string;
   created_at?: string;
+  attachments?: WorkPackageAttachment[];
 }
 
 interface CanvasSourceView {
@@ -391,6 +417,8 @@ interface CanvasSourceView {
   title: string;
   citedOrdinals: number[];
   messages: SourceMessage[];
+  attachments?: WorkPackageAttachment[];
+  attachment_coverage?: WorkPackageCoverage | null;
   loading: boolean;
 }
 
@@ -1603,15 +1631,19 @@ export const AgentWorkspace: React.FC<{
     });
     try {
       const data = await apiJson<{
-        conversation?: { title?: string };
+        conversation?: { title?: string; attachment_coverage?: WorkPackageCoverage };
         title?: string;
         messages?: SourceMessage[];
+        attachments?: WorkPackageAttachment[];
+        attachment_coverage?: WorkPackageCoverage;
       }>(`/api/v2/conversations/${encodeURIComponent(src.conversation_id)}`);
       setCanvasSource({
         conversation_id: src.conversation_id,
         title: data.conversation?.title || data.title || src.title,
         citedOrdinals: src.messages || [],
         messages: data.messages || [],
+        attachments: data.attachments || [],
+        attachment_coverage: data.attachment_coverage || data.conversation?.attachment_coverage || null,
         loading: false,
       });
     } catch {
@@ -1620,8 +1652,34 @@ export const AgentWorkspace: React.FC<{
         title: src.title,
         citedOrdinals: src.messages || [],
         messages: [],
+        attachments: [],
+        attachment_coverage: null,
         loading: false,
       });
+    }
+  }, []);
+
+  const downloadWorkspaceAttachment = useCallback(async (conversationId: string, att: WorkPackageAttachment) => {
+    try {
+      const token = localStorage.getItem("seedreflections_access_token") || "";
+      const headers: Record<string, string> = {};
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const resp = await fetch(
+        `/api/v2/conversations/${encodeURIComponent(conversationId)}/attachments/${encodeURIComponent(att.id)}/download`,
+        { credentials: "same-origin", headers },
+      );
+      if (!resp.ok) throw new Error("Attachment download unavailable");
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = att.filename || "attachment.bin";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (err) {
+      setCanvasNotice((err as Error).message || "Could not download attachment.");
     }
   }, []);
 
@@ -6046,29 +6104,156 @@ export const AgentWorkspace: React.FC<{
                 (canvasSource ? (
                   canvasSource.loading ? (
                     <div style={{ color: "var(--aw-text-muted)", fontSize: 13 }}>Loading original conversation…</div>
-                  ) : canvasSource.messages.length ? (
-                    canvasSource.messages.map((m) => {
-                      const isCited = canvasSource.citedOrdinals.includes(m.ordinal);
-                      return (
-                        <div key={m.ordinal} className={`aw-source-msg ${isCited ? "cited" : ""}`}>
-                          <div className="aw-source-msg-head">
-                            <span>#{m.ordinal} · {m.role}</span>
-                            {isCited && <span style={{ color: "var(--aw-cyan)" }}>Cited</span>}
+                  ) : (
+                    <>
+                      {(canvasSource.attachments?.length || 0) > 0 && (
+                        <div
+                          style={{
+                            marginBottom: 12,
+                            padding: "10px 12px",
+                            borderRadius: 10,
+                            border: "1px solid var(--aw-border)",
+                            background: "var(--aw-surface)",
+                          }}
+                        >
+                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+                            <strong style={{ fontSize: 12 }}>Thread Work Package</strong>
+                            <span
+                              style={{
+                                fontSize: 11,
+                                fontWeight: 600,
+                                padding: "2px 8px",
+                                borderRadius: 999,
+                                background: canvasSource.attachment_coverage?.complete ? "rgba(16,185,129,0.16)" : "rgba(245,158,11,0.18)",
+                                color: canvasSource.attachment_coverage?.complete ? "#10b981" : "#f59e0b",
+                              }}
+                            >
+                              {canvasSource.attachment_coverage?.label || `${canvasSource.attachments?.length || 0} files`}
+                            </span>
                           </div>
-                          <div style={{ fontSize: 13, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-                            {m.content}
+                          <div style={{ maxHeight: 190, overflowY: "auto", display: "flex", flexDirection: "column", gap: 6 }}>
+                            {(canvasSource.attachments || []).map((att) => {
+                              const isTextOnlyBinary = att.status === "inline_text_recovered" && att.kind !== "artifact" && att.kind !== "pasted_doc";
+                              const badgeLabel =
+                                att.status === "recovered_bytes"
+                                  ? "Original preserved"
+                                  : att.status === "inline_text_recovered"
+                                    ? isTextOnlyBinary
+                                      ? "Text only · original missing"
+                                      : att.kind === "artifact"
+                                        ? "Artifact preserved"
+                                        : "Pasted text"
+                                    : "Missing bytes";
+                              const badgeOk = att.status === "recovered_bytes" || (att.status === "inline_text_recovered" && !isTextOnlyBinary);
+                              return (
+                                <div
+                                  key={att.id}
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "space-between",
+                                    gap: 8,
+                                    padding: "6px 8px",
+                                    borderRadius: 8,
+                                    border: "1px solid var(--aw-border)",
+                                    fontSize: 12,
+                                  }}
+                                >
+                                  <div style={{ minWidth: 0, flex: 1 }}>
+                                    <div style={{ fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={att.filename}>
+                                      {att.direction === "generated" ? "✦ " : "📎 "}
+                                      {att.filename}
+                                    </div>
+                                    <div style={{ fontSize: 11, color: "var(--aw-text-muted)" }}>
+                                      {att.direction === "generated" ? "AI-Created" : att.direction === "pasted" ? "Pasted" : "Uploaded"}
+                                      {att.message_ordinal != null && att.message_ordinal >= 0 ? ` · Turn #${att.message_ordinal + 1}` : ""}
+                                      {att.version_label ? ` · ${att.version_label}` : ""}
+                                    </div>
+                                  </div>
+                                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                                    <span
+                                      style={{
+                                        fontSize: 10,
+                                        fontWeight: 600,
+                                        padding: "2px 6px",
+                                        borderRadius: 999,
+                                        background: badgeOk ? "rgba(16,185,129,0.16)" : "rgba(245,158,11,0.18)",
+                                        color: badgeOk ? "#10b981" : "#f59e0b",
+                                      }}
+                                    >
+                                      {badgeLabel}
+                                    </span>
+                                    {att.downloadable && (
+                                      <button
+                                        type="button"
+                                        className="aw-btn-ghost"
+                                        style={{ padding: "3px 8px", fontSize: 11 }}
+                                        onClick={() => void downloadWorkspaceAttachment(canvasSource.conversation_id, att)}
+                                      >
+                                        {isTextOnlyBinary ? "Download text" : "Download"}
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
-                      );
-                    })
-                  ) : (
-                    <div style={{ color: "var(--aw-text-muted)", fontSize: 13 }}>
-                      Original messages could not be loaded for this conversation.
-                    </div>
+                      )}
+                      {canvasSource.messages.length ? (
+                        canvasSource.messages.map((m) => {
+                          const isCited = canvasSource.citedOrdinals.includes(m.ordinal);
+                          return (
+                            <div key={m.ordinal} className={`aw-source-msg ${isCited ? "cited" : ""}`}>
+                              <div className="aw-source-msg-head">
+                                <span>#{m.ordinal} · {m.role}</span>
+                                {isCited && <span style={{ color: "var(--aw-cyan)" }}>Cited</span>}
+                              </div>
+                              <div style={{ fontSize: 13, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                                {m.content}
+                              </div>
+                              {(m.attachments?.length || 0) > 0 && (
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+                                  {(m.attachments || []).map((att) => (
+                                    <button
+                                      key={att.id}
+                                      type="button"
+                                      disabled={!att.downloadable}
+                                      onClick={() => att.downloadable && void downloadWorkspaceAttachment(canvasSource.conversation_id, att)}
+                                      style={{
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: 4,
+                                        padding: "3px 8px",
+                                        borderRadius: 999,
+                                        border: `1px solid ${att.downloadable ? "var(--aw-border)" : "rgba(245,158,11,0.45)"}`,
+                                        background: att.downloadable ? "var(--aw-surface)" : "rgba(245,158,11,0.14)",
+                                        color: "var(--aw-text)",
+                                        fontSize: 11,
+                                        cursor: att.downloadable ? "pointer" : "default",
+                                      }}
+                                      title={att.downloadable ? "Click to download" : "Missing bytes — recover in Library"}
+                                    >
+                                      <span>{att.direction === "generated" ? "✦" : "📎"}</span>
+                                      <span>{att.filename}</span>
+                                      {!att.downloadable && <span style={{ color: "#f59e0b", fontWeight: 600 }}>· Missing</span>}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })
+                      ) : (
+                        <div style={{ color: "var(--aw-text-muted)", fontSize: 13 }}>
+                          Original messages could not be loaded for this conversation.
+                        </div>
+                      )}
+                    </>
                   )
                 ) : (
                   <div style={{ color: "var(--aw-text-muted)", fontSize: 13 }}>
-                    Click any cited source chip or imported conversation to inspect verbatim messages here.
+                    Click any cited source chip or imported conversation to inspect verbatim messages and attached files here.
                   </div>
                 ))}
             </div>

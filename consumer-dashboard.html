@@ -2638,6 +2638,7 @@ body {
         <option value="platform">Sort: Platform</option>
       </select>
       <button class="btn btn-ghost" id="clean-titles-btn" onclick="cleanArchiveTitles()" title="Replace boilerplate or clipped filenames with clean readable titles">Clean titles</button>
+      <button class="btn btn-ghost" id="index-thread-files-btn" onclick="backfillWorkPackageFiles()" title="Scan already-imported threads to index their Claude artifacts, pasted docs, and file references">✦ Index thread files</button>
       <button class="btn btn-primary" id="ai-deep-map-btn" onclick="runAiDeepMap()" title="Use your configured AI model to extract real architectural ideas, design decisions, and system concepts (bounded batch of 5 conversations)">✦ AI Deep Map</button>
       <button class="btn btn-ghost" id="map-entire-archive-btn" onclick="mapEntireArchive()" title="Fast deterministic keyword/phrase scan across all conversations (free, no AI cost)">Scan all threads (free)</button>
       <button class="btn btn-ghost" onclick="downloadReadableLibrary('zip')" title="Download an offline, searchable HTML &amp; Markdown copy of your conversations">Download readable (.zip)</button>
@@ -6936,6 +6937,39 @@ function dismissWorkPackageProposal(conversationId, sourceAttachmentId, skipRelo
   if (!skipReload) openArchiveConversation(conversationId);
 }
 
+async function backfillWorkPackageFiles() {
+  var btn = document.getElementById('index-thread-files-btn');
+  var statusEl = document.getElementById('archive-analysis-status');
+  if (btn) { btn.disabled = true; btn.textContent = 'Indexing thread files…'; }
+  var offset = 0;
+  var totalScanned = 0;
+  var totalWithFiles = 0;
+  var totalIndexed = 0;
+  try {
+    for (var page = 0; page < 40; page++) {
+      var resp = await productFetch('/archive/attachments/backfill', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ limit: 250, offset: offset })
+      });
+      var data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || data.error || 'Backfill failed');
+      totalScanned += Number(data.scanned || 0);
+      totalWithFiles += Number(data.conversations_with_files || 0);
+      totalIndexed += Number(data.files_indexed || 0);
+      if (statusEl) statusEl.textContent = 'Indexed ' + totalScanned.toLocaleString() + ' threads (' + totalIndexed.toLocaleString() + ' files/artifacts)…';
+      if (!data.has_more || !data.scanned) break;
+      offset += Number(data.scanned || 250);
+    }
+    showToast('Indexed ' + totalScanned.toLocaleString() + ' threads · found ' + totalIndexed.toLocaleString() + ' files & artifacts across ' + totalWithFiles.toLocaleString() + ' threads.');
+    if (activeWorkingThreadId) openArchiveConversation(activeWorkingThreadId);
+  } catch (err) {
+    showToast(err.message || 'Could not index existing thread files.');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '✦ Index thread files'; }
+  }
+}
+
 function _renderWorkPackageBar(conversationId, attachments, coverage) {
   var atts = Array.isArray(attachments) ? attachments : [];
   var cov = coverage || { total: atts.length, recovered: 0, missing: 0, complete: true, label: 'No files referenced' };
@@ -7388,6 +7422,14 @@ function renderActiveThreadCardInChat(conv, detail) {
 
   if (conv.snippet) {
     html += '<div class="chat-active-excerpt">"' + escHtml(conv.snippet) + '"</div>';
+  }
+
+  var wpAtts = (detail && Array.isArray(detail.attachments)) ? detail.attachments : [];
+  var wpCov = (detail && (detail.attachment_coverage || (detail.conversation && detail.conversation.attachment_coverage))) || null;
+  if (wpAtts.length > 0 || (wpCov && wpCov.total > 0)) {
+    html += '<div style="margin-top:10px;border:1px solid var(--border);border-radius:8px;overflow:hidden">'
+      + _renderWorkPackageBar(conv.id, wpAtts, wpCov)
+      + '</div>';
   }
 
   var sourceMessages = detail && detail.messages ? detail.messages : [];
