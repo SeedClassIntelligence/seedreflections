@@ -638,6 +638,7 @@ export const AgentWorkspace: React.FC<{
     constraints_count?: number;
     unresolved_count?: number;
     seeds_count?: number;
+    reasoning_traces_count?: number;
     branches_count?: number;
     tokens_avoided?: number;
     full_history_reads_avoided?: number;
@@ -6767,6 +6768,16 @@ export const AgentWorkspace: React.FC<{
                 applicable_corrections?: Array<{ item_id: string; text?: string; content?: { text?: string } }>;
                 active_constraints?: Array<{ item_id: string; text?: string; content?: { text?: string } }>;
                 unresolved_items?: Array<{ item_id: string; text?: string; content?: { text?: string } }>;
+                reasoning_traces?: Array<{
+                  item_id: string;
+                  text?: string;
+                  detail?: {
+                    rationale?: string;
+                    alternatives_rejected?: string[];
+                    assumptions?: string[];
+                    next_line_of_thought?: string;
+                  };
+                }>;
                 seeds?: Array<{ item_id: string; text?: string; content?: { text?: string }; status?: string }>;
               };
               const textOf = (x: unknown): string => {
@@ -6826,6 +6837,34 @@ export const AgentWorkspace: React.FC<{
                       <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: "var(--aw-text-muted)", marginBottom: 4 }}>Unresolved Items</div>
                       {(st.unresolved_items || []).map((u) => (
                         <div key={u.item_id} style={{ padding: "3px 0" }}>• {textOf(u)}</div>
+                      ))}
+                    </div>
+                  )}
+
+                  {(st.reasoning_traces || []).length > 0 && (
+                    <div style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--aw-border)" }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: "var(--aw-text-muted)", marginBottom: 6 }}>
+                        Prior AI Thought-Process Continuity
+                      </div>
+                      {(st.reasoning_traces || []).map((rt) => (
+                        <div key={rt.item_id} style={{ padding: "5px 0", borderBottom: "1px solid var(--aw-border-subtle)" }}>
+                          <div><strong>Why:</strong> {textOf(rt)}</div>
+                          {(rt.detail?.alternatives_rejected || []).length > 0 && (
+                            <div style={{ fontSize: 11.5, color: "var(--aw-text-secondary)", marginTop: 2 }}>
+                              <strong>Ruled out:</strong> {(rt.detail?.alternatives_rejected || []).join(" · ")}
+                            </div>
+                          )}
+                          {(rt.detail?.assumptions || []).length > 0 && (
+                            <div style={{ fontSize: 11.5, color: "var(--aw-text-secondary)", marginTop: 2 }}>
+                              <strong>Assumed:</strong> {(rt.detail?.assumptions || []).join(" · ")}
+                            </div>
+                          )}
+                          {rt.detail?.next_line_of_thought && (
+                            <div style={{ fontSize: 11.5, color: "var(--aw-green)", marginTop: 2 }}>
+                              <strong>Next line of thought:</strong> {rt.detail.next_line_of_thought}
+                            </div>
+                          )}
+                        </div>
                       ))}
                     </div>
                   )}

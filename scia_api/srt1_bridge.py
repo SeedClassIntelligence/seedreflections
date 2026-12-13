@@ -32,7 +32,7 @@ _SAFE_ID_RE = re.compile(r"[^A-Za-z0-9_.-]+")
 # Marker prefixes understood natively by RuleProposer (fast-path without needing an LLM call)
 _EXPLICIT_MARKER_RE = re.compile(
     r"^\s*(?:INTENT|ORIGIN|EXPAND|NARROW|PIVOT|COMPLETE|DECISION|CONSTRAINT|DISCOVERY|"
-    r"CONTENT|CONCEPT|DISTINCTION|QUESTION|UNRESOLVED|ASSUMPTION|SEED|BRANCH|BRANCH_CLOSE|"
+    r"CONTENT|CONCEPT|DISTINCTION|QUESTION|UNRESOLVED|ASSUMPTION|SEED|REASONING|BRANCH|BRANCH_CLOSE|"
     r"CORRECTION|SUPERSEDE|RESOLVE|DEFER|ABANDON|RECLAIM|CONFIRM|FOCUS|POSITION|DIRECTION|"
     r"UNDERSTANDING|CONTINUATION)\b",
     re.IGNORECASE,
@@ -117,7 +117,11 @@ class SRT1Manager:
         completer: Callable[[str, str], str] | None = None,
     ) -> SRT1:
         path = self.db_path(workspace_id)
-        proposer = LLMProposer(completer, repair_attempts=0) if completer is not None else RuleProposer()
+        proposer = (
+            LLMProposer(completer, repair_attempts=0, capture_reasoning=True)
+            if completer is not None
+            else RuleProposer()
+        )
         return SRT1(str(path), proposer=proposer)
 
     @staticmethod
@@ -429,6 +433,7 @@ class SRT1Manager:
             "constraints_count": len(state.get("active_constraints") or []),
             "unresolved_count": len(state.get("unresolved_items") or []),
             "seeds_count": len(state.get("seeds") or []),
+            "reasoning_traces_count": len(state.get("reasoning_traces") or []),
             "branches_count": len(state.get("branches") or []),
             "tokens_avoided": int(econ.get("context_tokens_avoided") or 0),
             "full_history_reads_avoided": int(econ.get("full_history_reads_avoided") or 0),

@@ -1800,7 +1800,7 @@ def _prepare_work_turn(
                 messages[0]["content"] += (
                     "\n\nSRT1 LIVING CONTINUITY STATE (authoritative maintained continuity — start here first; "
                     "never re-read full raw history when SRT1 already holds current intent, decisions, corrections, "
-                    "constraints, unresolved items, or continuation point; use `srt1_query`/`srt1_get_context`/"
+                    "constraints, prior reasoning traces, unresolved items, or continuation point; use `srt1_query`/`srt1_get_context`/"
                     "`srt1_reclaim`/`srt1_verify` before descending into raw archive transcripts):\n"
                     f"<srt1_living_continuity>\n{rendered_srt1}\n</srt1_living_continuity>"
                 )
@@ -1904,12 +1904,16 @@ def _prepare_work_turn(
                 )
                 yield ("step", {"id": "work-loop", "label": step_label, "status": "in_progress"})
                 step_text_parts: list[str] = []
+                step_reasoning_parts: list[str] = []
                 step_tool_calls = []
                 for evt in runtime.gateway.stream_chat(route, messages, tools_spec, caller="workspace_stream"):
                     if evt.kind == "delta":
                         step_text_parts.append(evt.text)
                         final_answer_parts.append(evt.text)
                         yield ("delta", {"text": evt.text})
+                    elif evt.kind in ("thinking", "reasoning") and getattr(evt, "text", ""):
+                        if sum(len(x) for x in step_reasoning_parts) < 2400:
+                            step_reasoning_parts.append(evt.text)
                     elif evt.kind == "tool_call" and evt.tool_call:
                         step_tool_calls.append(evt.tool_call)
                     elif evt.kind == "done":
@@ -2113,20 +2117,43 @@ def _prepare_work_turn(
                     srt1_summary = refreshed_srt1.get("summary")
                     if srt1_summary is not None:
                         yield ("srt1_state", srt1_summary)
-                    if srt1_needs_async_reflect and srt1_completer is not None:
+                    if srt1_completer is not None and (srt1_needs_async_reflect or len(final_reply_clean) >= 220):
                         import threading
+
+                        _captured_reasoning = "".join(step_reasoning_parts).strip()[:2000] if "step_reasoning_parts" in locals() else ""
+                        _assistant_reflect_payload = (
+                            f"MODEL REASONING EXCERPT:\n{_captured_reasoning}\n\nFINAL RESPONSE:\n{final_reply_clean[:4000]}"
+                            if _captured_reasoning
+                            else final_reply_clean[:5000]
+                        )
 
                         def _bg_reflect() -> None:
                             try:
-                                srt1_mgr.observe(
-                                    ws_id,
-                                    stream_id=srt1_stream_id,
-                                    content=body.prompt,
-                                    source_type="USER_INPUT",
-                                    external_source_id=f"{srt1_user_ext_id}:llm",
-                                    metadata={"session_id": session_id, "project_id": active_project_id or "", "reflect": "llm"},
-                                    completer=srt1_completer,
-                                )
+                                if srt1_needs_async_reflect:
+                                    srt1_mgr.observe(
+                                        ws_id,
+                                        stream_id=srt1_stream_id,
+                                        content=body.prompt,
+                                        source_type="USER_INPUT",
+                                        external_source_id=f"{srt1_user_ext_id}:llm",
+                                        metadata={"session_id": session_id, "project_id": active_project_id or "", "reflect": "llm"},
+                                        completer=srt1_completer,
+                                    )
+                                if len(final_reply_clean) >= 220:
+                                    srt1_mgr.observe(
+                                        ws_id,
+                                        stream_id=srt1_stream_id,
+                                        content=_assistant_reflect_payload,
+                                        source_type="ASSISTANT_OUTPUT",
+                                        external_source_id=f"ws:{session_id}:a:{len(prior_turns) + 1}:reasoning",
+                                        metadata={
+                                            "session_id": session_id,
+                                            "project_id": active_project_id or "",
+                                            "model": actual_model_used or route.model,
+                                            "reflect": "reasoning",
+                                        },
+                                        completer=srt1_completer,
+                                    )
                             except Exception:
                                 pass
 

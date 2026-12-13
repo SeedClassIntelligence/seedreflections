@@ -124,6 +124,43 @@ class SRT1WorkspaceIntegrationTests(unittest.TestCase):
             self.assertTrue(assistant_msgs)
             self.assertNotIn("[tool_calls]", assistant_msgs)
 
+    def test_reasoning_trace_continuity_via_api_and_context(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = create_app(data_dir=Path(tmp), mode="local", legacy_platform_enabled=False)
+            client = TestClient(app)
+
+            client.post("/api/v2/srt1/observe", json={"content": "INTENT: Build Bionetiks 36-agent organism", "project_id": "proj-bio"})
+            r_reason = client.post(
+                "/api/v2/srt1/observe",
+                json={
+                    "content": (
+                        "REASONING: Author MI and MKH separately then mount compiled MIKH "
+                        "| Monolithic single-file MIKH "
+                        "| Independent methodology upgrades per organ "
+                        "| Reconcile remaining 13 agents next"
+                    ),
+                    "source_type": "ASSISTANT_OUTPUT",
+                    "project_id": "proj-bio",
+                },
+            )
+            self.assertEqual(r_reason.status_code, 200, r_reason.text)
+            self.assertEqual(r_reason.json()["result"]["status"], "COMMITTED")
+            self.assertEqual(r_reason.json()["summary"]["reasoning_traces_count"], 1)
+
+            st = client.get("/api/v2/srt1/state", params={"project_id": "proj-bio"})
+            self.assertEqual(st.status_code, 200)
+            traces = st.json()["state"]["reasoning_traces"]
+            self.assertEqual(len(traces), 1)
+            self.assertEqual(traces[0]["detail"]["alternatives_rejected"], ["Monolithic single-file MIKH"])
+
+            ctx = client.post(
+                "/api/v2/srt1/context",
+                json={"task": "How should we supply MI and MKH?", "project_id": "proj-bio"},
+            )
+            self.assertEqual(ctx.status_code, 200)
+            self.assertIn("PRIOR REASONING:", ctx.json()["rendered"])
+            self.assertIn("ruled out: Monolithic single-file MIKH", ctx.json()["rendered"])
+
 
 if __name__ == "__main__":
     unittest.main()
