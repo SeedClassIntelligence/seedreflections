@@ -66,7 +66,7 @@ def _make_text_pdf_bytes(pages: list[str]) -> bytes:
 class ClipperV2AndLongDocsTests(unittest.TestCase):
     def test_clipper_v2_markdown_serializer_and_manifest(self):
         manifest = json.loads((ROOT / "extension/manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.5.9")
+        self.assertEqual(manifest["version"], "0.6.0")
         self.assertEqual(sorted(manifest["permissions"]), ["activeTab", "scripting", "storage"])
         self.assertNotIn("host_permissions", manifest)
         self.assertNotIn("content_scripts", manifest)
@@ -1156,6 +1156,61 @@ const partialDoc = {
         finally:
             tenant_archive_store.DB_PATH = old_db
             shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_clipper_v060_hollow_placeholder_filter_and_selective_message_isolation(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "Node.js is required to test extension/lib/extract.js")
+        manifest = json.loads((ROOT / "extension/manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["version"], "0.6.0")
+        js_code = r"""
+const ext = require('./extension/lib/extract.js');
+const hollowA = ext.isHollowTurnPlaceholder('ChatGPT said:ChatGPT');
+const hollowB = ext.isHollowTurnPlaceholder('ChatGPT said:');
+const realA = ext.isHollowTurnPlaceholder('Volume VIII — Executive Operational Architecture');
+const merged = ext.mergeOrderedSnapshots(
+  [{ role: 'assistant', text: 'ChatGPT said:ChatGPT', domId: 't1', sig: 'a' }],
+  [{ role: 'assistant', text: 'Volume VIII real body content', domId: 't1', sig: 'b' }],
+  'down'
+);
+const sample = {
+  ok: true,
+  platform: 'chatgpt',
+  platformLabel: 'ChatGPT',
+  title: 'Core Body Functions Business Ideas',
+  messages: [
+    { role: 'user', text: 'Volume I prompt' },
+    { role: 'assistant', text: 'Volume I body' },
+    { role: 'user', text: 'Volume VII prompt' },
+    { role: 'assistant', text: 'Volume VII body with many details' },
+    { role: 'user', text: 'MI MKH MIKH directive' },
+    { role: 'assistant', text: 'Volume VIII MI MKH MIKH unified draft' },
+  ],
+};
+const isolated = ext.filterCapturedByIndices(sample, [4, 5]);
+console.log(JSON.stringify({
+  hollowA,
+  hollowB,
+  realA,
+  mergedText: merged[0].text,
+  isolatedCount: isolated.messages.length,
+  isolatedFirst: isolated.messages[0].text,
+  isolatedLast: isolated.messages[1].text,
+  isolatedMode: isolated.captureMode,
+  hasPickerFn: typeof ext.startInteractiveMessagePicker === 'function',
+}));
+"""
+        done = subprocess.run([node, "-e", js_code], cwd=str(ROOT), capture_output=True, text=True, timeout=20)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        res = json.loads(done.stdout.strip())
+        self.assertTrue(res["hollowA"])
+        self.assertTrue(res["hollowB"])
+        self.assertFalse(res["realA"])
+        self.assertEqual(res["mergedText"], "Volume VIII real body content")
+        self.assertEqual(res["isolatedCount"], 2)
+        self.assertEqual(res["isolatedFirst"], "MI MKH MIKH directive")
+        self.assertEqual(res["isolatedLast"], "Volume VIII MI MKH MIKH unified draft")
+        self.assertEqual(res["isolatedMode"], "selected_messages")
+        self.assertTrue(res["hasPickerFn"])
 
 
 if __name__ == "__main__":

@@ -459,6 +459,16 @@
     return (m.role || 'user') + '|' + norm.length + '|' + norm.slice(0, 120) + '|' + norm.slice(-120);
   }
 
+  function isHollowTurnPlaceholder(text) {
+    var t = clean(text || '');
+    if (!t) return true;
+    // Detect unhydrated ChatGPT / AI virtualizer shells like "ChatGPT said:ChatGPT", "ChatGPT said:", "You said:You"
+    if (/^(?:(?:you|chatgpt|assistant|model|claude|gemini)\s+said:?\s*)+(?:you|chatgpt|assistant|model|claude|gemini)?\s*$/i.test(t)) {
+      return true;
+    }
+    return false;
+  }
+
   function snapshotItems(site, doc) {
     beginDomPass(doc);
     var raw;
@@ -470,6 +480,7 @@
     var out = [];
     for (var i = 0; i < raw.length; i++) {
       if (!raw[i] || !raw[i].text) continue;
+      if (isHollowTurnPlaceholder(raw[i].text)) continue;
       var item = {
         role: raw[i].role,
         text: raw[i].text,
@@ -488,6 +499,17 @@
   }
 
   function pickFuller(existingItem, incomingItem) {
+    var existHollow = isHollowTurnPlaceholder(existingItem && existingItem.text);
+    var incHollow = isHollowTurnPlaceholder(incomingItem && incomingItem.text);
+    if (incHollow && !existHollow) return existingItem;
+    if (existHollow && !incHollow) {
+      return {
+        role: incomingItem.role || existingItem.role,
+        text: incomingItem.text,
+        domId: incomingItem.domId || existingItem.domId || null,
+        sig: incomingItem.sig
+      };
+    }
     if (incomingItem.text.length > existingItem.text.length) {
       return {
         role: incomingItem.role || existingItem.role,
@@ -706,16 +728,21 @@
 
   function extractChatGptTurnBody(el) {
     if (!el || !el.querySelectorAll) return markdownOf(el);
-    var fullMd = markdownOf(el).replace(/^(?:#{1,6}\s*|\*\*)?(?:you|chatgpt|assistant)\s+said:?(?:\*\*)?\s*(?:[\r\n]+|$)/i, '').trim();
+    var stripLeadingLabel = function (s) {
+      var out = String(s || '').replace(/^(?:#{1,6}\s*|\*\*)?(?:you|chatgpt|assistant)\s+said:?(?:\*\*)?\s*/i, '').trim();
+      if (isHollowTurnPlaceholder(out)) return '';
+      return out;
+    };
+    var fullMd = stripLeadingLabel(markdownOf(el));
     // Capture ALL non-nested content blocks inside a turn so multi-part responses
-    // (reasoning summary + main answer + tables/code + 2026 data-markdown-copy blocks) are never truncated.
-    var partNodes = queryAllDeep(el, '[data-message-author-role], [data-markdown-copy], [data-virtualized-turn-content], .markdown, .prose, [class*="markdown"], [data-message-content], [data-testid="user-message"], [class*="user-message"], .whitespace-pre-wrap');
+    // (reasoning summary + main answer + tables/code + Canvas editors + 2026 data-markdown-copy blocks) are never truncated.
+    var partNodes = queryAllDeep(el, '[data-message-author-role], [data-markdown-copy], [data-virtualized-turn-content], .markdown, .prose, [class*="markdown"], [data-message-content], [data-testid="user-message"], [class*="user-message"], .whitespace-pre-wrap, .cm-content, [data-canvas-content], [data-testid*="canvas"]');
     if (!partNodes.length) return fullMd;
     var topParts = filterOutNested(partNodes);
     var joined = [];
     var seenParts = typeof Set === 'function' ? new Set() : null;
     for (var j = 0; j < topParts.length; j++) {
-      var pText = markdownOf(topParts[j]);
+      var pText = stripLeadingLabel(markdownOf(topParts[j]));
       if (!pText) continue;
       if (seenParts) {
         if (!seenParts.has(pText)) { seenParts.add(pText); joined.push(pText); }
@@ -803,7 +830,7 @@
       // Extract once from the highest single-marker turn container (preserves short replies like "yes" / "1" / "ok")
       if (highestSingle) {
         var bodyMd = extractChatGptTurnBody(highestSingle);
-        if (bodyMd && !/^(?:you|chatgpt|assistant)\s+said:?\s*$/i.test(bodyMd) && !isIconOrChromeOnlyText(bodyMd)) {
+        if (bodyMd && !isHollowTurnPlaceholder(bodyMd) && !isIconOrChromeOnlyText(bodyMd)) {
           chosen = { role: markers[j].role, text: bodyMd, domId: readDomId(highestSingle), _el: highestSingle };
         }
       }
@@ -1998,7 +2025,7 @@
       } catch (e) {}
     }
     var report = {
-      version: '0.5.9',
+      version: '0.6.0',
       host: loc.hostname,
       pathShape: pathShape,
       supported: !!site,
@@ -2205,6 +2232,318 @@
     return snapshotJob(win && win.__seedCaptureJob);
   }
 
+  function filterCapturedByIndices(captured, indices) {
+    if (!captured || !captured.messages || !captured.messages.length) return null;
+    var idxSet = {};
+    for (var i = 0; i < (indices || []).length; i++) idxSet[indices[i]] = true;
+    var kept = [];
+    for (var j = 0; j < captured.messages.length; j++) {
+      if (idxSet[j]) kept.push(captured.messages[j]);
+    }
+    if (!kept.length) return null;
+    var uCount = 0, aCount = 0;
+    for (var k = 0; k < kept.length; k++) {
+      if (kept[k].role === 'user') uCount++; else aCount++;
+    }
+    var words = wordCountOf(kept);
+    var out = {};
+    for (var key in captured) {
+      if (Object.prototype.hasOwnProperty.call(captured, key)) out[key] = captured[key];
+    }
+    out.messages = kept;
+    out.wordCount = words;
+    out.userCount = uCount;
+    out.assistantCount = aCount;
+    out.estimatedPages = Math.max(1, Math.round(words / 350));
+    out.captureMode = 'selected_messages';
+    out.completeCoverage = true;
+    out.underCaptured = false;
+    out.oneSided = false;
+    out.notice = 'Isolated ' + kept.length + ' of ' + captured.messages.length + ' captured message' + (kept.length === 1 ? '' : 's') + ' (' + words.toLocaleString() + ' words)';
+    return out;
+  }
+
+  function stopInteractiveMessagePicker(doc, win) {
+    try {
+      if (doc && doc.querySelectorAll) {
+        var badges = doc.querySelectorAll('.seedreflections-turn-picker-bar, #seedreflections-picker-dock, #seedreflections-picker-style');
+        for (var i = 0; i < badges.length; i++) {
+          if (badges[i] && badges[i].parentNode) badges[i].parentNode.removeChild(badges[i]);
+        }
+        var marked = doc.querySelectorAll('[data-sr-pick-idx]');
+        for (var j = 0; j < marked.length; j++) {
+          marked[j].removeAttribute('data-sr-pick-idx');
+          marked[j].removeAttribute('data-sr-picked');
+        }
+      }
+      if (win) win.__seedPickerActive = false;
+    } catch (e) {}
+  }
+
+  function findSelectableTurnNodes(site, doc) {
+    beginDomPass(doc);
+    var raw = [];
+    try {
+      if (site.platform === 'chatgpt') {
+        // Prefer full turn containers including any currently-virtualized shells so user can pick and hydrate them
+        var turnEls = filterOutNested(queryAllDeep(doc, '[data-testid^="conversation-turn-"], [data-turn-id], main article, article[data-turn]'));
+        if (turnEls.length) {
+          for (var i = 0; i < turnEls.length; i++) {
+            var el = turnEls[i];
+            if (!el || isInsideChromeContainer(el)) continue;
+            var role = inferChatGptTurnRole(el, i);
+            var text = extractChatGptTurnBody(el);
+            raw.push({ role: role, text: text, domId: readDomId(el), _el: el });
+          }
+        }
+      }
+      if (!raw.length) {
+        var readList = READERS[site.platform](doc) || [];
+        for (var r = 0; r < readList.length; r++) {
+          if (readList[r] && readList[r]._el) raw.push(readList[r]);
+        }
+      }
+    } finally {
+      endDomPass();
+    }
+    return raw;
+  }
+
+  function startInteractiveMessagePicker(doc, loc, win) {
+    var site = siteFor(loc.hostname);
+    if (!site) return { ok: false, message: 'Open a supported AI chat tab first.' };
+    stopInteractiveMessagePicker(doc, win);
+
+    var turns = findSelectableTurnNodes(site, doc);
+    if (!turns.length) {
+      return { ok: false, message: 'No selectable messages found on this page yet. Scroll to the messages you want and try again.' };
+    }
+
+    if (win) win.__seedPickerActive = true;
+    var style = doc.createElement('style');
+    style.id = 'seedreflections-picker-style';
+    style.textContent = [
+      '[data-sr-pick-idx]{position:relative !important;transition:outline-color .15s ease,background-color .15s ease;}',
+      '[data-sr-picked="1"]{outline:2.5px solid #22995a !important;outline-offset:4px !important;border-radius:10px !important;background:rgba(34,153,90,0.06) !important;}',
+      '.seedreflections-turn-picker-bar{display:inline-flex;align-items:center;gap:6px;margin:4px 0 6px;padding:4px 8px;border-radius:999px;background:#0e141b;color:#f0f6fc;border:1.5px solid #30363d;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Inter,sans-serif;font-size:11.5px;line-height:1.2;z-index:2147483640;position:relative;box-shadow:0 4px 14px rgba(0,0,0,.35);}',
+      '.seedreflections-turn-picker-bar[data-checked="1"]{border-color:#22995a;background:#0e2418;}',
+      '.seedreflections-turn-picker-bar button{background:#1c2530;color:#e6edf3;border:1px solid #30363d;border-radius:999px;padding:2px 7px;font-size:11px;font-weight:600;cursor:pointer;}',
+      '.seedreflections-turn-picker-bar button:hover{border-color:#3fb950;color:#3fb950;}'
+    ].join('\n');
+    (doc.head || doc.documentElement).appendChild(style);
+
+    var selected = {};
+    var bars = [];
+    var dockCountEl = null;
+    var dockCaptureBtn = null;
+
+    function refreshUi() {
+      var count = 0;
+      for (var k = 0; k < turns.length; k++) {
+        var on = !!selected[k];
+        if (on) count++;
+        var el = turns[k]._el;
+        if (el) el.setAttribute('data-sr-picked', on ? '1' : '0');
+        if (bars[k]) {
+          bars[k].setAttribute('data-checked', on ? '1' : '0');
+          var cb = bars[k].querySelector('input[type="checkbox"]');
+          if (cb) cb.checked = on;
+        }
+      }
+      if (dockCountEl) dockCountEl.textContent = count + ' of ' + turns.length + ' selected';
+      if (dockCaptureBtn) {
+        dockCaptureBtn.disabled = count === 0;
+        dockCaptureBtn.textContent = count > 0 ? ('Capture ' + count + ' Selected') : 'Select messages above';
+      }
+    }
+
+    for (var i = 0; i < turns.length; i++) {
+      (function (idx) {
+        var t = turns[idx];
+        var el = t._el;
+        if (!el || !el.insertBefore) return;
+        el.setAttribute('data-sr-pick-idx', String(idx));
+        var bar = doc.createElement('div');
+        bar.className = 'seedreflections-turn-picker-bar';
+        bar.setAttribute('data-checked', '0');
+
+        var label = doc.createElement('label');
+        label.style.cssText = 'display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0;user-select:none;font-weight:600';
+        var cb = doc.createElement('input');
+        cb.type = 'checkbox';
+        cb.style.cssText = 'margin:0;accent-color:#22995a;cursor:pointer';
+        cb.addEventListener('change', function () {
+          selected[idx] = !!cb.checked;
+          refreshUi();
+        });
+        var roleLabel = t.role === 'user' ? 'You' : (site.label || 'AI');
+        var previewWords = t.text ? (String(t.text).trim().split(/\s+/).filter(Boolean).length + 'w') : 'unloaded — will hydrate';
+        var span = doc.createElement('span');
+        span.textContent = '#' + (idx + 1) + ' · ' + roleLabel + ' (' + previewWords + ')';
+        label.appendChild(cb);
+        label.appendChild(span);
+        bar.appendChild(label);
+
+        var fromHere = doc.createElement('button');
+        fromHere.type = 'button';
+        fromHere.textContent = 'From here ↓';
+        fromHere.title = 'Select this message and every message below it';
+        fromHere.addEventListener('click', function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          selected = {};
+          for (var m = idx; m < turns.length; m++) selected[m] = true;
+          refreshUi();
+        });
+        bar.appendChild(fromHere);
+
+        el.insertBefore(bar, el.firstChild);
+        bars[idx] = bar;
+      })(i);
+    }
+
+    var dock = doc.createElement('div');
+    dock.id = 'seedreflections-picker-dock';
+    dock.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483647;background:#0e141b;color:#f0f6fc;border:1.5px solid #22995a;border-radius:12px;padding:12px 14px;box-shadow:0 14px 36px rgba(0,0,0,.5);font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Inter,sans-serif;font-size:12.5px;min-width:290px';
+
+    var dHead = doc.createElement('div');
+    dHead.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px';
+    var dTitle = doc.createElement('strong');
+    dTitle.style.color = '#3fb950';
+    dTitle.textContent = 'SeedReflections · Pick Messages';
+    dockCountEl = doc.createElement('span');
+    dockCountEl.style.cssText = 'font-size:11.5px;color:#9aa7b8';
+    dHead.appendChild(dTitle);
+    dHead.appendChild(dockCountEl);
+    dock.appendChild(dHead);
+
+    var dHint = doc.createElement('div');
+    dHint.style.cssText = 'font-size:11.5px;color:#c9d1d9;margin-bottom:8px';
+    dHint.textContent = 'Check specific turns or click "From here ↓" on any turn to isolate a section.';
+    dock.appendChild(dHint);
+
+    var dBtns = doc.createElement('div');
+    dBtns.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center';
+
+    dockCaptureBtn = doc.createElement('button');
+    dockCaptureBtn.type = 'button';
+    dockCaptureBtn.style.cssText = 'background:#22995a;color:#fff;border:0;border-radius:8px;padding:7px 12px;font-size:12px;font-weight:700;cursor:pointer;flex:1 1 auto';
+    dockCaptureBtn.disabled = true;
+
+    var btnLast10 = doc.createElement('button');
+    btnLast10.type = 'button';
+    btnLast10.textContent = 'Last 10';
+    btnLast10.style.cssText = 'background:#1c2530;color:#e6edf3;border:1px solid #30363d;border-radius:8px;padding:6px 9px;font-size:11.5px;font-weight:600;cursor:pointer';
+    btnLast10.onclick = function () {
+      selected = {};
+      for (var m = Math.max(0, turns.length - 10); m < turns.length; m++) selected[m] = true;
+      refreshUi();
+    };
+
+    var btnClear = doc.createElement('button');
+    btnClear.type = 'button';
+    btnClear.textContent = 'Clear';
+    btnClear.style.cssText = 'background:#1c2530;color:#e6edf3;border:1px solid #30363d;border-radius:8px;padding:6px 9px;font-size:11.5px;font-weight:600;cursor:pointer';
+    btnClear.onclick = function () { selected = {}; refreshUi(); };
+
+    var btnCancel = doc.createElement('button');
+    btnCancel.type = 'button';
+    btnCancel.textContent = 'Cancel';
+    btnCancel.style.cssText = 'background:transparent;color:#9aa7b8;border:1px solid #30363d;border-radius:8px;padding:6px 9px;font-size:11.5px;cursor:pointer';
+    btnCancel.onclick = function () { stopInteractiveMessagePicker(doc, win); };
+
+    dockCaptureBtn.onclick = async function () {
+      var pickedIndices = [];
+      for (var k = 0; k < turns.length; k++) if (selected[k]) pickedIndices.push(k);
+      if (!pickedIndices.length) return;
+      dockCaptureBtn.disabled = true;
+      dockCaptureBtn.textContent = 'Hydrating & capturing…';
+
+      var unvirt = beginUnvirtualizedCapture(doc, win);
+      var collected = [];
+      var skippedHollow = 0;
+      try {
+        for (var p = 0; p < pickedIndices.length; p++) {
+          var tObj = turns[pickedIndices[p]];
+          var el = tObj._el;
+          if (el && typeof el.scrollIntoView === 'function') {
+            try { el.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (e) {
+              try { el.scrollIntoView(); } catch (e2) {}
+            }
+          }
+          // Give virtualized turns (e.g. ChatGPT max-length threads) a brief beat to hydrate in-viewport
+          var textNow = site.platform === 'chatgpt' ? extractChatGptTurnBody(el) : markdownOf(el);
+          if (!textNow || isHollowTurnPlaceholder(textNow)) {
+            await sleep(220);
+            textNow = site.platform === 'chatgpt' ? extractChatGptTurnBody(el) : markdownOf(el);
+          }
+          if (textNow && !isHollowTurnPlaceholder(textNow)) {
+            collected.push({ role: tObj.role, text: textNow, domId: tObj.domId || null });
+          } else {
+            skippedHollow++;
+          }
+        }
+        // Also capture any open ChatGPT Canvas document pane if visible and not already in collected
+        if (site.platform === 'chatgpt') {
+          var canvasNodes = queryAllDeep(doc, '[data-canvas-content], [data-testid*="canvas"] .cm-content, section[class*="canvas"] .prose, [class*="canvas"] .cm-content');
+          for (var c = 0; c < canvasNodes.length; c++) {
+            var cMd = clean(markdownOf(canvasNodes[c]));
+            if (cMd && cMd.length >= 40) {
+              var already = collected.some(function (m) { return m.text && m.text.indexOf(cMd.slice(0, 80)) !== -1; });
+              if (!already) collected.push({ role: 'assistant', text: cMd, domId: 'canvas-' + c });
+            }
+          }
+        }
+      } finally {
+        restoreUnvirtualizedCapture(unvirt);
+        stopInteractiveMessagePicker(doc, win);
+      }
+
+      var curUrl = (loc && loc.origin ? loc.origin : '') + (loc && loc.pathname ? loc.pathname : '');
+      var notice = 'Isolated ' + collected.length + ' selected message' + (collected.length === 1 ? '' : 's');
+      if (skippedHollow > 0) {
+        notice += ' · ' + skippedHollow + ' empty/unloaded ChatGPT shell' + (skippedHollow === 1 ? '' : 's') + ' skipped (use ChatGPT Data Export if ChatGPT unloaded them)';
+      }
+      var res = collected.length
+        ? buildResult(site, doc, loc, collected, {
+            captureMode: 'selected_messages',
+            completeCoverage: skippedHollow === 0,
+            underCaptured: false,
+            oneSided: false,
+            skippedHollow: skippedHollow,
+            notice: notice
+          })
+        : { ok: false, platform: site.platform, message: 'All ' + skippedHollow + ' selected turn(s) were empty/unloaded shells on ChatGPT. Use ChatGPT Data Export to recover unloaded max-length turns.' };
+
+      var job = {
+        status: 'done',
+        url: curUrl,
+        fullSweep: false,
+        phase: 'done',
+        count: collected.length,
+        words: res.ok ? (res.wordCount || 0) : 0,
+        step: 1,
+        percent: 100,
+        cancelled: false,
+        result: res,
+        error: res.ok ? null : res.message,
+        startedAt: Date.now(),
+        finishedAt: Date.now()
+      };
+      if (win) win.__seedCaptureJob = job;
+      renderTabBanner(doc, win, job);
+    };
+
+    dBtns.appendChild(dockCaptureBtn);
+    dBtns.appendChild(btnLast10);
+    dBtns.appendChild(btnClear);
+    dBtns.appendChild(btnCancel);
+    dock.appendChild(dBtns);
+    doc.body.appendChild(dock);
+    refreshUi();
+    return { ok: true, selectableCount: turns.length };
+  }
+
   var api = {
     extract: extract,
     extractWithUnvirtualize: extractWithUnvirtualize,
@@ -2213,6 +2552,10 @@
     startTabCapture: startTabCapture,
     getTabCapture: getTabCapture,
     stopTabCapture: stopTabCapture,
+    startInteractiveMessagePicker: startInteractiveMessagePicker,
+    stopInteractiveMessagePicker: stopInteractiveMessagePicker,
+    filterCapturedByIndices: filterCapturedByIndices,
+    isHollowTurnPlaceholder: isHollowTurnPlaceholder,
     removeTabBanner: removeTabBanner,
     mergeOrderedSnapshots: mergeOrderedSnapshots,
     toMarkdown: toMarkdown,

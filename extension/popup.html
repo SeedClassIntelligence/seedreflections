@@ -14,6 +14,7 @@
       <div class="local-box" style="margin-top:0;margin-bottom:14px;padding-top:0;border-top:none">
         <p class="local-label">Capture this AI chat as clean Markdown or PDF right now (no account needed)</p>
         <button id="read-local" class="primary" type="button">Capture thread as Markdown</button>
+        <button id="pick-local" class="secondary" type="button" style="margin-top:8px">Select specific messages on page</button>
         <button id="print-page-local" class="link" type="button">Print / Save this page as PDF</button>
       </div>
       <div style="margin-bottom:10px">
@@ -41,6 +42,7 @@
     <section id="capture" hidden>
       <p class="lead" id="paired-to"></p>
       <button id="read" class="primary" type="button">Capture full thread (100%)</button>
+      <button id="pick-page" class="secondary" type="button" style="margin-top:8px">Select specific messages on page</button>
       <button id="read-quick" class="link" type="button">Quick snapshot (skip auto-scroll)</button>
       <button id="print-page" class="link" type="button">Print / Save this page as PDF</button>
       <button id="disconnect" class="link" type="button">Disconnect this browser</button>
@@ -58,6 +60,17 @@
       <p class="coverage-pill" id="p-coverage" hidden></p>
       <p class="fine" id="p-preview-label" style="margin:4px 0 4px;font-size:11px;opacity:.85"></p>
       <blockquote id="p-first"></blockquote>
+      <details id="msg-select-box" class="msg-select-box">
+        <summary id="msg-select-summary">Select / isolate messages</summary>
+        <div class="msg-select-presets">
+          <button type="button" id="sel-all" class="preset-btn">All</button>
+          <button type="button" id="sel-last10" class="preset-btn">Last 10</button>
+          <button type="button" id="sel-last20" class="preset-btn">Last 20</button>
+          <button type="button" id="sel-ai" class="preset-btn">AI only</button>
+          <button type="button" id="sel-none" class="preset-btn">None</button>
+        </div>
+        <div id="msg-select-list" class="msg-select-list"></div>
+      </details>
       <p class="fine" id="p-notice"></p>
       <div class="action-stack">
         <button id="send" class="primary" type="button">Save to SeedReflections</button>

@@ -3,6 +3,7 @@
   var E = globalThis.__seedExtract;
   var $ = function (id) { return document.getElementById(id); };
   var captured = null;
+  var selectedIndices = null;
   var isPaired = false;
   var pollTimer = null;
   var capturePollTimer = null;
@@ -28,6 +29,111 @@
       if (messages[i].role === 'user') user++; else assistant++;
     }
     return { user: user, assistant: assistant };
+  }
+
+  function getActiveCapture() {
+    if (!captured || !captured.messages || !captured.messages.length) return null;
+    if (!selectedIndices || selectedIndices.length === captured.messages.length) return captured;
+    if (!selectedIndices.length) return null;
+    return E.filterCapturedByIndices(captured, selectedIndices);
+  }
+
+  function updateSelectionSummaryUi() {
+    if (!captured || !captured.messages) return;
+    var total = captured.messages.length;
+    var count = selectedIndices ? selectedIndices.length : total;
+    var sumEl = $('msg-select-summary');
+    if (sumEl) {
+      sumEl.textContent = count === total
+        ? ('Select / isolate messages (All ' + total + ' selected)')
+        : ('Select / isolate messages (' + count + ' of ' + total + ' selected)');
+    }
+    var active = getActiveCapture();
+    var sendBtn = $('send');
+    if (sendBtn) {
+      sendBtn.disabled = !active;
+      sendBtn.textContent = !active
+        ? 'Select at least 1 message'
+        : (count === total ? 'Save to SeedReflections' : ('Save ' + count + ' Selected to SeedReflections'));
+    }
+    ['copy-md', 'download-md', 'open-md', 'print-md'].forEach(function (id) {
+      var b = $(id);
+      if (b) b.disabled = !active;
+    });
+    if (active) {
+      var roles = countRoles(active.messages);
+      var label = active.platformLabel || active.platform;
+      var words = active.wordCount != null ? ' · ' + active.wordCount.toLocaleString() + ' words' : '';
+      var approxPages = (active.wordCount != null && active.wordCount >= 1000)
+        ? ' (~' + Math.max(1, Math.round(active.wordCount / 350)) + ' pages)'
+        : '';
+      $('p-meta').textContent = active.messages.length + (count < total ? (' of ' + total) : '') + ' messages (' + roles.user + ' you · ' + roles.assistant + ' ' + label + ')' + words + approxPages;
+    }
+  }
+
+  function renderMessageSelector(result) {
+    var listEl = $('msg-select-list');
+    var boxEl = $('msg-select-box');
+    if (!listEl || !boxEl || !result || !result.messages) return;
+    selectedIndices = [];
+    for (var i = 0; i < result.messages.length; i++) selectedIndices.push(i);
+    while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
+    var label = result.platformLabel || result.platform || 'AI';
+    for (var j = 0; j < result.messages.length; j++) {
+      (function (idx, msg) {
+        var row = document.createElement('label');
+        row.className = 'msg-select-row';
+        var cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = true;
+        cb.dataset.msgIdx = String(idx);
+        cb.addEventListener('change', function () {
+          var next = [];
+          var cbs = listEl.querySelectorAll('input[type="checkbox"]');
+          for (var c = 0; c < cbs.length; c++) {
+            if (cbs[c].checked) next.push(parseInt(cbs[c].dataset.msgIdx, 10));
+          }
+          selectedIndices = next;
+          updateSelectionSummaryUi();
+        });
+        var textWrap = document.createElement('span');
+        textWrap.className = 'msg-select-row-text';
+        var tag = document.createElement('span');
+        tag.className = 'msg-select-row-tag';
+        var wc = String(msg.text || '').trim().split(/\s+/).filter(Boolean).length;
+        tag.textContent = '#' + (idx + 1) + ' ' + (msg.role === 'user' ? 'You' : label) + ' (' + wc + 'w):';
+        textWrap.appendChild(tag);
+        var cleanPreview = String(msg.text || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+        textWrap.appendChild(document.createTextNode(cleanPreview));
+        row.appendChild(cb);
+        row.appendChild(textWrap);
+        listEl.appendChild(row);
+      })(j, result.messages[j]);
+    }
+    boxEl.hidden = result.messages.length <= 1;
+    updateSelectionSummaryUi();
+  }
+
+  function applySelectionPreset(mode) {
+    var listEl = $('msg-select-list');
+    if (!listEl || !captured || !captured.messages) return;
+    var total = captured.messages.length;
+    var cbs = listEl.querySelectorAll('input[type="checkbox"]');
+    var next = [];
+    for (var i = 0; i < cbs.length; i++) {
+      var idx = parseInt(cbs[i].dataset.msgIdx, 10);
+      var msg = captured.messages[idx];
+      var on = false;
+      if (mode === 'all') on = true;
+      else if (mode === 'last10') on = idx >= Math.max(0, total - 10);
+      else if (mode === 'last20') on = idx >= Math.max(0, total - 20);
+      else if (mode === 'ai') on = !!(msg && msg.role !== 'user');
+      else if (mode === 'none') on = false;
+      cbs[i].checked = on;
+      if (on) next.push(idx);
+    }
+    selectedIndices = next;
+    updateSelectionSummaryUi();
   }
 
   function renderCaptured(result, extraNotice) {
@@ -83,6 +189,7 @@
       $('send').textContent = 'Save to SeedReflections';
       $('send').disabled = false;
     }
+    renderMessageSelector(result);
     show('open-sr', false);
     show('send', isPaired);
     show('preview', true);
@@ -267,10 +374,35 @@
   }
 
   function setReadingBusy(busy) {
-    ['read', 'read-quick', 'read-local'].forEach(function (id) {
+    ['read', 'read-quick', 'read-local', 'pick-page', 'pick-local'].forEach(function (id) {
       var btn = $(id);
       if (btn) btn.disabled = !!busy;
     });
+  }
+
+  async function launchOnPageMessagePicker() {
+    setError('');
+    setStatus('Opening on-page message selector…');
+    try {
+      var tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+      var tab = tabs && tabs[0];
+      if (!tab || !tab.id) throw new Error('No active tab.');
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['lib/extract.js'] });
+      var run = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: function () { return globalThis.__seedExtract.startInteractiveMessagePicker(document, location, window); }
+      });
+      var res = run && run[0] && run[0].result;
+      if (!res || !res.ok) {
+        setStatus('');
+        setError((res && res.message) || 'Could not start message picker on this tab.');
+        return;
+      }
+      window.close();
+    } catch (e) {
+      setStatus('');
+      setError('Open a supported AI chat tab (ChatGPT, Claude, Gemini, Google AI Studio, DeepSeek, Perplexity, or Grok) first.');
+    }
   }
 
   async function readCurrentTab(fullSweep) {
@@ -403,6 +535,13 @@
   $('read').addEventListener('click', function () { readCurrentTab(true); });
   $('read-local').addEventListener('click', function () { readCurrentTab(true); });
   $('read-quick').addEventListener('click', function () { readCurrentTab(false); });
+  if ($('pick-page')) $('pick-page').addEventListener('click', launchOnPageMessagePicker);
+  if ($('pick-local')) $('pick-local').addEventListener('click', launchOnPageMessagePicker);
+  if ($('sel-all')) $('sel-all').addEventListener('click', function () { applySelectionPreset('all'); });
+  if ($('sel-last10')) $('sel-last10').addEventListener('click', function () { applySelectionPreset('last10'); });
+  if ($('sel-last20')) $('sel-last20').addEventListener('click', function () { applySelectionPreset('last20'); });
+  if ($('sel-ai')) $('sel-ai').addEventListener('click', function () { applySelectionPreset('ai'); });
+  if ($('sel-none')) $('sel-none').addEventListener('click', function () { applySelectionPreset('none'); });
 
   async function printCurrentTabPage() {
     setError('');
@@ -427,13 +566,14 @@
   if ($('print-page-local')) $('print-page-local').addEventListener('click', printCurrentTabPage);
 
   async function openPreviewTab(mode) {
-    if (!captured) return;
+    var active = getActiveCapture();
+    if (!active) return;
     setError('');
     try {
       // Reuse single lastCapture storage slot (print.js reads lastCapture directly) so huge 500+ page threads never hit the 10 MB quota
-      var stored = await saveLastCapture(captured);
+      var stored = await saveLastCapture(active);
       if (!stored) {
-        setError('This thread is larger than browser tab preview storage. Use Save to SeedReflections or Download .md directly — all ' + captured.messages.length + ' messages are ready.');
+        setError('This thread is larger than browser tab preview storage. Use Save to SeedReflections or Download .md directly — all ' + active.messages.length + ' messages are ready.');
         return;
       }
       chrome.tabs.create({ url: chrome.runtime.getURL('print.html?mode=' + encodeURIComponent(mode)) });
@@ -445,24 +585,26 @@
   if ($('print-md')) $('print-md').addEventListener('click', function () { openPreviewTab('print'); });
 
   $('copy-md').addEventListener('click', async function () {
-    if (!captured) return;
+    var active = getActiveCapture();
+    if (!active) return;
     setError('');
     try {
-      var md = E.toMarkdown(captured);
+      var md = E.toMarkdown(active);
       await navigator.clipboard.writeText(md);
-      var words = captured.wordCount != null ? captured.wordCount.toLocaleString() + ' words' : captured.messages.length + ' messages';
-      setStatus('Copied clean Markdown (' + words + ') to clipboard.');
+      var words = active.wordCount != null ? active.wordCount.toLocaleString() + ' words' : active.messages.length + ' messages';
+      setStatus('Copied clean Markdown (' + active.messages.length + ' messages · ' + words + ') to clipboard.');
     } catch (e) {
       setError('Could not copy Markdown to clipboard.');
     }
   });
 
   $('download-md').addEventListener('click', function () {
-    if (!captured) return;
+    var active = getActiveCapture();
+    if (!active) return;
     setError('');
     try {
-      var md = E.toMarkdown(captured);
-      var filename = E.safeFilename(captured.title, captured.platform);
+      var md = E.toMarkdown(active);
+      var filename = E.safeFilename(active.title, active.platform);
       var blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
@@ -472,7 +614,7 @@
       a.click();
       a.remove();
       setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
-      setStatus('Downloaded ' + filename);
+      setStatus('Downloaded ' + filename + ' (' + active.messages.length + ' messages).');
     } catch (e) {
       setError('Could not create Markdown download.');
     }
@@ -523,11 +665,12 @@
   }
 
   $('send').addEventListener('click', async function () {
-    if (!captured) return;
+    var active = getActiveCapture();
+    if (!active) return;
     var button = $('send'); button.disabled = true; button.textContent = 'Saving…'; setError(''); setStatus('Saving to SeedReflections…');
     try {
       var saved = await store().get(['server', 'token']);
-      var result = await S.send(saved.server, saved.token, captured);
+      var result = await S.send(saved.server, saved.token, active);
       await store().remove(['lastCapture']);
       try {
         var tabs = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -538,15 +681,15 @@
           });
         }
       } catch (e) {}
-      var savedCount = result.message_count != null ? Number(result.message_count) : captured.messages.length;
-      if (savedCount < captured.messages.length) {
-        button.textContent = '⚠ Saved ' + savedCount + ' of ' + captured.messages.length;
+      var savedCount = result.message_count != null ? Number(result.message_count) : active.messages.length;
+      if (savedCount < active.messages.length) {
+        button.textContent = '⚠ Saved ' + savedCount + ' of ' + active.messages.length;
         show('open-sr', true);
-        setStatus('Warning: SeedReflections reported ' + savedCount + ' of ' + captured.messages.length + ' messages saved. Download .md as a backup too.');
+        setStatus('Warning: SeedReflections reported ' + savedCount + ' of ' + active.messages.length + ' messages saved. Download .md as a backup too.');
       } else {
         button.textContent = '✓ Saved (' + savedCount + ' messages)';
         show('open-sr', true);
-        setStatus('Saved ' + savedCount + ' messages (' + Number(captured.wordCount || 0).toLocaleString() + ' words) to ' + saved.server + '.');
+        setStatus('Saved ' + savedCount + ' messages (' + Number(active.wordCount || 0).toLocaleString() + ' words) to ' + saved.server + '.');
       }
     } catch (e) {
       button.textContent = 'Save to SeedReflections';
