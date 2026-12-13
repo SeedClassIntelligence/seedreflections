@@ -202,6 +202,31 @@ BASE_TOOLS = [
         },
     },
     {
+        "name": "list_thread_attachments",
+        "description": "List every file uploaded by the user, pasted document, and AI-generated artifact/file linked to a specific conversation work package, along with honest recovery status (recovered_bytes, inline_text_recovered, or reference_only_missing) and message turn number.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "conversation_id": {"type": "string"},
+            },
+            "required": ["conversation_id"],
+        },
+    },
+    {
+        "name": "read_thread_attachment",
+        "description": "Read the extracted text or source code of a linked uploaded file, pasted document, or AI-generated artifact inside a conversation work package. Supports character-offset paging for long documents.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "conversation_id": {"type": "string"},
+                "attachment_id": {"type": "string"},
+                "char_offset": {"type": "integer", "minimum": 0, "default": 0},
+                "max_chars": {"type": "integer", "minimum": 500, "maximum": 16000, "default": 8000},
+            },
+            "required": ["conversation_id", "attachment_id"],
+        },
+    },
+    {
         "name": "list_findings",
         "description": "List candidate findings in the workspace review inbox.",
         "inputSchema": {
@@ -1050,6 +1075,14 @@ def _prepare_work_turn(
         if name == "search_in_conversation":
             q = str(args.get("query") or "").strip()[:30]
             return f'In-thread "{q}"' if q else "Searching thread"
+        if name == "list_thread_attachments":
+            cov = (result or {}).get("coverage") or {}
+            if cov and "total" in cov:
+                return f"Thread files · {cov.get('recovered', 0)}/{cov.get('total', 0)} recovered"
+            return "Listing thread files"
+        if name == "read_thread_attachment":
+            fn = str((result or {}).get("filename") or "").strip()[:32]
+            return f'Read file "{fn}"' if fn else "Reading thread attachment"
         if name == "search_web":
             q = str(args.get("query") or "").strip()[:34]
             if result and "result_count" in result:
@@ -1318,6 +1351,66 @@ def _prepare_work_turn(
                 "total_matches": len(matches),
                 "matches": top,
             }
+        if name == "list_thread_attachments":
+            import work_package_store
+            req_cid = str(args.get("conversation_id") or "").strip()
+            if project_allowed_ids is not None and req_cid not in project_allowed_ids:
+                return {"error": "This conversation is outside the active isolated project."}
+            found = archive_bridge.get_conversation(runtime, ws_id, req_cid)
+            if not found:
+                return {"error": "Conversation not found in this workspace."}
+            conv_meta = found.get("conversation") if isinstance(found.get("conversation"), dict) else found
+            cid = str(conv_meta.get("id") or conv_meta.get("conversation_id") or req_cid)
+            title = str(conv_meta.get("title") or "Untitled")
+            wp = work_package_store.get_thread_attachments(ws_id, cid, include_text=False)
+            note_source(cid, title, [])
+            return {
+                "conversation_id": cid,
+                "title": title,
+                "coverage": wp["coverage"],
+                "attachments": [
+                    {
+                        "attachment_id": a["id"],
+                        "filename": a["filename"],
+                        "direction": a["direction"],
+                        "kind": a["kind"],
+                        "mime_type": a["mime_type"],
+                        "status": a["status"],
+                        "message_ordinal": a["message_ordinal"],
+                        "byte_size": a["byte_size"],
+                        "expected_byte_size": a["expected_byte_size"],
+                        "version_label": a.get("version_label"),
+                        "has_text": a["has_text"],
+                        "text_length": a["text_length"],
+                    }
+                    for a in wp["attachments"][:100]
+                ],
+                "total_attachments": len(wp["attachments"]),
+            }
+        if name == "read_thread_attachment":
+            import work_package_store
+            req_cid = str(args.get("conversation_id") or "").strip()
+            req_aid = str(args.get("attachment_id") or "").strip()
+            if project_allowed_ids is not None and req_cid not in project_allowed_ids:
+                return {"error": "This conversation is outside the active isolated project."}
+            found = archive_bridge.get_conversation(runtime, ws_id, req_cid)
+            if not found:
+                return {"error": "Conversation not found in this workspace."}
+            conv_meta = found.get("conversation") if isinstance(found.get("conversation"), dict) else found
+            cid = str(conv_meta.get("id") or conv_meta.get("conversation_id") or req_cid)
+            title = str(conv_meta.get("title") or "Untitled")
+            res = work_package_store.read_attachment_text(
+                ws_id,
+                cid,
+                req_aid,
+                char_offset=int(args.get("char_offset") or 0),
+                max_chars=int(args.get("max_chars") or 8000),
+            )
+            if not res:
+                return {"error": "Attachment not found in this conversation."}
+            ord_val = res.get("message_ordinal")
+            note_source(cid, title, [int(ord_val)] if isinstance(ord_val, int) and ord_val >= 0 else [])
+            return res
         if name == "list_findings":
             status = str(args.get("status") or "pending")
             rows = runtime.repo.list_candidates(ws_id, status=status, limit=min(15, max(1, int(args.get("limit") or 10))))
@@ -1540,7 +1633,9 @@ def _prepare_work_turn(
                 "You are the SeedReflections Workspace partner. Help the user do real, verified work using "
                 "exact full-archive analytics (`archive_inventory` — ALWAYS call this first for archive-wide counts, "
                 "most-discussed projects, platform breakdowns, or rankings), thread/PDF outlining (`outline_conversation`), "
-                "archive search (`search_archive`, `read_conversation`, `search_in_conversation`), web research (`search_web`, `fetch_url` for URLs the user provides), "
+                "archive search (`search_archive`, `read_conversation`, `search_in_conversation`), "
+                "thread work-package files (`list_thread_attachments`, `read_thread_attachment` — read uploaded files, pasted docs, and AI-generated artifacts attached to any thread), "
+                "web research (`search_web`, `fetch_url` for URLs the user provides), "
                 + (
                     "local Python execution (`run_python` — stage outputs in `./outputs/` to produce downloadable "
                     "`.xlsx`, `.csv`, `.json`, `.html`, `.zip`, or `.md` deliverables), "
@@ -1604,9 +1699,23 @@ def _prepare_work_turn(
             if outline_entries:
                 outline_lines = [f"chunk {e['ordinal']}: {e['heading']}" for e in outline_entries]
                 outline_xml = "\n<attached_outline>\n" + "\n".join(outline_lines) + "\n</attached_outline>"
+        wp_atts = found.get("attachments") or []
+        wp_cov = found.get("attachment_coverage") or {}
+        wp_xml = ""
+        if wp_atts:
+            wp_lines = [
+                f"- {a.get('id')}: [{a.get('direction')}/{a.get('kind')}] {a.get('filename')} (turn {a.get('message_ordinal')}, status={a.get('status')}, readable_chars={a.get('text_length', 0)})"
+                for a in wp_atts[:25]
+            ]
+            wp_xml = (
+                f'\n<attached_work_package_files coverage="{wp_cov.get("label", "")}">\n'
+                + "\n".join(wp_lines)
+                + "\n</attached_work_package_files>"
+            )
         attachment_blocks.append(
             f"<attached_source type=\"conversation\" id=\"{cid}\" title=\"{title}\" total_messages=\"{len(all_msgs)}\" total_chars=\"{total_chars}\"{preview_attr}>"
             + outline_xml
+            + wp_xml
             + "\n"
             + "\n".join(snippet_lines)
             + "\n</attached_source>"

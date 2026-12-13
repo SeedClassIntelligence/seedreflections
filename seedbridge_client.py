@@ -975,6 +975,124 @@ def _state_db():
         db.close()
 
 
+def _upload_work_package_attachment(server, token, *, conversation_source_id, platform, filename, content_bytes, direction="uploaded", kind="", provider_file_id="", message_ordinal=-1, source_origin="seedbridge"):
+    if not content_bytes or len(content_bytes) > 25 * 1024 * 1024:
+        return False
+    status, _ = _request(
+        server,
+        "/api/v2/integrations/import-attachment",
+        token,
+        {
+            "conversation_source_id": str(conversation_source_id or ""),
+            "platform": str(platform or ""),
+            "filename": str(filename or "attachment.bin"),
+            "direction": direction,
+            "kind": kind,
+            "provider_file_id": str(provider_file_id or ""),
+            "message_ordinal": int(message_ordinal),
+            "content_base64": base64.b64encode(content_bytes).decode("ascii"),
+            "source_origin": source_origin,
+        },
+    )
+    return status in {200, 201, 202}
+
+
+def _collect_local_attachments_for_record(record, source_path, provider):
+    """Find real sibling bytes on disk for Antigravity brain sessions or unzipped ChatGPT export folders."""
+    out = []
+    if not isinstance(record, dict):
+        return out
+    src_id = str(record.get("id") or record.get("uuid") or record.get("conversation_id") or "")
+    if not src_id:
+        return out
+    p = Path(source_path)
+    # 1) Antigravity brain session: <brain>/<session-uuid>/.system_generated/logs/transcript.jsonl
+    if provider == "antigravity" and p.name == "transcript.jsonl" and p.parent.name == "logs" and p.parent.parent.name == ".system_generated":
+        session_dir = p.parent.parent.parent
+        uploaded_dir = session_dir / ".user_uploaded"
+        if uploaded_dir.is_dir():
+            for fp in sorted(uploaded_dir.iterdir()):
+                if fp.is_file() and not fp.name.startswith(".") and fp.stat().st_size <= 25 * 1024 * 1024:
+                    out.append({
+                        "conversation_source_id": src_id,
+                        "platform": "antigravity",
+                        "filename": fp.name,
+                        "path": fp,
+                        "direction": "uploaded",
+                        "kind": "file",
+                        "provider_file_id": f"antigravity-upload:{session_dir.name}:{fp.name}",
+                    })
+        for fp in sorted(session_dir.iterdir()):
+            if not fp.is_file() or fp.name.startswith(".") or fp.name.endswith(".metadata.json") or ".resolved" in fp.name:
+                continue
+            if fp.suffix.lower() in {".md", ".json", ".png", ".jpg", ".jpeg", ".webp", ".html", ".svg", ".pdf", ".docx", ".csv", ".txt", ".py"} and fp.stat().st_size <= 25 * 1024 * 1024:
+                out.append({
+                    "conversation_source_id": src_id,
+                    "platform": "antigravity",
+                    "filename": fp.name,
+                    "path": fp,
+                    "direction": "generated",
+                    "kind": "artifact",
+                    "provider_file_id": f"antigravity-artifact:{session_dir.name}:{fp.name}",
+                })
+        return out
+    # 2) ChatGPT unzipped export folder: sibling file-<id>.dat files alongside conversations-*.json
+    if isinstance(record.get("mapping"), dict) and p.is_file() and p.suffix.lower() == ".json":
+        parent_dir = p.parent
+        asset_names = {}
+        map_file = parent_dir / "conversation_asset_file_names.json"
+        if map_file.is_file():
+            try:
+                asset_names = json.loads(map_file.read_text(encoding="utf-8-sig", errors="replace"))
+            except Exception:
+                asset_names = {}
+        seen_fids = set()
+        for node in (record.get("mapping") or {}).values():
+            msg = node.get("message") if isinstance(node, dict) else None
+            if not isinstance(msg, dict):
+                continue
+            role = str((msg.get("author") or {}).get("role") or "user").lower()
+            direction = "generated" if role in {"assistant", "tool"} else "uploaded"
+            for att in (msg.get("metadata") or {}).get("attachments") or []:
+                if not isinstance(att, dict) or not att.get("id"):
+                    continue
+                fid = str(att["id"]).strip()
+                if not fid or fid in seen_fids:
+                    continue
+                seen_fids.add(fid)
+                dat_path = parent_dir / f"{fid}.dat"
+                if dat_path.is_file() and dat_path.stat().st_size <= 25 * 1024 * 1024:
+                    fname = str(att.get("name") or asset_names.get(f"{fid}.dat") or fid)
+                    out.append({
+                        "conversation_source_id": src_id,
+                        "platform": "chatgpt",
+                        "filename": fname,
+                        "path": dat_path,
+                        "direction": direction,
+                        "kind": "file",
+                        "provider_file_id": fid,
+                    })
+            for pt in (msg.get("content") or {}).get("parts") or []:
+                if isinstance(pt, dict) and pt.get("asset_pointer"):
+                    fid = str(pt["asset_pointer"]).split("://", 1)[-1].strip()
+                    if not fid or fid in seen_fids:
+                        continue
+                    seen_fids.add(fid)
+                    dat_path = parent_dir / f"{fid}.dat"
+                    if dat_path.is_file() and dat_path.stat().st_size <= 25 * 1024 * 1024:
+                        fname = str(asset_names.get(f"{fid}.dat") or fid)
+                        out.append({
+                            "conversation_source_id": src_id,
+                            "platform": "chatgpt",
+                            "filename": fname,
+                            "path": dat_path,
+                            "direction": direction,
+                            "kind": "image" if "image" in str(pt.get("content_type") or "") else "file",
+                            "provider_file_id": fid,
+                        })
+    return out
+
+
 def sync(source_id=None, progress=False):
     config = load_config()
     if config.get("token"):
@@ -1018,6 +1136,23 @@ def sync(source_id=None, progress=False):
                         if status not in {200, 201, 202}:
                             raise RuntimeError(result.get("error") or f"Delivery failed ({status})")
                         imported += int(result.get("conversation_count") or len(batch))
+                        for rec in batch:
+                            for att in _collect_local_attachments_for_record(rec, path, source["provider"]):
+                                try:
+                                    _upload_work_package_attachment(
+                                        config["server"],
+                                        token,
+                                        conversation_source_id=att["conversation_source_id"],
+                                        platform=att["platform"],
+                                        filename=att["filename"],
+                                        content_bytes=att["path"].read_bytes(),
+                                        direction=att["direction"],
+                                        kind=att["kind"],
+                                        provider_file_id=att["provider_file_id"],
+                                        source_origin="seedbridge",
+                                    )
+                                except Exception:
+                                    pass
                         batch = []
                         batch_bytes = 0
 

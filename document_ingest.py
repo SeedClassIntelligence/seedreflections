@@ -299,4 +299,10 @@ def import_document_path(path, filename, progress_cb=None):
         coverage = archive_coverage(result["conversations"])
         preserve_source_path(result["import_id"], filename, "application/json", source, coverage)
         return {**result, "coverage":coverage, "filename":Path(filename).name}
+    if source.suffix.lower() == ".zip" or Path(filename).suffix.lower() == ".zip":
+        import work_package_store
+        wp_result = work_package_store.import_export_zip("local", source, filename, progress_cb=progress_cb)
+        if wp_result is not None:
+            preserve_source_path(wp_result["import_id"], filename, "application/zip", source, wp_result["coverage"])
+            return wp_result
     return import_document(source.read_bytes(), filename, progress_cb=progress_cb)

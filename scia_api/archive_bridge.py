@@ -427,6 +427,45 @@ def clean_noisy_titles(runtime: AppRuntime, workspace_id: str) -> dict[str, int]
     return {"scanned": scanned, "updated": updated}
 
 
+def _attach_work_package_to_response(workspace_id: str, conversation_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Attach thread file/artifact inventory, honest coverage, and per-turn attachment badges."""
+    try:
+        import work_package_store
+        wp = work_package_store.get_thread_attachments(workspace_id, conversation_id, include_text=False)
+    except Exception:
+        return payload
+    atts = wp.get("attachments") or []
+    cov = wp.get("coverage") or {}
+    payload["attachments"] = atts
+    payload["attachment_coverage"] = cov
+    if isinstance(payload.get("conversation"), dict):
+        payload["conversation"]["attachment_coverage"] = cov
+    if atts and isinstance(payload.get("messages"), list):
+        by_ord: dict[int, list[dict[str, Any]]] = {}
+        by_src: dict[str, list[dict[str, Any]]] = {}
+        for a in atts:
+            ord_val = int(a.get("message_ordinal") if a.get("message_ordinal") is not None else -1)
+            if ord_val >= 0:
+                by_ord.setdefault(ord_val, []).append(a)
+            msrc = str(a.get("message_source_id") or "").strip()
+            if msrc:
+                by_src.setdefault(msrc, []).append(a)
+        for msg in payload["messages"]:
+            if not isinstance(msg, dict):
+                continue
+            ord_val = int(msg.get("ordinal") if msg.get("ordinal") is not None else -1)
+            msrc = str(msg.get("source_id") or "").strip()
+            linked = list(by_ord.get(ord_val, []))
+            seen_ids = {a["id"] for a in linked}
+            for a in by_src.get(msrc, []):
+                if a["id"] not in seen_ids:
+                    linked.append(a)
+                    seen_ids.add(a["id"])
+            if linked:
+                msg["attachments"] = linked
+    return payload
+
+
 def get_conversation(
     runtime: AppRuntime,
     workspace_id: str,
@@ -434,7 +473,7 @@ def get_conversation(
 ) -> dict[str, Any] | None:
     found = runtime.repo.get_conversation(workspace_id, conversation_id)
     if found:
-        return found
+        return _attach_work_package_to_response(workspace_id, conversation_id, found)
     if not runtime.legacy_data_bridge:
         return None
     try:
@@ -450,8 +489,9 @@ def get_conversation(
     if isinstance(raw.get("conversation"), dict):
         merged = {**raw["conversation"], "messages": raw.get("messages") or []}
         norm = _normalize_legacy_conversation(merged)
-        return {"conversation": {k: v for k, v in norm.items() if k != "messages"}, "messages": norm["messages"], **norm}
-    return _normalize_legacy_conversation(raw)
+        res = {"conversation": {k: v for k, v in norm.items() if k != "messages"}, "messages": norm["messages"], **norm}
+        return _attach_work_package_to_response(workspace_id, conversation_id, res)
+    return _attach_work_package_to_response(workspace_id, conversation_id, _normalize_legacy_conversation(raw))
 
 
 def get_conversation_messages_page(
@@ -476,7 +516,7 @@ def get_conversation_messages_page(
         conv.setdefault("platform", conv.get("source_provider") or "archive")
         conv["source_platform"] = normalize_source_platform(conv.get("platform"))
         conv["original_model"] = extract_original_model(conv)
-        return {**page, "conversation": conv}
+        return _attach_work_package_to_response(workspace_id, conversation_id, {**page, "conversation": conv})
     if not runtime.legacy_data_bridge:
         return None
     try:
@@ -496,7 +536,7 @@ def get_conversation_messages_page(
     conv = dict(raw["conversation"])
     conv["source_platform"] = normalize_source_platform(conv.get("platform"))
     conv["original_model"] = extract_original_model(conv)
-    return {**raw, "conversation": conv}
+    return _attach_work_package_to_response(workspace_id, conversation_id, {**raw, "conversation": conv})
 
 
 def iter_conversations_with_messages(

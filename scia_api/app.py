@@ -172,6 +172,7 @@ def create_app(
         origin = (request.headers.get("origin") or "").strip().rstrip("/")
         ext_allowed_paths = {
             "/api/v2/integrations/import",
+            "/api/v2/integrations/import-attachment",
             "/api/v2/integrations/ping",
             "/api/v2/integrations/clipper-pair/start",
             "/api/v2/integrations/clipper-pair/poll",

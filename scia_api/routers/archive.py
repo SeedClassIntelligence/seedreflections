@@ -1,6 +1,7 @@
 """Archive conversations, full-text search, async imports, sources, and overview."""
 from __future__ import annotations
 
+import base64
 from collections import Counter
 import io
 import os
@@ -11,19 +12,21 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import Response, StreamingResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 import archive_store
 import clipper_pair_store
 import tenant_archive_store
+import work_package_store
 from scia_api import archive_bridge, readable_export
 from scia_api.deps import AppRuntime, SessionContext, get_runtime, require_authenticated, require_editor
 
 router = APIRouter(prefix="/api/v2", tags=["archive"])
 
-MAX_UPLOAD_BYTES = int(os.environ.get("SEED_REFLECTIONS_MAX_UPLOAD_BYTES", str(2 * 1024 * 1024 * 1024)))
+MAX_UPLOAD_BYTES = int(os.environ.get("SEED_REFLECTIONS_MAX_UPLOAD_BYTES", str(4 * 1024 * 1024 * 1024)))
+MAX_ATTACHMENT_BYTES = int(os.environ.get("SEED_REFLECTIONS_MAX_ATTACHMENT_BYTES", str(100 * 1024 * 1024)))
 HOSTED_STORAGE_BYTES = int(os.environ.get("SEED_REFLECTIONS_HOSTED_STORAGE_BYTES", str(5 * 1024 * 1024 * 1024)))
 STREAM_CHUNK_BYTES = 256 * 1024
 
@@ -321,6 +324,30 @@ def overview(
     return archive_bridge.merged_overview(runtime, session.workspace_id)
 
 
+def _hosted_storage_used_bytes(workspace_id: str) -> int:
+    """Fail-closed hosted storage usage lookup (preserved source files + distinct attachment blobs)."""
+    if workspace_id == "local":
+        return 0
+    try:
+        return work_package_store.hosted_storage_used_bytes(workspace_id)
+    except work_package_store.StorageUsageUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+
+
+def _enforce_hosted_storage_quota(workspace_id: str, bytes_needed: int) -> None:
+    """Reject hosted writes before touching disk when adding `bytes_needed` would exceed HOSTED_STORAGE_BYTES."""
+    if workspace_id == "local" or bytes_needed <= 0:
+        return
+    try:
+        work_package_store.enforce_hosted_storage_quota(
+            workspace_id, bytes_needed, limit_bytes=HOSTED_STORAGE_BYTES
+        )
+    except work_package_store.StorageQuotaExceededError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from None
+    except work_package_store.StorageUsageUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+
+
 @router.post("/imports/upload", status_code=202)
 async def import_document_upload(
     file: UploadFile = File(...),
@@ -334,10 +361,7 @@ async def import_document_upload(
 
     max_allowed = MAX_UPLOAD_BYTES
     if ws_id != "local":
-        try:
-            used = int((tenant_archive_store.usage(ws_id) or {}).get("source_bytes") or 0)
-        except Exception:
-            used = 0
+        used = _hosted_storage_used_bytes(ws_id)
         remaining = max(0, HOSTED_STORAGE_BYTES - used)
         if remaining <= 0:
             raise HTTPException(
@@ -587,3 +611,255 @@ def deduplicate_archive(
     if session.workspace_id == "local":
         return {"dry_run": body.dry_run, "duplicate_count": 0, "removed_count": 0, "items": []}
     return tenant_archive_store.deduplicate_exact_duplicates(session.workspace_id, dry_run=body.dry_run)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Work-Package Thread Attachments & Recovery Endpoints
+# ─────────────────────────────────────────────────────────────────────────────
+
+@router.get("/conversations/{conversation_id}/attachments")
+def list_conversation_attachments(
+    conversation_id: str,
+    include_text: bool = Query(default=False),
+    session: SessionContext = Depends(require_authenticated),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """List every uploaded file, pasted doc, and AI-generated artifact linked to a thread with honest coverage."""
+    found = archive_bridge.get_conversation(runtime, session.workspace_id, conversation_id)
+    if not found:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return work_package_store.get_thread_attachments(
+        session.workspace_id, conversation_id, include_text=include_text
+    )
+
+
+@router.get("/conversations/{conversation_id}/attachments/{attachment_id}/download")
+def download_conversation_attachment(
+    conversation_id: str,
+    attachment_id: str,
+    session: SessionContext = Depends(require_authenticated),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Download the original preserved bytes (or inline text/artifact source) of a thread attachment."""
+    found = archive_bridge.get_conversation(runtime, session.workspace_id, conversation_id)
+    if not found:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    att = work_package_store.get_attachment_for_download(session.workspace_id, conversation_id, attachment_id)
+    if not att:
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    safe_fn = Path(str(att.get("filename") or "attachment.bin")).name.replace('"', "")
+    headers = {
+        "Content-Disposition": f'attachment; filename="{safe_fn}"',
+        "X-Content-Type-Options": "nosniff",
+    }
+    blob_path = att.get("blob_path")
+    if blob_path and Path(str(blob_path)).is_file():
+        return FileResponse(
+            path=str(blob_path),
+            media_type=str(att.get("mime_type") or "application/octet-stream"),
+            headers=headers,
+        )
+    text_body = att.get("extracted_text")
+    if text_body:
+        mime = str(att.get("mime_type") or "text/plain")
+        if not mime.startswith(("text/", "application/json", "application/xml", "image/svg")):
+            mime = "text/plain"
+        return Response(
+            content=str(text_body).encode("utf-8"),
+            media_type=f"{mime}; charset=utf-8",
+            headers=headers,
+        )
+    raise HTTPException(
+        status_code=404,
+        detail="Attachment is reference-only (file bytes were not present in the export). Use Attach Missing Files to recover it.",
+    )
+
+
+@router.post("/conversations/{conversation_id}/attachments", status_code=201)
+async def upload_conversation_attachment(
+    conversation_id: str,
+    file: UploadFile = File(...),
+    attachment_id: str = Form(default=""),
+    provider_file_id: str = Form(default=""),
+    message_ordinal: int = Form(default=-1),
+    direction: str = Form(default="uploaded"),
+    session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Attach a file directly to a conversation or recover a `reference_only_missing` item."""
+    found = archive_bridge.get_conversation(runtime, session.workspace_id, conversation_id)
+    if not found:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    chunks = []
+    total = 0
+    while True:
+        chunk = await file.read(STREAM_CHUNK_BYTES)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > MAX_ATTACHMENT_BYTES:
+            raise HTTPException(status_code=413, detail="Attachment exceeds the 100 MB per-file limit")
+        chunks.append(chunk)
+    raw_bytes = b"".join(chunks)
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded attachment is empty")
+    needed = work_package_store.quota_bytes_needed(
+        session.workspace_id, raw_bytes, file.filename or "attachment.bin", file.content_type or ""
+    )
+    _enforce_hosted_storage_quota(session.workspace_id, needed)
+    try:
+        res = work_package_store.attach_file_to_conversation(
+            session.workspace_id,
+            conversation_id,
+            filename=file.filename or "attachment.bin",
+            content_bytes=raw_bytes,
+            mime_type=file.content_type or "",
+            direction=direction,
+            message_ordinal=message_ordinal,
+            provider_file_id=provider_file_id,
+            attachment_id=attachment_id,
+            source_origin="manual_attach",
+            limit_bytes=HOSTED_STORAGE_BYTES,
+        )
+    except work_package_store.StorageQuotaExceededError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from None
+    except work_package_store.StorageUsageUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+    cov = work_package_store.get_thread_attachments(session.workspace_id, conversation_id)["coverage"]
+    runtime.event_bus.publish(session.workspace_id, "archive.updated", {"source": "attachment", "conversation_id": conversation_id})
+    return {**res, "coverage": cov}
+
+
+class ConfirmAttachmentMatchBody(BaseModel):
+    target_attachment_id: str = Field(..., min_length=1, max_length=160)
+
+
+@router.post("/conversations/{conversation_id}/attachments/{attachment_id}/confirm-match")
+def confirm_conversation_attachment_match(
+    conversation_id: str,
+    attachment_id: str,
+    body: ConfirmAttachmentMatchBody,
+    session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Explicitly confirm linking an uploaded attachment to a sizeless missing reference on the same thread."""
+    found = archive_bridge.get_conversation(runtime, session.workspace_id, conversation_id)
+    if not found:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    try:
+        res = work_package_store.confirm_proposed_attachment_match(
+            session.workspace_id,
+            conversation_id,
+            attachment_id,
+            body.target_attachment_id,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    cov = work_package_store.get_thread_attachments(session.workspace_id, conversation_id)["coverage"]
+    runtime.event_bus.publish(session.workspace_id, "archive.updated", {"source": "attachment_confirm", "conversation_id": conversation_id})
+    return {**res, "coverage": cov}
+
+
+class BackfillAttachmentsBody(BaseModel):
+    limit: int = Field(default=500, ge=1, le=2000)
+    offset: int = Field(default=0, ge=0)
+
+
+@router.post("/archive/attachments/backfill")
+def backfill_archive_attachments(
+    body: BackfillAttachmentsBody,
+    session: SessionContext = Depends(require_editor),
+):
+    """Scan existing conversations' preserved raw_json to index attachments and Claude artifacts idempotently."""
+    return work_package_store.backfill_workspace_attachments(
+        session.workspace_id, limit=body.limit, offset=body.offset
+    )
+
+
+class IntegrationAttachmentBody(BaseModel):
+    conversation_id: str = Field(default="", max_length=160)
+    conversation_source_id: str = Field(default="", max_length=240)
+    platform: str = Field(default="", max_length=64)
+    message_ordinal: int = Field(default=-1, ge=-1)
+    message_source_id: str = Field(default="", max_length=160)
+    provider_file_id: str = Field(default="", max_length=240)
+    direction: str = Field(default="uploaded", max_length=32)
+    kind: str = Field(default="", max_length=32)
+    filename: str = Field(..., min_length=1, max_length=240)
+    mime_type: str = Field(default="", max_length=160)
+    content_base64: str = Field(..., min_length=1)
+    source_origin: str = Field(default="clipper", max_length=64)
+
+
+@router.post("/integrations/import-attachment", status_code=202)
+def import_integration_attachment(
+    body: IntegrationAttachmentBody,
+    request: Request,
+):
+    """Receive an individual file captured by Seed Clipper or SeedBridge and link it to its thread/message."""
+    import server as legacy_server
+
+    auth_hdr = (request.headers.get("authorization") or "").strip()
+    token = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
+    integration = legacy_server.authenticate_api_integration(token)
+    if not integration:
+        raise HTTPException(status_code=401, detail="Invalid or revoked connection token")
+
+    ws_id = str(integration["workspace_id"])
+    raw_cid = body.conversation_id.strip()
+    cid = ""
+    if raw_cid:
+        cid = work_package_store.resolve_conversation_by_source_id(
+            ws_id, raw_cid, body.platform or str(integration.get("provider") or "")
+        ) or ""
+    if not cid and body.conversation_source_id.strip():
+        cid = work_package_store.resolve_conversation_by_source_id(
+            ws_id, body.conversation_source_id.strip(), body.platform or str(integration.get("provider") or "")
+        ) or ""
+    if not cid:
+        raise HTTPException(status_code=404, detail="Target conversation not found in this workspace; save the thread first.")
+
+    try:
+        raw_bytes = base64.b64decode(body.content_base64, validate=True)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid base64 content") from None
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Attachment bytes are empty")
+    if len(raw_bytes) > MAX_ATTACHMENT_BYTES:
+        raise HTTPException(status_code=413, detail="Attachment exceeds the 100 MB per-file limit")
+
+    needed = work_package_store.quota_bytes_needed(ws_id, raw_bytes, body.filename, body.mime_type)
+    _enforce_hosted_storage_quota(ws_id, needed)
+
+    try:
+        res = work_package_store.attach_file_to_conversation(
+            ws_id,
+            cid,
+            filename=body.filename,
+            content_bytes=raw_bytes,
+            mime_type=body.mime_type,
+            direction=body.direction,
+            kind=body.kind,
+            message_ordinal=body.message_ordinal,
+            message_source_id=body.message_source_id,
+            provider_file_id=body.provider_file_id,
+            conversation_source_id=body.conversation_source_id,
+            source_origin=body.source_origin or "clipper",
+            limit_bytes=HOSTED_STORAGE_BYTES,
+        )
+    except work_package_store.StorageQuotaExceededError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from None
+    except work_package_store.StorageUsageUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+    legacy_server.record_api_delivery(integration["id"])
+    cov = work_package_store.get_thread_attachments(ws_id, cid)["coverage"]
+    return {
+        "status": "attached",
+        "conversation_id": cid,
+        "attachment": res["attachment"],
+        "duplicate": res["duplicate"],
+        "recovered_missing": res["recovered_missing"],
+        "coverage": cov,
+    }

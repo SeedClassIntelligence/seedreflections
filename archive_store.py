@@ -314,7 +314,7 @@ def _messages(raw, source_id):
     return result
 
 
-def import_json(content, filename="export.json"):
+def import_json(content, filename="export.json", skip_work_package_index=False):
     initialize()
     raw_bytes = content if isinstance(content, bytes) else str(content).encode("utf-8")
     data = json.loads(raw_bytes.decode("utf-8-sig"))
@@ -341,6 +341,7 @@ def import_json(content, filename="export.json"):
     added_count = 0
     updated_count = 0
     unchanged_count = 0
+    pending_wp = []
     with _connect() as db:
         db.execute("INSERT INTO imports VALUES(?,?,?,?,?,?,?)", (
             import_id, Path(filename).name, platform, digest,
@@ -394,11 +395,21 @@ def import_json(content, filename="export.json"):
                 ))
                 db.execute("INSERT INTO archive_search VALUES(?,?,?)", (conversation_id, title, message["content"]))
             message_total += len(messages)
+            pending_wp.append((conversation_id, raw, messages))
             normalized.append({"id": conversation_id, "source_id": source_id, "title": title,
                                "snippet": snippet, "created_at": created_at or "—", "depth": len(messages),
                                "platform": platform, "import_id": import_id, "change": change})
         db.execute("UPDATE imports SET conversation_count=?,message_count=? WHERE id=?",
                    (len(normalized), message_total, import_id))
+    if pending_wp and not skip_work_package_index:
+        try:
+            import work_package_store
+            work_package_store.initialize()
+            with work_package_store._connect() as wp_db:
+                for wp_cid, wp_raw, wp_msgs in pending_wp:
+                    work_package_store.index_conversation_attachments("local", wp_cid, wp_raw, wp_msgs, source_origin="export_json", db=wp_db)
+        except Exception:
+            pass
     return {"import_id": import_id, "platform": platform, "message_count": message_total,
             "conversations": normalized, "duplicate": False,
             "reconciliation": {"added": added_count, "updated": updated_count, "unchanged": unchanged_count}}
@@ -450,7 +461,7 @@ def iter_json_array(path, chunk_size=1024 * 1024):
                 break
 
 
-def import_json_path(path, filename="export.json"):
+def import_json_path(path, filename="export.json", skip_work_package_index=False):
     """Normalize a provider export incrementally from disk."""
     source_path = Path(path)
     digest_builder = hashlib.sha256()
@@ -474,7 +485,7 @@ def import_json_path(path, filename="export.json"):
         raise ValueError("The JSON archive contains no conversations")
     platform = _platform([first], filename)
     import_id = uuid.uuid4().hex
-    normalized=[]; message_total=0; added=updated=unchanged=0
+    normalized=[]; message_total=0; added=updated=unchanged=0; pending_wp=[]
     with _connect() as db:
         db.execute("INSERT INTO imports VALUES(?,?,?,?,?,?,?)", (import_id, Path(filename).name, platform, digest, 0, 0, _now()))
         for index, raw in enumerate(itertools.chain([first], iterator)):
@@ -498,8 +509,17 @@ def import_json_path(path, filename="export.json"):
             for message in messages:
                 message_id=uuid.uuid4().hex; db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?)",(message_id,conversation_id,message["source_id"],message["parent_source_id"],message["ordinal"],message["role"],message["content"],message["created_at"]))
                 db.execute("INSERT INTO archive_search VALUES(?,?,?)",(conversation_id,title,message["content"]))
-            message_total+=len(messages); normalized.append({"id":conversation_id,"source_id":source_id,"title":title,"snippet":snippet,"created_at":created_at or "—","depth":len(messages),"platform":item_platform,"import_id":import_id,"change":change})
+            message_total+=len(messages); pending_wp.append((conversation_id, raw, messages)); normalized.append({"id":conversation_id,"source_id":source_id,"title":title,"snippet":snippet,"created_at":created_at or "—","depth":len(messages),"platform":item_platform,"import_id":import_id,"change":change})
         db.execute("UPDATE imports SET conversation_count=?,message_count=? WHERE id=?",(len(normalized),message_total,import_id))
+    if pending_wp and not skip_work_package_index:
+        try:
+            import work_package_store
+            work_package_store.initialize()
+            with work_package_store._connect() as wp_db:
+                for wp_cid, wp_raw, wp_msgs in pending_wp:
+                    work_package_store.index_conversation_attachments("local", wp_cid, wp_raw, wp_msgs, source_origin="export_json", db=wp_db)
+        except Exception:
+            pass
     return {"import_id":import_id,"platform":platform,"message_count":message_total,"conversations":normalized,"duplicate":False,"reconciliation":{"added":added,"updated":updated,"unchanged":unchanged}}
 
 

@@ -32,6 +32,20 @@
         char_count: captured.charCount != null ? captured.charCount : null
       };
     }
+    if (Array.isArray(captured.attachments) && captured.attachments.length) {
+      conv.attachments_inventory = captured.attachments.map(function (a) {
+        return {
+          filename: a.filename || 'attachment.bin',
+          direction: a.direction || 'uploaded',
+          kind: a.kind || 'file',
+          provider_file_id: a.providerFileId || '',
+          message_ordinal: typeof a.messageOrdinal === 'number' ? a.messageOrdinal : -1,
+          mime_type: a.mimeType || '',
+          status: 'reference_only_missing',
+          source_origin: 'clipper'
+        };
+      });
+    }
     return { conversation: conv };
   }
 
@@ -76,9 +90,10 @@
   }
 
   var api = {
-    normalizeServer: normalizeServer, buildPayload: buildPayload,
+    normalizeServer: normalizeServer, buildPayload: buildPayload, stableId: stableId,
     ping: function (s, t, f) { return post(s, t, '/api/v2/integrations/ping', {}, f); },
     send: function (s, t, captured, f) { return post(s, t, '/api/v2/integrations/import', buildPayload(captured), f); },
+    sendAttachment: function (s, t, payload, f) { return post(s, t, '/api/v2/integrations/import-attachment', payload, f); },
     startPair: function (s, f) { return postPublic(s, '/api/v2/integrations/clipper-pair/start', {}, f); },
     pollPair: function (s, code, pollSecret, f) { return postPublic(s, '/api/v2/integrations/clipper-pair/poll', { code: code, poll_secret: pollSecret }, f); }
   };

@@ -123,7 +123,7 @@ def _existing_fuller_canonical_for_clip(db, workspace_id, item_platform, source_
     return None
 
 
-def import_json(workspace_id, content, filename="export.json"):
+def import_json(workspace_id, content, filename="export.json", skip_work_package_index=False):
     initialize()
     raw_bytes = content if isinstance(content, bytes) else str(content).encode("utf-8")
     data = json.loads(raw_bytes.decode("utf-8-sig"))
@@ -140,7 +140,7 @@ def import_json(workspace_id, content, filename="export.json"):
                     "conversations": prior["conversation_count"], "messages": prior["message_count"],
                     "message_count": prior["message_count"], "duplicate": True}
         import_id = uuid.uuid4().hex
-        normalized, message_total = [], 0
+        normalized, message_total, pending_wp = [], 0, []
         db.execute("INSERT INTO tenant_imports VALUES(?,?,?,?,?,?,?,?)",
                    (import_id, workspace_id, Path(filename).name, platform, digest, 0, 0, _now()))
         for index, raw in enumerate(data):
@@ -179,10 +179,20 @@ def import_json(workspace_id, content, filename="export.json"):
                             message["ordinal"], message["role"], message["content"], message["created_at"]))
             _cleanup_superseded_clipper_stub(db, workspace_id, item_platform, source_id, len(messages))
             message_total += len(messages)
+            pending_wp.append((conversation_id, raw, messages))
             normalized.append({"id": conversation_id, "source_id": source_id, "title": title, "snippet": snippet,
                                "depth": len(messages), "platform": item_platform, "import_id": import_id})
         db.execute("UPDATE tenant_imports SET conversation_count=?,message_count=? WHERE id=? AND workspace_id=?",
                    (len(normalized), message_total, import_id, workspace_id))
+    if pending_wp and not skip_work_package_index:
+        try:
+            import work_package_store
+            work_package_store.initialize()
+            with work_package_store._connect() as wp_db:
+                for wp_cid, wp_raw, wp_msgs in pending_wp:
+                    work_package_store.index_conversation_attachments(workspace_id, wp_cid, wp_raw, wp_msgs, source_origin="export_json", db=wp_db)
+        except Exception:
+            pass
     return {"import_id": import_id, "platform": platform, "conversations": len(normalized),
             "messages": message_total, "message_count": message_total, "items": normalized, "duplicate": False}
 
@@ -224,11 +234,18 @@ def source_coverage(workspace_id):
 def usage(workspace_id):
     initialize()
     with _connect() as db:
-        return {
-            "source_bytes":db.execute("SELECT COALESCE(SUM(byte_count),0) FROM tenant_source_files WHERE workspace_id=?",(workspace_id,)).fetchone()[0],
-            "conversations":db.execute("SELECT COUNT(*) FROM tenant_conversations WHERE workspace_id=?",(workspace_id,)).fetchone()[0],
-            "analysis_jobs":db.execute("SELECT COUNT(*) FROM tenant_analysis_jobs WHERE workspace_id=?",(workspace_id,)).fetchone()[0],
-        }
+        source_bytes=int(db.execute("SELECT COALESCE(SUM(byte_count),0) FROM tenant_source_files WHERE workspace_id=?",(workspace_id,)).fetchone()[0] or 0)
+        conversations=db.execute("SELECT COUNT(*) FROM tenant_conversations WHERE workspace_id=?",(workspace_id,)).fetchone()[0]
+        analysis_jobs=db.execute("SELECT COUNT(*) FROM tenant_analysis_jobs WHERE workspace_id=?",(workspace_id,)).fetchone()[0]
+    import work_package_store
+    attachment_blob_bytes = int(work_package_store.workspace_blob_bytes(workspace_id))
+    return {
+        "source_bytes": source_bytes,
+        "attachment_blob_bytes": attachment_blob_bytes,
+        "total_storage_bytes": source_bytes + attachment_blob_bytes,
+        "conversations": conversations,
+        "analysis_jobs": analysis_jobs,
+    }
 
 
 _TENANT_CONV_META_COLS = (
@@ -705,13 +722,19 @@ def list_import_jobs(workspace_id):
 
 def import_document_path(workspace_id, path, filename, progress_cb=None):
     source=Path(path)
-    if Path(filename).suffix.lower()==".json":
+    suffix=Path(filename).suffix.lower()
+    if suffix==".json":
         result=import_json_path(workspace_id,source,filename)
         from document_ingest import archive_coverage
         result["coverage"]=archive_coverage(result.get("items") or [])
         if not result["coverage"]["detected"]:
             result["coverage"]={"unit":"archive","detected":result["conversations"],"processed":result["conversations"],"unreadable":[],"status":"complete"}
         return result
+    if suffix==".zip":
+        import work_package_store
+        wp_result=work_package_store.import_export_zip(workspace_id,source,filename,progress_cb=progress_cb)
+        if wp_result is not None:
+            return wp_result
     from archive_store import split_text_into_messages
     from document_ingest import extract_document
     raw_bytes=source.read_bytes()
@@ -993,7 +1016,7 @@ def restore_backup_archive(workspace_id,archive_path):
         raise
 
 
-def import_json_path(workspace_id, path, filename="export.json"):
+def import_json_path(workspace_id, path, filename="export.json", skip_work_package_index=False):
     """Incrementally normalize a top-level or wrapped conversation array."""
     initialize(); source=Path(path); digest_builder=hashlib.sha256()
     with source.open("rb") as stream:
@@ -1006,7 +1029,7 @@ def import_json_path(workspace_id, path, filename="export.json"):
     iterator=iter_json_array(source)
     try: first=next(iterator)
     except StopIteration: raise ValueError("The JSON archive contains no conversations")
-    platform=_platform([first],filename); import_id=uuid.uuid4().hex; normalized=[]; message_total=0
+    platform=_platform([first],filename); import_id=uuid.uuid4().hex; normalized=[]; message_total=0; pending_wp=[]
     with _connect() as db:
         db.execute("INSERT INTO tenant_imports VALUES(?,?,?,?,?,?,?,?)",(import_id,workspace_id,Path(filename).name,platform,digest,0,0,_now()))
         for index,raw in enumerate(itertools.chain([first],iterator)):
@@ -1037,8 +1060,17 @@ def import_json_path(workspace_id, path, filename="export.json"):
             for message in messages:
                 db.execute("INSERT INTO tenant_messages VALUES(?,?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,workspace_id,conversation_id,message["source_id"],message["parent_source_id"],message["ordinal"],message["role"],message["content"],message["created_at"]))
             _cleanup_superseded_clipper_stub(db,workspace_id,item_platform,source_id,len(messages))
-            message_total+=len(messages); normalized.append({"id":conversation_id,"source_id":source_id,"title":title,"snippet":snippet,"depth":len(messages),"platform":item_platform,"import_id":import_id})
+            message_total+=len(messages); pending_wp.append((conversation_id, raw, messages)); normalized.append({"id":conversation_id,"source_id":source_id,"title":title,"snippet":snippet,"depth":len(messages),"platform":item_platform,"import_id":import_id})
         db.execute("UPDATE tenant_imports SET conversation_count=?,message_count=? WHERE id=? AND workspace_id=?",(len(normalized),message_total,import_id,workspace_id))
+    if pending_wp and not skip_work_package_index:
+        try:
+            import work_package_store
+            work_package_store.initialize()
+            with work_package_store._connect() as wp_db:
+                for wp_cid, wp_raw, wp_msgs in pending_wp:
+                    work_package_store.index_conversation_attachments(workspace_id, wp_cid, wp_raw, wp_msgs, source_origin="export_json", db=wp_db)
+        except Exception:
+            pass
     return {"import_id":import_id,"platform":platform,"conversations":len(normalized),"messages":message_total,"items":normalized,"duplicate":False,"streamed":True}
 
 

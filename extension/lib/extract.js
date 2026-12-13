@@ -1247,6 +1247,186 @@
     return messages.map(function (m) { return { role: m.role, text: m.text }; });
   }
 
+  var FILE_EXT_RE = /\b([A-Za-z0-9][A-Za-z0-9 _.\-()]{0,120}\.(?:pdf|docx?|xlsx?|pptx?|csv|tsv|zip|tar|gz|md|markdown|txt|json|jsonl|ya?ml|xml|html?|py|js|ts|tsx|jsx|sql|rtf|png|jpe?g|webp|gif|svg|mp3|wav|mp4))\b/i;
+  var PROVIDER_FID_RE = /(file[-_][A-Za-z0-9]{10,64})/;
+
+  function guessTurnOrdinalForElement(doc, el) {
+    if (!el || !doc) return -1;
+    try {
+      var turns = queryAllDeep(doc, '[data-testid^="conversation-turn-"], article[data-turn], article, [data-message-author-role], ms-chat-turn, user-query, model-response');
+      for (var i = 0; i < turns.length; i++) {
+        if (turns[i] && (turns[i] === el || (typeof turns[i].contains === 'function' && turns[i].contains(el)))) {
+          return i;
+        }
+      }
+    } catch (e) {}
+    return -1;
+  }
+
+  function guessDirectionForElement(el) {
+    var cur = el;
+    var depth = 0;
+    while (cur && depth < 12) {
+      try {
+        var roleAttr = (cur.getAttribute && (cur.getAttribute('data-message-author-role') || cur.getAttribute('data-turn'))) || '';
+        if (/assistant|model/i.test(roleAttr)) return 'generated';
+        if (/user|human/i.test(roleAttr)) return 'uploaded';
+        var cls = String(cur.className || '');
+        if (/user-message|user-query/i.test(cls)) return 'uploaded';
+        if (/assistant|model-response|claude-response/i.test(cls)) return 'generated';
+      } catch (e) {}
+      cur = cur.parentElement;
+      depth++;
+    }
+    return 'uploaded';
+  }
+
+  function inventoryThreadAttachments(doc, loc) {
+    if (!doc || typeof doc.querySelectorAll !== 'function') return [];
+    var items = [];
+    var seen = {};
+    var origin = (loc && loc.origin) || '';
+
+    function pushItem(rec) {
+      var fname = clean(rec.filename || '');
+      if (!fname || fname.length > 180) return;
+      var pfid = String(rec.providerFileId || '').trim();
+      var url = String(rec.downloadUrl || '').trim();
+      var key = (pfid || url || fname.toLowerCase());
+      if (seen[key]) {
+        // Upgrade existing entry if this one has an accessible downloadUrl
+        if (url && !seen[key].downloadUrl) {
+          seen[key].downloadUrl = url;
+          seen[key].accessible = true;
+        }
+        return;
+      }
+      var entry = {
+        filename: fname,
+        direction: rec.direction || 'uploaded',
+        kind: rec.kind || 'file',
+        providerFileId: pfid || null,
+        downloadUrl: url || null,
+        accessible: !!url,
+        messageOrdinal: typeof rec.messageOrdinal === 'number' ? rec.messageOrdinal : -1,
+        mimeType: rec.mimeType || ''
+      };
+      seen[key] = entry;
+      items.push(entry);
+    }
+
+    // 1) Downloadable links (<a download>, sandbox/backend-api/oaiusercontent/blob links)
+    var links = queryAllDeep(doc, 'main a[href], [role="main"] a[href], article a[href]');
+    for (var i = 0; i < links.length; i++) {
+      var a = links[i];
+      if (!a || isInsideChromeContainer(a)) continue;
+      var href = String(a.getAttribute('href') || '').trim();
+      if (!href || href.indexOf('javascript:') === 0 || href === '#') continue;
+      var hasDl = a.hasAttribute && a.hasAttribute('download');
+      var isFileHref = hasDl || /sandbox:\/mnt\/data\/|\/backend-api\/files|\/estuary\/content|oaiusercontent\.com|\/api\/.*\/files\/|^blob:/i.test(href);
+      if (!isFileHref) continue;
+      var label = clean((a.getAttribute('download') || '') || a.textContent || '');
+      var fidM = href.match(PROVIDER_FID_RE);
+      var fname = label;
+      if (!fname || !/\.[A-Za-z0-9]{1,8}$/.test(fname)) {
+        var pathPart = href.split('?')[0].split('/').pop() || '';
+        try { pathPart = decodeURIComponent(pathPart); } catch (e) {}
+        if (pathPart && /\.[A-Za-z0-9]{1,8}$/.test(pathPart)) fname = pathPart;
+      }
+      if (!fname) fname = (fidM && fidM[1]) || 'download.bin';
+      var absUrl = '';
+      if (/^(https?:|blob:)/i.test(href)) absUrl = href;
+      else if (href.indexOf('/') === 0 && origin) absUrl = origin + href;
+      var isSandbox = href.indexOf('sandbox:') === 0;
+      pushItem({
+        filename: fname,
+        direction: isSandbox ? 'generated' : guessDirectionForElement(a),
+        kind: isSandbox ? 'sandbox_output' : 'file',
+        providerFileId: isSandbox ? ('sandbox:' + href.replace(/^sandbox:\/mnt\/data\//, '')) : (fidM ? fidM[1] : ''),
+        downloadUrl: isSandbox ? '' : absUrl,
+        messageOrdinal: guessTurnOrdinalForElement(doc, a)
+      });
+    }
+
+    // 2) Visible uploaded/generated file chips and cards in the conversation body
+    var chips = queryAllDeep(doc, 'main [data-testid*="attachment"], main [data-testid*="file"], main [class*="file-tile"], main [class*="attachment"], article button');
+    for (var j = 0; j < chips.length; j++) {
+      var chip = chips[j];
+      if (!chip || isInsideChromeContainer(chip)) continue;
+      var txt = clean(chip.textContent || chip.getAttribute('aria-label') || '');
+      if (!txt || txt.length > 220) continue;
+      var fm = txt.match(FILE_EXT_RE);
+      if (!fm) continue;
+      var chipFname = clean(fm[1]);
+      var chipFidM = String(chip.getAttribute('data-file-id') || chip.getAttribute('data-testid') || '').match(PROVIDER_FID_RE);
+      pushItem({
+        filename: chipFname,
+        direction: guessDirectionForElement(chip),
+        kind: /\.(png|jpe?g|webp|gif|svg)$/i.test(chipFname) ? 'image' : 'file',
+        providerFileId: chipFidM ? chipFidM[1] : '',
+        downloadUrl: '',
+        messageOrdinal: guessTurnOrdinalForElement(doc, chip)
+      });
+    }
+
+    // 3) Conversation content images (uploaded screenshots or generated images; skip tiny UI avatars/icons)
+    var imgs = queryAllDeep(doc, 'main img[src], [role="main"] img[src], article img[src]');
+    for (var k = 0; k < imgs.length; k++) {
+      var img = imgs[k];
+      if (!img || isInsideChromeContainer(img)) continue;
+      var src = String(img.getAttribute('src') || '').trim();
+      if (!src || src.indexOf('data:image/svg') === 0) continue;
+      var w = Number(img.naturalWidth || img.width || 0);
+      var h = Number(img.naturalHeight || img.height || 0);
+      if ((w > 0 && w < 64) || (h > 0 && h < 64)) continue;
+      var isAttachmentImg = /oaiusercontent\.com|\/backend-api\/estuary|\/files\/|^blob:/i.test(src);
+      if (!isAttachmentImg) continue;
+      var imgFidM = src.match(PROVIDER_FID_RE);
+      var altName = clean(img.getAttribute('alt') || '');
+      var imgFname = (altName && /\.[A-Za-z0-9]{2,5}$/.test(altName))
+        ? altName
+        : ((imgFidM ? imgFidM[1] : ('image-' + (k + 1))) + '.png');
+      pushItem({
+        filename: imgFname,
+        direction: guessDirectionForElement(img),
+        kind: 'image',
+        providerFileId: imgFidM ? imgFidM[1] : '',
+        downloadUrl: /^(https?:|blob:)/i.test(src) ? src : (src.indexOf('/') === 0 && origin ? origin + src : ''),
+        messageOrdinal: guessTurnOrdinalForElement(doc, img),
+        mimeType: 'image/png'
+      });
+    }
+
+    return items;
+  }
+
+  async function fetchAttachmentAsBase64(url) {
+    try {
+      if (!url || !/^(https?:|blob:)/i.test(String(url))) {
+        return { ok: false, reason: 'No accessible download URL' };
+      }
+      var resp = await fetch(url, { credentials: 'include' });
+      if (!resp.ok) return { ok: false, reason: 'HTTP ' + resp.status };
+      var buf = await resp.arrayBuffer();
+      if (!buf || !buf.byteLength) return { ok: false, reason: 'Empty file' };
+      if (buf.byteLength > 20 * 1024 * 1024) return { ok: false, reason: 'Exceeds 20 MB browser-clipper file limit' };
+      var bytes = new Uint8Array(buf);
+      var chunks = [];
+      var step = 0x8000;
+      for (var i = 0; i < bytes.length; i += step) {
+        chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + step)));
+      }
+      return {
+        ok: true,
+        base64: btoa(chunks.join('')),
+        mimeType: resp.headers.get('content-type') || 'application/octet-stream',
+        byteSize: bytes.length
+      };
+    } catch (e) {
+      return { ok: false, reason: String((e && e.message) || e || 'Fetch blocked') };
+    }
+  }
+
   function buildResult(site, doc, loc, rawMessages, extra) {
     var found = stripInternal(rawMessages.filter(function (m) {
       if (!m || !m.text) return false;
@@ -1274,10 +1454,15 @@
       }
     }
     if (!title || site.genericTitle.test(title)) title = found[0].text.replace(/\s+/g, ' ').slice(0, 80);
+    var attachments = inventoryThreadAttachments(doc, loc);
+    var accessibleFiles = attachments.filter(function (a) { return !!a.accessible; }).length;
     var res = {
       ok: true, platform: site.platform, platformLabel: site.label || site.platform, title: title,
       sourceId: idMatch ? idMatch[1] : null, url: loc.origin + loc.pathname,
       messages: found,
+      attachments: attachments,
+      fileCount: attachments.length,
+      accessibleFileCount: accessibleFiles,
       userCount: stats.user,
       assistantCount: stats.assistant,
       oneSided: oneSided,
@@ -2558,6 +2743,8 @@
     isHollowTurnPlaceholder: isHollowTurnPlaceholder,
     removeTabBanner: removeTabBanner,
     mergeOrderedSnapshots: mergeOrderedSnapshots,
+    inventoryThreadAttachments: inventoryThreadAttachments,
+    fetchAttachmentAsBase64: fetchAttachmentAsBase64,
     toMarkdown: toMarkdown,
     safeFilename: safeFilename,
     siteFor: siteFor,

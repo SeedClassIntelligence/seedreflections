@@ -3895,8 +3895,15 @@ class SeedReflectionAPIHandler(BaseHTTPRequestHandler):
                 msg_count = result.get("message_count")
                 if msg_count is None:
                     msg_count = result.get("messages", 0)
+                items_list = result.get("items") if isinstance(result.get("items"), list) else (result.get("conversations") if isinstance(result.get("conversations"), list) else [])
+                conv_ids = [
+                    {"id": it.get("id"), "source_id": it.get("source_id"), "title": it.get("title")}
+                    for it in items_list
+                    if isinstance(it, dict) and it.get("id")
+                ]
                 self._send_json({"status":"imported","integration_id":integration["id"],"provider":integration["provider"],
                     "conversation_count":(result["conversations"] if isinstance(result.get("conversations"),int) else len(result.get("conversations") or [])),"message_count":msg_count,
+                    "conversation_ids":conv_ids,
                     "reconciliation":result.get("reconciliation",{})},202)
             except (ValueError,TypeError) as exc:
                 record_api_delivery(integration["id"],exc); self._send_json({"error":str(exc)},400)

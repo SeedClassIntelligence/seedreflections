@@ -6860,6 +6860,195 @@ function searchArchiveMap() {
   loadArchiveThreads(input ? input.value.trim() : '');
 }
 
+function _formatWpBytes(n) {
+  var b = Number(n || 0);
+  if (!b) return '';
+  if (b >= 1048576) return (b / 1048576).toFixed(1) + ' MB';
+  if (b >= 1024) return Math.round(b / 1024) + ' KB';
+  return b + ' B';
+}
+
+function _wpStatusPill(att) {
+  if (att.status === 'recovered_bytes') return '<span style="font-size:10px;padding:2px 6px;border-radius:999px;background:rgba(16,185,129,0.16);color:#10b981;font-weight:600">Original preserved</span>';
+  if (att.status === 'inline_text_recovered') {
+    if (att.kind === 'artifact' || att.kind === 'pasted_doc') {
+      return '<span style="font-size:10px;padding:2px 6px;border-radius:999px;background:rgba(16,185,129,0.16);color:#10b981;font-weight:600">' + (att.kind === 'artifact' ? 'Artifact preserved' : 'Pasted text') + '</span>';
+    }
+    return '<span style="font-size:10px;padding:2px 6px;border-radius:999px;background:rgba(245,158,11,0.18);color:#f59e0b;font-weight:600">Text only · original missing</span>';
+  }
+  return '<span style="font-size:10px;padding:2px 6px;border-radius:999px;background:rgba(245,158,11,0.18);color:#f59e0b;font-weight:600">Missing bytes</span>';
+}
+
+function _wpDirectionLabel(att) {
+  if (att.direction === 'generated') return att.kind === 'artifact' ? 'AI Artifact' : 'AI Generated';
+  if (att.direction === 'pasted') return 'Pasted';
+  return 'Uploaded';
+}
+
+var pendingWpProposals = {};
+
+function _renderWorkPackageProposals(conversationId) {
+  var list = pendingWpProposals[conversationId] || [];
+  if (!list.length) return '';
+  var cidEsc = escHtml(conversationId);
+  var out = '<div class="wp-proposals-box" style="margin-top:10px;padding:10px 12px;border:1px solid rgba(245,158,11,0.55);border-radius:8px;background:rgba(245,158,11,0.10);color:var(--text);font-size:12px">';
+  out += '<div style="font-weight:700;margin-bottom:6px;color:#f59e0b">Confirm possible match for missing reference</div>';
+  list.forEach(function(item) {
+    var srcId = escHtml(item.sourceAttachmentId);
+    out += '<div style="padding:6px 0;border-top:1px solid var(--border)">';
+    out += '<div style="margin-bottom:6px">Uploaded <strong>' + escHtml(item.uploadedFilename) + '</strong> matches missing reference(s) by name only (no byte size was recorded in the export). Confirm if it is the same file:</div>';
+    out += '<div style="display:flex;flex-wrap:wrap;gap:6px">';
+    (item.matches || []).forEach(function(m) {
+      var turnLabel = (m.message_ordinal != null && Number(m.message_ordinal) >= 0) ? ('Turn #' + (Number(m.message_ordinal) + 1)) : 'Thread';
+      out += '<button type="button" class="btn btn-primary btn-sm" onclick="confirmWorkPackageMatch(\'' + cidEsc + '\', \'' + srcId + '\', \'' + escHtml(m.attachment_id) + '\')">Confirm &amp; link to ' + escHtml(m.filename) + ' (' + escHtml(turnLabel) + ')</button>';
+    });
+    out += '<button type="button" class="btn btn-ghost btn-sm" onclick="dismissWorkPackageProposal(\'' + cidEsc + '\', \'' + srcId + '\')">Keep as separate file</button>';
+    out += '</div></div>';
+  });
+  out += '</div>';
+  return out;
+}
+
+async function confirmWorkPackageMatch(conversationId, sourceAttachmentId, targetAttachmentId) {
+  try {
+    var resp = await productFetch(
+      '/conversations/' + encodeURIComponent(conversationId) + '/attachments/' + encodeURIComponent(sourceAttachmentId) + '/confirm-match',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target_attachment_id: targetAttachmentId })
+      }
+    );
+    var data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || data.error || 'Confirmation failed');
+    dismissWorkPackageProposal(conversationId, sourceAttachmentId, true);
+    showToast('Confirmed and linked to the missing reference.');
+    openArchiveConversation(conversationId);
+  } catch (err) {
+    showToast(err.message || 'Could not confirm file match.');
+  }
+}
+
+function dismissWorkPackageProposal(conversationId, sourceAttachmentId, skipReload) {
+  var list = pendingWpProposals[conversationId] || [];
+  pendingWpProposals[conversationId] = list.filter(function(p) { return p.sourceAttachmentId !== sourceAttachmentId; });
+  if (!pendingWpProposals[conversationId].length) delete pendingWpProposals[conversationId];
+  if (!skipReload) openArchiveConversation(conversationId);
+}
+
+function _renderWorkPackageBar(conversationId, attachments, coverage) {
+  var atts = Array.isArray(attachments) ? attachments : [];
+  var cov = coverage || { total: atts.length, recovered: 0, missing: 0, complete: true, label: 'No files referenced' };
+  var badgeBg = cov.total === 0
+    ? 'var(--bg-elevated)'
+    : (cov.complete ? 'rgba(16,185,129,0.14)' : 'rgba(245,158,11,0.16)');
+  var badgeColor = cov.total === 0
+    ? 'var(--text-muted)'
+    : (cov.complete ? '#10b981' : '#f59e0b');
+  var cidEsc = escHtml(conversationId);
+  var out = '<div class="wp-files-bar" style="padding:10px 16px;border-bottom:1px solid var(--border);background:var(--bg-elevated);color:var(--text)">';
+  out += '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px">';
+  out += '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">';
+  out += '<strong style="font-size:12px">Thread Work Package</strong>';
+  out += '<span style="font-size:11px;padding:3px 8px;border-radius:999px;background:' + badgeBg + ';color:' + badgeColor + ';font-weight:600">' + escHtml(cov.label || 'No files referenced') + '</span>';
+  if (cov.uploaded) out += '<span style="font-size:11px;color:var(--text-muted)">' + cov.uploaded + ' uploaded</span>';
+  if (cov.generated) out += '<span style="font-size:11px;color:var(--text-muted)">' + cov.generated + ' AI-created</span>';
+  if (cov.pasted) out += '<span style="font-size:11px;color:var(--text-muted)">' + cov.pasted + ' pasted</span>';
+  out += '</div>';
+  out += '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">';
+  if (atts.length > 0) {
+    out += '<button type="button" class="btn btn-ghost btn-sm" onclick="toggleWorkPackageDrawer()">Show / Hide files (' + atts.length + ')</button>';
+  }
+  out += '<button type="button" class="btn btn-ghost btn-sm" onclick="triggerAttachFilesToThread(\'' + cidEsc + '\', \'\')">＋ ' + (cov.missing > 0 ? 'Recover / Attach files' : 'Attach files') + '</button>';
+  out += '</div></div>';
+  out += _renderWorkPackageProposals(conversationId);
+  if (atts.length > 0) {
+    out += '<div id="wp-files-drawer" style="display:' + (cov.missing > 0 || atts.length <= 8 ? 'block' : 'none') + ';margin-top:10px;max-height:240px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;background:var(--bg)">';
+    atts.forEach(function(att) {
+      var sz = _formatWpBytes(att.byte_size || att.expected_byte_size);
+      var turnTag = (att.message_ordinal != null && Number(att.message_ordinal) >= 0) ? ('Turn #' + (Number(att.message_ordinal) + 1)) : 'Thread';
+      var verTag = att.version_label ? (' · ' + att.version_label) : '';
+      out += '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-bottom:1px solid var(--border);font-size:12px">';
+      out += '<div style="min-width:0;flex:1"><div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + escHtml(att.filename) + '">' + escHtml(att.filename) + '</div>';
+      out += '<div style="font-size:11px;color:var(--text-muted)">' + escHtml(_wpDirectionLabel(att)) + ' · ' + escHtml(turnTag + verTag) + (sz ? (' · ' + escHtml(sz)) : '') + '</div></div>';
+      out += '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0">' + _wpStatusPill(att);
+      var isTextOnlyBinary = (att.status === 'inline_text_recovered' && att.kind !== 'artifact' && att.kind !== 'pasted_doc');
+      if (att.downloadable) {
+        out += '<button type="button" class="btn btn-ghost btn-sm" onclick="downloadThreadAttachment(\'' + cidEsc + '\', \'' + escHtml(att.id) + '\', \'' + escHtml(att.filename) + '\')">' + (isTextOnlyBinary ? 'Download text' : 'Download') + '</button>';
+      }
+      if (!att.downloadable || isTextOnlyBinary) {
+        out += '<button type="button" class="btn btn-ghost btn-sm" onclick="triggerAttachFilesToThread(\'' + cidEsc + '\', \'' + escHtml(att.id) + '\')">' + (isTextOnlyBinary ? 'Attach original' : 'Recover') + '</button>';
+      }
+      out += '</div></div>';
+    });
+    out += '</div>';
+  }
+  out += '</div>';
+  return out;
+}
+
+function toggleWorkPackageDrawer() {
+  var el = document.getElementById('wp-files-drawer');
+  if (!el) return;
+  el.style.display = el.style.display === 'none' ? 'block' : 'none';
+}
+
+async function downloadThreadAttachment(conversationId, attachmentId, filename) {
+  await _triggerReadableDownload(
+    '/conversations/' + encodeURIComponent(conversationId) + '/attachments/' + encodeURIComponent(attachmentId) + '/download',
+    filename || 'attachment.bin',
+    'Downloaded ' + (filename || 'attachment')
+  );
+}
+
+function triggerAttachFilesToThread(conversationId, targetAttachmentId) {
+  var input = document.createElement('input');
+  input.type = 'file';
+  input.multiple = !targetAttachmentId;
+  input.onchange = async function() {
+    if (!input.files || !input.files.length) return;
+    var okCount = 0;
+    var recoveredCount = 0;
+    var proposalCount = 0;
+    for (var i = 0; i < input.files.length; i++) {
+      var fd = new FormData();
+      fd.append('file', input.files[i]);
+      if (targetAttachmentId) fd.append('attachment_id', targetAttachmentId);
+      try {
+        var resp = await productFetch('/conversations/' + encodeURIComponent(conversationId) + '/attachments', {
+          method: 'POST',
+          body: fd
+        });
+        var data = await resp.json();
+        if (!resp.ok) throw new Error(data.detail || data.error || 'Upload failed');
+        okCount += 1;
+        if (data.recovered_missing) recoveredCount += 1;
+        if (Array.isArray(data.proposed_matches) && data.proposed_matches.length > 0 && data.attachment && data.attachment.id) {
+          proposalCount += 1;
+          pendingWpProposals[conversationId] = (pendingWpProposals[conversationId] || []).concat([{
+            sourceAttachmentId: data.attachment.id,
+            uploadedFilename: data.attachment.filename || input.files[i].name,
+            matches: data.proposed_matches
+          }]);
+        }
+      } catch (err) {
+        showToast('Failed to attach ' + input.files[i].name + ': ' + (err.message || 'error'));
+      }
+    }
+    if (okCount > 0) {
+      if (proposalCount > 0) {
+        showToast('Uploaded file needs confirmation — review the match prompt above the file list to link it to the missing reference.');
+      } else if (recoveredCount > 0) {
+        showToast('Recovered ' + recoveredCount + ' missing file(s) into this thread.');
+      } else {
+        showToast('Attached ' + okCount + ' file(s) to this thread.');
+      }
+      openArchiveConversation(conversationId);
+    }
+  };
+  input.click();
+}
+
 async function openArchiveConversation(conversationId, focusMessageId, msgOffset) {
   activeWorkingThreadId = conversationId;
   renderArchiveMap();
@@ -6876,12 +7065,15 @@ async function openArchiveConversation(conversationId, focusMessageId, msgOffset
     activeWorkingThreadDetail = detail;
     var conv = detail.conversation;
     var messages = detail.messages || [];
+    var threadAttachments = detail.attachments || [];
+    var threadCoverage = detail.attachment_coverage || conv.attachment_coverage || null;
     var totalMsgs = Number(detail.total_messages != null ? detail.total_messages : messages.length);
     var actualOff = Number(detail.offset || 0);
     var rangeLabel = totalMsgs > messages.length && messages.length > 0
       ? ('Showing messages ' + (actualOff + 1).toLocaleString() + '–' + (actualOff + messages.length).toLocaleString() + ' of ' + totalMsgs.toLocaleString())
       : (totalMsgs.toLocaleString() + ' source messages');
     var html = '<div class="archive-detail-head"><div class="archive-platform">' + escHtml(conv.platform || 'conversation') + '</div><h2 style="font-size:18px;line-height:1.3;margin:8px 0 5px">' + escHtml(conv.title) + '</h2><div style="font-size:12px;color:var(--text-muted)">' + escHtml(rangeLabel) + ' · provenance preserved</div></div>';
+    html += _renderWorkPackageBar(conversationId, threadAttachments, threadCoverage);
     if (detail.has_prev || detail.has_next) {
       html += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--border);background:var(--bg-elevated)">'
         + '<button type="button" class="btn btn-ghost btn-sm" ' + (detail.has_prev ? ('onclick="openArchiveConversation(\'' + escHtml(conversationId) + '\', null, ' + Math.max(0, actualOff - pageLimit) + ')"') : 'disabled') + '>← Earlier messages</button>'
@@ -6892,7 +7084,25 @@ async function openArchiveConversation(conversationId, focusMessageId, msgOffset
     html += '<div class="archive-detail-body">';
     messages.forEach(function(message) {
       var ordTag = message.ordinal != null ? (' · #' + (Number(message.ordinal) + 1)) : '';
-      html += '<div class="archive-message" data-message-id="' + escHtml(message.id || '') + '"><div class="archive-message-role">' + escHtml(message.role || 'unknown') + ordTag + '</div><div class="archive-message-text">' + escHtml(message.content || '') + '</div></div>';
+      var chipsHtml = '';
+      if (Array.isArray(message.attachments) && message.attachments.length) {
+        chipsHtml = '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">';
+        message.attachments.forEach(function(att) {
+          var isMissing = !att.downloadable;
+          var chipBg = isMissing ? 'rgba(245,158,11,0.14)' : 'var(--bg-elevated)';
+          var chipBorder = isMissing ? 'rgba(245,158,11,0.45)' : 'var(--border)';
+          var action = isMissing
+            ? ('triggerAttachFilesToThread(\'' + escHtml(conversationId) + '\', \'' + escHtml(att.id) + '\')')
+            : ('downloadThreadAttachment(\'' + escHtml(conversationId) + '\', \'' + escHtml(att.id) + '\', \'' + escHtml(att.filename) + '\')');
+          var icon = att.direction === 'generated' ? '✦ ' : '📎 ';
+          chipsHtml += '<button type="button" onclick="' + action + '" style="display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:999px;border:1px solid ' + chipBorder + ';background:' + chipBg + ';color:var(--text);font-size:11px;cursor:pointer" title="' + escHtml(_wpDirectionLabel(att) + ' · ' + (isMissing ? 'Click to recover missing file' : 'Click to download')) + '">'
+            + icon + '<span>' + escHtml(att.filename) + '</span>'
+            + (isMissing ? '<span style="color:#f59e0b;font-weight:600">· Missing</span>' : '')
+            + '</button>';
+        });
+        chipsHtml += '</div>';
+      }
+      html += '<div class="archive-message" data-message-id="' + escHtml(message.id || '') + '"><div class="archive-message-role">' + escHtml(message.role || 'unknown') + ordTag + '</div><div class="archive-message-text">' + escHtml(message.content || '') + '</div>' + chipsHtml + '</div>';
     });
     html += '</div><div class="archive-detail-actions">';
     html += '<button class="btn btn-primary" onclick="activateArchiveWork(\'continue\')">▶ Continue</button>';

@@ -177,6 +177,19 @@
       covEl.className = 'coverage-pill';
       show('p-coverage', false);
     }
+    var filesEl = $('p-files');
+    if (filesEl) {
+      var attList = Array.isArray(result.attachments) ? result.attachments : [];
+      if (attList.length > 0) {
+        var acc = attList.filter(function (a) { return !!a.accessible; }).length;
+        var refOnly = attList.length - acc;
+        filesEl.textContent = '📎 ' + attList.length + ' file' + (attList.length === 1 ? '' : 's') + ' visible · ' + acc + ' downloadable' + (refOnly > 0 ? (' · ' + refOnly + ' reference-only') : '');
+        filesEl.hidden = false;
+      } else {
+        filesEl.textContent = '';
+        filesEl.hidden = true;
+      }
+    }
     if (oneSided || underCaptured) show('diag-box', true);
     var firstText = String(result.messages[0].text || '');
     var totalWordsStr = result.wordCount != null ? Number(result.wordCount).toLocaleString() + ' words' : result.messages.length + ' messages';
@@ -671,6 +684,61 @@
     try {
       var saved = await store().get(['server', 'token']);
       var result = await S.send(saved.server, saved.token, active);
+      var convId = (result.conversation_ids && result.conversation_ids[0] && result.conversation_ids[0].id) || '';
+      var convSourceId = S.stableId ? S.stableId(active) : '';
+
+      // Retrieve accessible files from the active tab session and attach them to the thread
+      var attList = Array.isArray(active.attachments) ? active.attachments : [];
+      var filesFound = attList.length;
+      var filesSaved = 0;
+      var filesSkippedDup = 0;
+      var filesNeedAction = 0;
+      if (filesFound > 0) {
+        var activeTabs = await chrome.tabs.query({ active: true, currentWindow: true });
+        var curTab = activeTabs && activeTabs[0];
+        for (var fi = 0; fi < attList.length; fi++) {
+          var item = attList[fi];
+          if (!item || !item.downloadUrl || !curTab || !curTab.id) {
+            filesNeedAction++;
+            continue;
+          }
+          setStatus('Saving thread files (' + (fi + 1) + '/' + filesFound + '): ' + item.filename + '…');
+          try {
+            var fetched = await chrome.scripting.executeScript({
+              target: { tabId: curTab.id },
+              args: [item.downloadUrl],
+              func: function (url) {
+                return globalThis.__seedExtract && globalThis.__seedExtract.fetchAttachmentAsBase64
+                  ? globalThis.__seedExtract.fetchAttachmentAsBase64(url)
+                  : { ok: false, reason: 'Extractor unavailable' };
+              }
+            });
+            var fRes = fetched && fetched[0] && fetched[0].result;
+            if (!fRes || !fRes.ok || !fRes.base64) {
+              filesNeedAction++;
+              continue;
+            }
+            var upRes = await S.sendAttachment(saved.server, saved.token, {
+              conversation_id: convId,
+              conversation_source_id: convSourceId,
+              platform: active.platform || '',
+              message_ordinal: typeof item.messageOrdinal === 'number' ? item.messageOrdinal : -1,
+              provider_file_id: item.providerFileId || '',
+              direction: item.direction || 'uploaded',
+              kind: item.kind || 'file',
+              filename: item.filename || 'attachment.bin',
+              mime_type: fRes.mimeType || item.mimeType || '',
+              content_base64: fRes.base64,
+              source_origin: 'clipper'
+            });
+            if (upRes && upRes.duplicate) filesSkippedDup++;
+            filesSaved++;
+          } catch (attErr) {
+            filesNeedAction++;
+          }
+        }
+      }
+
       await store().remove(['lastCapture']);
       try {
         var tabs = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -682,14 +750,19 @@
         }
       } catch (e) {}
       var savedCount = result.message_count != null ? Number(result.message_count) : active.messages.length;
+      var fileSummary = filesFound > 0
+        ? (' · ' + filesFound + ' files found · ' + filesSaved + ' saved' + (filesNeedAction > 0 ? (' · ' + filesNeedAction + ' need your action') : ''))
+        : '';
       if (savedCount < active.messages.length) {
         button.textContent = '⚠ Saved ' + savedCount + ' of ' + active.messages.length;
         show('open-sr', true);
-        setStatus('Warning: SeedReflections reported ' + savedCount + ' of ' + active.messages.length + ' messages saved. Download .md as a backup too.');
+        setStatus('Warning: SeedReflections reported ' + savedCount + ' of ' + active.messages.length + ' messages saved' + fileSummary + '. Download .md as a backup too.');
       } else {
-        button.textContent = '✓ Saved (' + savedCount + ' messages)';
+        button.textContent = filesFound > 0
+          ? ('✓ Saved (' + savedCount + ' msgs · ' + filesSaved + '/' + filesFound + ' files)')
+          : ('✓ Saved (' + savedCount + ' messages)');
         show('open-sr', true);
-        setStatus('Saved ' + savedCount + ' messages (' + Number(active.wordCount || 0).toLocaleString() + ' words) to ' + saved.server + '.');
+        setStatus('Saved ' + savedCount + ' messages (' + Number(active.wordCount || 0).toLocaleString() + ' words)' + fileSummary + ' to ' + saved.server + '.');
       }
     } catch (e) {
       button.textContent = 'Save to SeedReflections';
