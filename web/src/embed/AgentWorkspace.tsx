@@ -627,6 +627,32 @@ export const AgentWorkspace: React.FC<{
   const [isScrolledUp, setIsScrolledUp] = useState(false);
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
   const [savingArtifactTurnId, setSavingArtifactTurnId] = useState<string | null>(null);
+  const [srt1Summary, setSrt1Summary] = useState<{
+    stream_id?: string;
+    state_version?: number;
+    active_intent?: string | null;
+    current_focus?: string | null;
+    continuation_point?: string | null;
+    decisions_count?: number;
+    corrections_count?: number;
+    constraints_count?: number;
+    unresolved_count?: number;
+    seeds_count?: number;
+    branches_count?: number;
+    tokens_avoided?: number;
+    full_history_reads_avoided?: number;
+    avg_package_size?: number;
+    state_only_pct?: number;
+  } | null>(null);
+  const [srt1ModalOpen, setSrt1ModalOpen] = useState(false);
+  const [srt1Detail, setSrt1Detail] = useState<{
+    stream_id: string;
+    state: Record<string, unknown>;
+    metrics: Record<string, unknown>;
+    pending_clarifications: Array<{ clarification_id: string; reason?: string; delta?: Record<string, unknown> }>;
+  } | null>(null);
+  const [srt1Busy, setSrt1Busy] = useState(false);
+  const [srt1Notice, setSrt1Notice] = useState<string | null>(null);
   const [chatsFilter, setChatsFilter] = useState("");
   const [chatsRailOpen, setChatsRailOpen] = useState<boolean>(() => {
     try {
@@ -1798,6 +1824,96 @@ export const AgentWorkspace: React.FC<{
     }
   };
 
+  const loadSrt1State = useCallback(async (sid?: string | null, pid?: string | null) => {
+    try {
+      const params = new URLSearchParams();
+      const effSid = sid !== undefined ? sid : sessionId;
+      const effPid = pid !== undefined ? pid : (activeProject?.project_id || null);
+      if (effPid) params.set("project_id", effPid);
+      if (effSid) params.set("session_id", effSid);
+      const data = await apiJson<{
+        stream_id: string;
+        state: Record<string, unknown>;
+        metrics: Record<string, unknown>;
+        pending_clarifications?: Array<{ clarification_id: string; reason?: string; delta?: Record<string, unknown> }>;
+        summary?: typeof srt1Summary;
+      }>(`/api/v2/srt1/state?${params.toString()}`);
+      if (data.summary) setSrt1Summary(data.summary);
+      setSrt1Detail({
+        stream_id: data.stream_id,
+        state: data.state || {},
+        metrics: data.metrics || {},
+        pending_clarifications: data.pending_clarifications || [],
+      });
+    } catch {
+      // ignore if SRT1 endpoint unavailable
+    }
+  }, [sessionId, activeProject?.project_id]);
+
+  useEffect(() => {
+    void loadSrt1State();
+  }, [loadSrt1State]);
+
+  const handleSrt1Checkpoint = async () => {
+    setSrt1Busy(true);
+    setSrt1Notice(null);
+    try {
+      const res = await apiJson<{ snapshot_id: string; state_version: number }>("/api/v2/srt1/checkpoint", {
+        method: "POST",
+        body: JSON.stringify({
+          reason: "manual_workspace_checkpoint",
+          project_id: activeProject?.project_id || undefined,
+          session_id: sessionId || undefined,
+        }),
+      });
+      setSrt1Notice(`Saved recoverable SRT1 checkpoint (v${res.state_version}).`);
+      await loadSrt1State();
+    } catch (err) {
+      setSrt1Notice((err as Error).message || "Checkpoint failed.");
+    } finally {
+      setSrt1Busy(false);
+    }
+  };
+
+  const handleSrt1ReclaimSeed = async (itemId: string, label: string) => {
+    setSrt1Busy(true);
+    setSrt1Notice(null);
+    try {
+      await apiJson("/api/v2/srt1/reclaim", {
+        method: "POST",
+        body: JSON.stringify({
+          target: itemId,
+          project_id: activeProject?.project_id || undefined,
+          session_id: sessionId || undefined,
+        }),
+      });
+      setSrt1ModalOpen(false);
+      setPrompt((prev) => (prev.trim() ? `${prev}\n\nReclaimed SRT1 seed: ${label}` : `Continue from reclaimed SRT1 seed: ${label}`));
+      await loadSrt1State();
+    } catch (err) {
+      setSrt1Notice((err as Error).message || "Could not reclaim item.");
+    } finally {
+      setSrt1Busy(false);
+    }
+  };
+
+  const handleSrt1Clarification = async (clarificationId: string, accept: boolean) => {
+    setSrt1Busy(true);
+    setSrt1Notice(null);
+    try {
+      await apiJson(`/api/v2/srt1/clarifications/${encodeURIComponent(clarificationId)}`, {
+        method: "POST",
+        body: JSON.stringify({ accept }),
+      });
+      setSrt1Notice(accept ? "Accepted and committed to Living Continuity State." : "Dismissed pending change.");
+      await loadSrt1State();
+    } catch (err) {
+      setSrt1Notice((err as Error).message || "Could not resolve clarification.");
+    } finally {
+      setSrt1Busy(false);
+    }
+  };
+
   const startNewSession = useCallback(() => {
     abortRef.current?.abort();
     setStreaming(false);
@@ -2685,6 +2801,8 @@ export const AgentWorkspace: React.FC<{
           if (typeof payload.title === "string" && payload.title.trim()) {
             setSessionTitle(payload.title.trim());
           }
+        } else if (eventName === "srt1_state" && payload && typeof payload === "object") {
+          setSrt1Summary(payload as NonNullable<typeof srt1Summary>);
         } else if (eventName === "step") {
           const step: StepItem = {
             id: String(payload.id || Date.now()),
@@ -2754,6 +2872,9 @@ export const AgentWorkspace: React.FC<{
           const prop = payload.proposal as ProposalRecord;
           patchAssistant((t) => ({ ...t, proposals: [...(t.proposals || []), prop] }));
         } else if (eventName === "done") {
+          if (payload.srt1 && typeof payload.srt1 === "object") {
+            setSrt1Summary(payload.srt1 as NonNullable<typeof srt1Summary>);
+          }
           if (typeof payload.title === "string" && payload.title.trim()) {
             setSessionTitle(payload.title.trim());
           }
@@ -4263,6 +4384,26 @@ export const AgentWorkspace: React.FC<{
         </div>
 
         <div className="aw-topbar-right">
+          <button
+            type="button"
+            className={`aw-pill-btn ${(srt1Summary?.state_version || 0) > 0 ? "aw-active" : "aw-subtle"}`}
+            title="Inspect SRT1 Living Continuity State, Decisions, Seeds & Token Savings"
+            onClick={() => {
+              setSrt1Notice(null);
+              void loadSrt1State();
+              setSrt1ModalOpen(true);
+            }}
+          >
+            <span>
+              SRT1
+              {(srt1Summary?.state_version || 0) > 0 ? ` v${srt1Summary?.state_version}` : ""}
+              {(srt1Summary?.tokens_avoided || 0) > 0
+                ? ` · ${(srt1Summary?.tokens_avoided || 0).toLocaleString()} tok saved`
+                : (srt1Summary?.decisions_count || 0) > 0
+                  ? ` · ${srt1Summary?.decisions_count} dec`
+                  : ""}
+            </span>
+          </button>
           <span className={`aw-status-dot ${streaming ? "busy" : sseConnected ? "live" : ""}`} />
           <span className="aw-status-label">
             {streaming ? "Working…" : sseConnected ? "Live" : "Ready"}
@@ -6576,6 +6717,170 @@ export const AgentWorkspace: React.FC<{
               <button type="button" className="aw-btn-primary" disabled={!bulkAssignQuery.trim() || projectBusy} onClick={() => void runBulkAssignToActiveProject()}>
                 {projectBusy ? "Assigning…" : "Assign Matching Sources"}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SRT1 Living Continuity State & Context-Economy Modal */}
+      {srt1ModalOpen && (
+        <div className="aw-modal-backdrop" onClick={() => !srt1Busy && setSrt1ModalOpen(false)}>
+          <div className="aw-modal" style={{ maxWidth: 640, maxHeight: "84vh", overflowY: "auto" }} onClick={(e) => e.stopPropagation()}>
+            <div className="aw-modal-head">
+              <h3>SRT1 Living Continuity State {srt1Summary?.state_version ? `· v${srt1Summary.state_version}` : ""}</h3>
+              <button type="button" className="aw-icon-btn" onClick={() => setSrt1ModalOpen(false)}>×</button>
+            </div>
+            <p style={{ fontSize: 12.5, color: "var(--aw-text-muted)", margin: "0 0 12px" }}>
+              Maintains authoritative intent, governing decisions, corrections, constraints, unresolved issues, and emergent seeds so the AI stays in continuity without re-reading full transcripts.
+            </p>
+            {srt1Notice && (
+              <div style={{ marginBottom: 10, padding: "8px 10px", borderRadius: 8, background: "var(--aw-green-dim)", color: "var(--aw-green)", fontSize: 12.5 }}>
+                {srt1Notice}
+              </div>
+            )}
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8, marginBottom: 14 }}>
+              <div style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--aw-border)", background: "var(--aw-surface)" }}>
+                <div style={{ fontSize: 11, color: "var(--aw-text-muted)" }}>Tokens Saved</div>
+                <strong style={{ fontSize: 15, color: "var(--aw-green)" }}>{(srt1Summary?.tokens_avoided || 0).toLocaleString()}</strong>
+              </div>
+              <div style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--aw-border)", background: "var(--aw-surface)" }}>
+                <div style={{ fontSize: 11, color: "var(--aw-text-muted)" }}>Decisions</div>
+                <strong style={{ fontSize: 15 }}>{srt1Summary?.decisions_count || 0}</strong>
+              </div>
+              <div style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--aw-border)", background: "var(--aw-surface)" }}>
+                <div style={{ fontSize: 11, color: "var(--aw-text-muted)" }}>Corrections</div>
+                <strong style={{ fontSize: 15 }}>{srt1Summary?.corrections_count || 0}</strong>
+              </div>
+              <div style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--aw-border)", background: "var(--aw-surface)" }}>
+                <div style={{ fontSize: 11, color: "var(--aw-text-muted)" }}>Seeds / Open</div>
+                <strong style={{ fontSize: 15 }}>{srt1Summary?.seeds_count || 0} / {srt1Summary?.unresolved_count || 0}</strong>
+              </div>
+            </div>
+
+            {srt1Detail?.state && (() => {
+              const st = srt1Detail.state as {
+                active_intent?: string | { text?: string } | null;
+                originating_intent?: string | { text?: string } | null;
+                current_focus?: string | { text?: string } | null;
+                continuation_point?: string | { text?: string; summary?: string } | null;
+                governing_decisions?: Array<{ item_id: string; text?: string; content?: { text?: string } }>;
+                applicable_corrections?: Array<{ item_id: string; text?: string; content?: { text?: string } }>;
+                active_constraints?: Array<{ item_id: string; text?: string; content?: { text?: string } }>;
+                unresolved_items?: Array<{ item_id: string; text?: string; content?: { text?: string } }>;
+                seeds?: Array<{ item_id: string; text?: string; content?: { text?: string }; status?: string }>;
+              };
+              const textOf = (x: unknown): string => {
+                if (!x) return "";
+                if (typeof x === "string") return x;
+                if (typeof x === "object") {
+                  const obj = x as { text?: string; summary?: string; content?: { text?: string } };
+                  return obj.text || obj.summary || obj.content?.text || "";
+                }
+                return String(x);
+              };
+              const activeIntentText = textOf(st.active_intent) || textOf(st.originating_intent);
+              const contPointText = textOf(st.continuation_point);
+              return (
+                <div style={{ display: "flex", flexDirection: "column", gap: 10, fontSize: 12.5 }}>
+                  {activeIntentText && (
+                    <div style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--aw-border)" }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: "var(--aw-text-muted)", marginBottom: 4 }}>Active Intent</div>
+                      <div>{activeIntentText}</div>
+                      {contPointText && (
+                        <div style={{ marginTop: 4, fontSize: 11.5, color: "var(--aw-text-secondary)" }}>
+                          <strong>Next:</strong> {contPointText}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {(st.governing_decisions || []).length > 0 && (
+                    <div style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--aw-border)" }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: "var(--aw-text-muted)", marginBottom: 4 }}>Governing Decisions</div>
+                      {(st.governing_decisions || []).map((d) => (
+                        <div key={d.item_id} style={{ padding: "3px 0", borderBottom: "1px solid var(--aw-border-subtle)" }}>• {textOf(d)}</div>
+                      ))}
+                    </div>
+                  )}
+
+                  {(st.applicable_corrections || []).length > 0 && (
+                    <div style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--aw-border)" }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: "var(--aw-amber)", marginBottom: 4 }}>Active Corrections</div>
+                      {(st.applicable_corrections || []).map((c) => (
+                        <div key={c.item_id} style={{ padding: "3px 0" }}>• {textOf(c)}</div>
+                      ))}
+                    </div>
+                  )}
+
+                  {(st.active_constraints || []).length > 0 && (
+                    <div style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--aw-border)" }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: "var(--aw-text-muted)", marginBottom: 4 }}>Constraints</div>
+                      {(st.active_constraints || []).map((c) => (
+                        <div key={c.item_id} style={{ padding: "3px 0" }}>• {textOf(c)}</div>
+                      ))}
+                    </div>
+                  )}
+
+                  {(st.unresolved_items || []).length > 0 && (
+                    <div style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--aw-border)" }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: "var(--aw-text-muted)", marginBottom: 4 }}>Unresolved Items</div>
+                      {(st.unresolved_items || []).map((u) => (
+                        <div key={u.item_id} style={{ padding: "3px 0" }}>• {textOf(u)}</div>
+                      ))}
+                    </div>
+                  )}
+
+                  {(st.seeds || []).length > 0 && (
+                    <div style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--aw-border)" }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: "var(--aw-green)", marginBottom: 6 }}>Captured Seeds</div>
+                      {(st.seeds || []).map((sd) => {
+                        const label = textOf(sd);
+                        return (
+                          <div key={sd.item_id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "4px 0" }}>
+                            <span>• {label}</span>
+                            <button
+                              type="button"
+                              className="aw-turn-act-btn"
+                              disabled={srt1Busy}
+                              onClick={() => void handleSrt1ReclaimSeed(sd.item_id, label)}
+                            >
+                              Reclaim
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {(srt1Detail.pending_clarifications || []).length > 0 && (
+                    <div style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--aw-amber)" }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: "var(--aw-amber)", marginBottom: 6 }}>Pending Clarifications</div>
+                      {srt1Detail.pending_clarifications.map((cl) => (
+                        <div key={cl.clarification_id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "4px 0" }}>
+                          <span>{cl.reason || "Confirm continuity update"}</span>
+                          <div style={{ display: "flex", gap: 6 }}>
+                            <button type="button" className="aw-btn-primary" disabled={srt1Busy} onClick={() => void handleSrt1Clarification(cl.clarification_id, true)}>Confirm</button>
+                            <button type="button" className="aw-btn-ghost" disabled={srt1Busy} onClick={() => void handleSrt1Clarification(cl.clarification_id, false)}>Reject</button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {!activeIntentText && !(st.governing_decisions || []).length && !(st.seeds || []).length && (
+                    <div style={{ padding: "12px", borderRadius: 8, background: "var(--aw-surface)", color: "var(--aw-text-muted)" }}>
+                      SRT1 is armed and listening on this stream. As you talk (or use explicit markers like <code>INTENT:</code>, <code>DECISION:</code>, <code>SEED:</code>), SRT1 builds your Living Continuity State automatically.
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginTop: 14 }}>
+              <button type="button" className="aw-btn-ghost" disabled={srt1Busy} onClick={() => void handleSrt1Checkpoint()}>
+                {srt1Busy ? "Working…" : "Save Checkpoint Snapshot"}
+              </button>
+              <button type="button" className="aw-btn-primary" onClick={() => setSrt1ModalOpen(false)}>Close</button>
             </div>
           </div>
         </div>

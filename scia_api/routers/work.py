@@ -34,6 +34,7 @@ from scia_api.model_router import (
     openrouter_base_url,
     openrouter_zdr_enabled,
 )
+from scia_api.srt1_bridge import srt1_tools_for_workspace
 from scia_api.web_research import fetch_url_readable, search_web as live_search_web
 from scia_api.working_memory import build_working_memory_block
 from scia_connectors.live_tools import build_workspace_connector_tools
@@ -987,8 +988,23 @@ def _prepare_work_turn(
     ]
     mcp_tool_specs, mcp_dispatch, mcp_server_names = mcp_client.build_workspace_mcp_tools(ws_id)
     conn_tool_specs, conn_dispatch, conn_names = build_workspace_connector_tools(runtime, ws_id)
+    srt1_mgr = getattr(runtime, "srt1", None)
+    srt1_stream_id: str | None = None
+    srt1_tool_specs: list[dict[str, Any]] = []
+    if srt1_mgr is not None:
+        try:
+            srt1_stream_id = srt1_mgr.ensure_stream(
+                ws_id,
+                project_id=active_project_id,
+                session_id=session_id,
+                title=(active_project_meta or {}).get("name") or session_title,
+            )
+            srt1_tool_specs = srt1_tools_for_workspace()
+        except Exception:
+            srt1_stream_id = None
     tools_spec = (
         base_tools
+        + srt1_tool_specs
         + (list(PROPOSAL_TOOLS) if body.tool_mode == "draft_and_propose" else [])
         + conn_tool_specs
         + mcp_tool_specs
@@ -1074,6 +1090,9 @@ def _prepare_work_turn(
             if result and "count" in result:
                 return f"Drive · {result['count']} file(s)"
             return "Searching Google Drive"
+        if name.startswith("srt1_"):
+            short = name.replace("srt1_", "").replace("_", " ")
+            return f"SRT1 · {short}"
         return name
 
     explicit_archive_request = bool(
@@ -1098,6 +1117,8 @@ def _prepare_work_turn(
                 terms=terms_list,
                 allowed_ids=project_allowed_ids,
             )
+        if name.startswith("srt1_") and srt1_mgr is not None and srt1_stream_id:
+            return srt1_mgr.dispatch_tool(ws_id, stream_id=srt1_stream_id, tool_name=name, args=args)
         if name == "search_archive":
             if explicit_attached_ids and not explicit_archive_request:
                 archive_search_calls += 1
@@ -1552,7 +1573,10 @@ def _prepare_work_turn(
     history_source = prior_turns if prior_turns else body.history[-6:]
     for turn in history_source:
         if turn.get("role") in {"user", "assistant"} and isinstance(turn.get("content"), str):
-            messages.append({"role": turn["role"], "content": turn["content"][:2000]})
+            clean_turn_text = turn["content"].strip()
+            if not clean_turn_text or clean_turn_text == "[tool_calls]":
+                continue
+            messages.append({"role": turn["role"], "content": clean_turn_text[:6000]})
 
     # Inject explicitly attached @-sources and dropped files as clearly fenced untrusted data
     attachment_blocks: list[str] = []
@@ -1735,13 +1759,78 @@ def _prepare_work_turn(
             except ModelCallError as exc:
                 throttle_error = exc
 
+    # SRT1 Canonical V1.0 Continuity: pull maintained continuity-complete package immediately (0ms),
+    # commit explicit markers immediately, and schedule free-prose Qwen 4 reflection asynchronously
+    # after the turn so continuity grows automatically without adding pre-stream latency.
+    srt1_summary: dict[str, Any] | None = None
+    srt1_completer = None
+    srt1_user_ext_id = f"ws:{session_id}:u:{len(prior_turns) + 1}"
+    srt1_needs_async_reflect = False
+    if srt1_mgr is not None and srt1_stream_id and throttle_error is None:
+        is_custom_mock_transport = getattr(runtime.gateway, "_transport_fn", None) is not None
+        can_use_llm_reflect = (
+            bool(getattr(route, "api_key", ""))
+            and bool(runtime.external_ai_enabled)
+            and not is_custom_mock_transport
+            and os.environ.get("SEED_SRT1_LLM_REFLECT", "1") != "0"
+        )
+        if can_use_llm_reflect:
+            srt1_completer = srt1_mgr.build_gateway_completer(runtime.gateway, route, workspace_id=ws_id)
+        try:
+            obs_res = srt1_mgr.observe(
+                ws_id,
+                stream_id=srt1_stream_id,
+                content=body.prompt,
+                source_type="USER_INPUT",
+                external_source_id=srt1_user_ext_id,
+                metadata={"session_id": session_id, "project_id": active_project_id or ""},
+                completer=None,
+            )
+            if can_use_llm_reflect and obs_res.get("status") == "NO_MATERIAL_CHANGE" and len((body.prompt or "").strip()) >= 18:
+                srt1_needs_async_reflect = True
+            srt1_ctx = srt1_mgr.get_context_package(
+                ws_id,
+                stream_id=srt1_stream_id,
+                task=body.prompt,
+                budget=1800,
+            )
+            srt1_summary = srt1_ctx.get("summary")
+            rendered_srt1 = (srt1_ctx.get("rendered") or "").strip()
+            if int(srt1_ctx.get("state_version") or 0) > 0 and rendered_srt1:
+                messages[0]["content"] += (
+                    "\n\nSRT1 LIVING CONTINUITY STATE (authoritative maintained continuity — start here first; "
+                    "never re-read full raw history when SRT1 already holds current intent, decisions, corrections, "
+                    "constraints, unresolved items, or continuation point; use `srt1_query`/`srt1_get_context`/"
+                    "`srt1_reclaim`/`srt1_verify` before descending into raw archive transcripts):\n"
+                    f"<srt1_living_continuity>\n{rendered_srt1}\n</srt1_living_continuity>"
+                )
+                # Keep system + at most 4 recent history turns + current user prompt so token spend stays tight
+                if len(messages) > 6:
+                    messages[:] = [messages[0], *messages[-5:]]
+        except Exception:
+            srt1_summary = None
+
     def generate_events() -> Iterator[tuple[str, dict[str, Any]]]:
+        nonlocal srt1_summary
         total_prompt = 0
         total_completion = 0
         total_cost = 0.0
         actual_model_used = route.model
         final_answer_parts: list[str] = []
         yield ("session", {"session_id": session_id, "title": session_title})
+        if srt1_summary is not None:
+            yield ("srt1_state", srt1_summary)
+            if int(srt1_summary.get("state_version") or 0) > 0:
+                saved_tok = int(srt1_summary.get("tokens_avoided") or 0)
+                saved_tag = f" · ~{saved_tok:,} tokens saved" if saved_tok > 0 else ""
+                yield (
+                    "step",
+                    {
+                        "id": "srt1-continuity",
+                        "label": f"SRT1 Living Continuity v{srt1_summary['state_version']}{saved_tag}",
+                        "status": "done",
+                    },
+                )
         if throttle_error is not None:
             yield ("error", {"session_id": session_id, "detail": str(throttle_error), "charge_unknown": False})
             return
@@ -1840,7 +1929,8 @@ def _prepare_work_turn(
                     final_answer_parts.clear()
                     yield ("reset_draft", {})
 
-                messages.append({"role": "assistant", "content": "".join(step_text_parts) or "[tool_calls]"})
+                tool_summary_note = "Invoked tools: " + ", ".join(tc.name for tc in step_tool_calls)
+                messages.append({"role": "assistant", "content": "".join(step_text_parts).strip() or tool_summary_note})
                 duplicate_only = True
                 last_sig = ""
                 remaining_budget = max(0, max_tool_calls - total_tool_calls)
@@ -1914,8 +2004,12 @@ def _prepare_work_turn(
                 if duplicate_only and seen_tool_calls.get(last_sig, 0) >= 3:
                     break
 
-            # Guarantee the user NEVER gets an empty reply if all agent steps were tool calls or budget was reached
-            if not cancelled and not "".join(final_answer_parts).strip():
+            # Guarantee the user NEVER gets an empty or literal "[tool_calls]" reply
+            current_final_text = "".join(final_answer_parts).strip()
+            if current_final_text == "[tool_calls]":
+                final_answer_parts.clear()
+                current_final_text = ""
+            if not cancelled and not current_final_text:
                 _compact_older_tool_results(messages, keep_recent_tool_msgs=4, max_older_chars=380)
                 yield ("step", {"id": "work-loop", "label": "Finalizing grounded response", "status": "in_progress"})
                 budget_note = (
@@ -1927,13 +2021,15 @@ def _prepare_work_turn(
                     "role": "user",
                     "content": (
                         "Synthesize a clear, direct, grounded final response for the user now based strictly on "
-                        "the tool results above. Explicitly list what was found, any artifacts saved, and anything "
-                        "that was NOT present in the inspected source(s). Do not call any more tools and do not "
+                        "the SRT1 continuity state and tool results above. Explicitly list what was found, any artifacts saved, and anything "
+                        "that was NOT present in the inspected source(s). Do not call any more tools, do not output '[tool_calls]', and do not "
                         f"include raw conversation hex IDs.{budget_note}"
                     ),
                 })
                 for evt in runtime.gateway.stream_chat(route, messages, [], caller="workspace_stream"):
                     if evt.kind == "delta":
+                        if evt.text.strip() == "[tool_calls]":
+                            continue
                         final_answer_parts.append(evt.text)
                         yield ("delta", {"text": evt.text})
                     elif evt.kind == "done":
@@ -1942,7 +2038,8 @@ def _prepare_work_turn(
                         total_cost = round(total_cost + evt.cost_usd, 6)
                         if evt.model:
                             actual_model_used = evt.model
-                if not "".join(final_answer_parts).strip():
+                if not "".join(final_answer_parts).strip() or "".join(final_answer_parts).strip() == "[tool_calls]":
+                    final_answer_parts.clear()
                     draft_titles = ", ".join(str(d.get("title") or "Draft") for d in drafts_created)
                     fallback_lines = [
                         f"I inspected **{len(cited_sources)}** source(s) across {total_tool_calls} step(s).",
@@ -1958,6 +2055,84 @@ def _prepare_work_turn(
                     final_answer_parts.append(fallback_msg)
                     yield ("delta", {"text": fallback_msg})
                 yield ("step", {"id": "work-loop", "label": "Response complete", "status": "done"})
+
+            # SRT1 Conservative Push Check (Sec 13.2-13.3) + Observe Assistant Output (provisional-only)
+            final_reply_clean = "".join(final_answer_parts).strip()
+            srt1_push_notice: dict[str, Any] | None = None
+            if not cancelled and srt1_mgr is not None and srt1_stream_id and final_reply_clean:
+                try:
+                    push_hit = srt1_mgr.check_push_draft(ws_id, stream_id=srt1_stream_id, draft_text=final_reply_clean)
+                    if push_hit and push_hit.get("rendered"):
+                        srt1_push_notice = push_hit.get("packet")
+                        yield (
+                            "step",
+                            {
+                                "id": "srt1-push",
+                                "label": "SRT1 continuity guard: micro-reinjection applied",
+                                "status": "done",
+                            },
+                        )
+                        if total_cost < max_turn_cost and bool(getattr(route, "api_key", "")):
+                            correction_msgs = [
+                                *messages,
+                                {"role": "assistant", "content": final_reply_clean[:6000]},
+                                {
+                                    "role": "user",
+                                    "content": (
+                                        "SRT1 CONTINUITY GUARD (conservative micro-reinjection — revise your previous "
+                                        "response cleanly so it honors current governing decisions, corrections, and constraints):\n"
+                                        f"{push_hit['rendered']}"
+                                    ),
+                                },
+                            ]
+                            revised_parts: list[str] = []
+                            for evt in runtime.gateway.stream_chat(route, correction_msgs, [], caller="workspace_stream"):
+                                if evt.kind == "delta":
+                                    revised_parts.append(evt.text)
+                                elif evt.kind == "done":
+                                    total_prompt += evt.prompt_tokens
+                                    total_completion += evt.completion_tokens
+                                    total_cost = round(total_cost + evt.cost_usd, 6)
+                            revised_text = "".join(revised_parts).strip()
+                            if revised_text and revised_text != "[tool_calls]":
+                                final_answer_parts.clear()
+                                final_answer_parts.append(revised_text)
+                                final_reply_clean = revised_text
+                                yield ("reset_draft", {})
+                                yield ("delta", {"text": revised_text})
+                    srt1_mgr.observe(
+                        ws_id,
+                        stream_id=srt1_stream_id,
+                        content=final_reply_clean[:12000],
+                        source_type="ASSISTANT_OUTPUT",
+                        external_source_id=f"ws:{session_id}:a:{len(prior_turns) + 1}",
+                        metadata={"session_id": session_id, "model": actual_model_used or route.model},
+                        completer=None,
+                    )
+                    refreshed_srt1 = srt1_mgr.get_full_inspection(ws_id, stream_id=srt1_stream_id)
+                    srt1_summary = refreshed_srt1.get("summary")
+                    if srt1_summary is not None:
+                        yield ("srt1_state", srt1_summary)
+                    if srt1_needs_async_reflect and srt1_completer is not None:
+                        import threading
+
+                        def _bg_reflect() -> None:
+                            try:
+                                srt1_mgr.observe(
+                                    ws_id,
+                                    stream_id=srt1_stream_id,
+                                    content=body.prompt,
+                                    source_type="USER_INPUT",
+                                    external_source_id=f"{srt1_user_ext_id}:llm",
+                                    metadata={"session_id": session_id, "project_id": active_project_id or "", "reflect": "llm"},
+                                    completer=srt1_completer,
+                                )
+                            except Exception:
+                                pass
+
+                        threading.Thread(target=_bg_reflect, daemon=True, name="srt1-bg-reflect").start()
+                except Exception:
+                    pass
 
             routing_out = (
                 {
@@ -2012,6 +2187,8 @@ def _prepare_work_turn(
                     "usage": usage_out,
                     "cancelled": cancelled,
                     "routing": routing_out,
+                    "srt1": srt1_summary,
+                    "srt1_push": srt1_push_notice,
                 },
             )
         except ModelCallError as exc:

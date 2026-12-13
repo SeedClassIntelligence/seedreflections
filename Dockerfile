@@ -25,7 +25,8 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY cli/ ./cli/
-RUN pip install --no-cache-dir ./cli \
+COPY packages/srt1/ ./packages/srt1/
+RUN pip install --no-cache-dir ./cli ./packages/srt1 \
     && addgroup --system seed \
     && adduser --system --ingroup seed seed \
     && mkdir -p /data/uploads/jobs /data/blobs \

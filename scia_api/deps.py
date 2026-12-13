@@ -55,6 +55,7 @@ class AppRuntime:
         memory_store: Any = None,
         generated_files: Any = None,
         deep_jobs: Any = None,
+        srt1: Any = None,
         companion_enabled: bool = False,
         billing_enabled: bool = False,
         teams_enabled: bool = False,
@@ -73,6 +74,7 @@ class AppRuntime:
         self.memory_store = memory_store
         self.generated_files = generated_files
         self.deep_jobs = deep_jobs
+        self.srt1 = srt1
         self.companion_enabled = companion_enabled
         self.billing_enabled = billing_enabled
         self.teams_enabled = teams_enabled
