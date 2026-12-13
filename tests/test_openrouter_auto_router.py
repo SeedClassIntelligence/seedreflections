@@ -104,14 +104,22 @@ class OpenRouterAutoRouterTests(unittest.TestCase):
             self.assertEqual(first.model, "openai/gpt-5.3-codex")
             self.assertFalse(first.stepped_down)
 
-            # Second premium turn exceeds soft_premium_daily=1 -> smoothly steps down to fast lane
+            # Second premium turn exceeds soft_premium_daily=1 -> smoothly steps down to fast lane (Qwen 4)
             second = limiter.check_and_decide_lane(
                 workspace_id="ws", user_id="u1", plan_tier="pro",
                 desired_lane="reasoning", desired_reason="Deep audit",
             )
             self.assertEqual(second.lane, "fast")
-            self.assertEqual(second.model, "z-ai/glm-5.3-flash")
+            self.assertEqual(second.model, "qwen/qwen4-35b-a3b")
             self.assertTrue(second.stepped_down)
+
+            # Verbatim document extraction on a large attached conversation routes to Qwen 4 fast lane, not $3/$15 Neon
+            ext_lane, _ = classify_task_lane(
+                'Review my conversation "Core Body Functions Business Ideas" FIND ALL OF THESE DOCUMENTS AND PROVIDE THEM TO ME verbatim',
+                attached_count=1,
+                attachment_chars=30000,
+            )
+            self.assertEqual(ext_lane, "fast")
 
             # Third turn still allowed on fast lane
             third = limiter.check_and_decide_lane(

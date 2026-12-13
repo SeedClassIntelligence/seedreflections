@@ -29,15 +29,15 @@ from model_invoke import ModelCallError
 # Every lane is overridable via environment variables so models can be swapped in seconds.
 DEFAULT_OPENROUTER_LANES: dict[str, dict[str, Any]] = {
     "fast": {
-        "label": "Fast & Triage",
-        "description": "Quick Q&A, archive extraction, summaries, Free tier, and soft-cap step-down",
+        "label": "Fast & Archive Extraction (Qwen 4)",
+        "description": "Quick Q&A, verbatim archive extraction, summaries, Free tier, and soft-cap step-down",
         "env_model": "SEED_OPENROUTER_MODEL_FAST",
         "env_fallback": "SEED_OPENROUTER_FALLBACK_FAST",
-        "default_model": "z-ai/glm-5.3-flash",
-        "default_fallback": "qwen/qwen4-35b-a3b",
+        "default_model": "qwen/qwen4-35b-a3b",
+        "default_fallback": "z-ai/glm-5.3-flash",
         "vision_model": "z-ai/glm-5.3-flash",
         "supports_vision": True,
-        "rates_per_m": (0.04, 0.08),
+        "rates_per_m": (0.06, 0.36),
     },
     "balanced": {
         "label": "Balanced & Multimodal",
@@ -45,7 +45,7 @@ DEFAULT_OPENROUTER_LANES: dict[str, dict[str, Any]] = {
         "env_model": "SEED_OPENROUTER_MODEL_BALANCED",
         "env_fallback": "SEED_OPENROUTER_FALLBACK_BALANCED",
         "default_model": "openai/gpt-5.6-luna",
-        "default_fallback": "google/gemini-3.1-flash-lite",
+        "default_fallback": "qwen/qwen4-35b-a3b",
         "vision_model": "openai/gpt-5.6-luna",
         "supports_vision": True,
         "rates_per_m": (0.20, 1.20),
@@ -77,15 +77,15 @@ DEFAULT_OPENROUTER_LANES: dict[str, dict[str, Any]] = {
 # Curated direct-pick OpenRouter catalog (all ZDR=True, tools=True) so users can also pick explicitly.
 OPENROUTER_CURATED_MODELS: list[dict[str, Any]] = [
     {"id": "auto", "label": "Auto · Best model per task (ZDR)", "tier": "auto"},
-    {"id": "google/gemini-4-neon", "label": "Gemini 4 Neon · Flagship (1M ctx)", "tier": "reasoning"},
+    {"id": "qwen/qwen4-35b-a3b", "label": "Qwen 4 35B-A3B · Best Value Archive & Verbatim (1M ctx)", "tier": "fast"},
+    {"id": "openai/gpt-5.6-luna", "label": "OpenAI GPT-5.6 Luna · Everyday (1M ctx)", "tier": "balanced"},
     {"id": "google/gemini-4-hydrogen", "label": "Gemini 4 Hydrogen · Fast Frontier (1M ctx)", "tier": "balanced"},
+    {"id": "google/gemini-4-neon", "label": "Gemini 4 Neon · Flagship Deep Synthesis (1M ctx)", "tier": "reasoning"},
     {"id": "anthropic/claude-sonnet-5.5", "label": "Claude Sonnet 5.5 · Coding & Writing (1M ctx)", "tier": "reasoning"},
     {"id": "openai/gpt-5.3-codex", "label": "OpenAI GPT-5.3 Codex · Coding & Build", "tier": "coding"},
     {"id": "openai/gpt-5.1-codex-mini", "label": "OpenAI GPT-5.1 Codex Mini · Fast Coding", "tier": "fast"},
-    {"id": "openai/gpt-5.6-luna", "label": "OpenAI GPT-5.6 Luna · Everyday (1M ctx)", "tier": "balanced"},
     {"id": "z-ai/glm-5.4", "label": "GLM-5.4 · Open-Weight Coding (MIT · 1M ctx)", "tier": "coding"},
     {"id": "deepseek/deepseek-v4-pro", "label": "DeepSeek V4 Pro · Open-Weight Reasoning (MIT · 1M ctx)", "tier": "reasoning"},
-    {"id": "qwen/qwen4-35b-a3b", "label": "Qwen 4 35B-A3B · Fast Open-Weight (Apache 2.0 · 1M ctx)", "tier": "fast"},
     {"id": "z-ai/glm-5.3-flash", "label": "GLM-5.3 Flash · Ultra-Fast (MIT · 1M ctx)", "tier": "fast"},
     {"id": "deepseek/deepseek-v4.1-flash", "label": "DeepSeek V4.1 Flash · Fast (MIT · 1M ctx)", "tier": "fast"},
 ]
@@ -149,6 +149,15 @@ _REASONING_PATTERNS = re.compile(
 _FAST_PATTERNS = re.compile(
     r"^\s*(hi|hello|hey|thanks|thank\s+you|tldr|tl;dr|summarize|summary|"
     r"rename|title|list|find|search|what\s+is|who\s+is|when\s+did|quick\s+check)\b",
+    re.IGNORECASE,
+)
+
+_VERBATIM_EXTRACTION_PATTERNS = re.compile(
+    r"\b("
+    r"find\s+all|verbatim|exact\s+text|pull\s+(all|out|the)|extract\s+(all|every|the)|"
+    r"provide\s+(them|me|all)|give\s+me\s+(all|every|each)|list\s+all\s+(volumes|sections|documents)|"
+    r"locate\s+(the|all)|quote\s+(the|exact)"
+    r")\b",
     re.IGNORECASE,
 )
 
@@ -228,6 +237,13 @@ def classify_task_lane(
 
     if _CODING_PATTERNS.search(text):
         return "coding", "Code, UI, or interactive build request"
+    if (
+        not has_images
+        and attached_count <= 1
+        and _VERBATIM_EXTRACTION_PATTERNS.search(text)
+        and not re.search(r"\b(synthesi[sz]e|compare|contradict|strategy|roadmap|audit)\b", text, re.IGNORECASE)
+    ):
+        return "fast", "Verbatim lookup & document extraction (Qwen 4)"
     if re.search(
         r"\b(archive|archieve|all my|across my|most discussed|most frequent|most mentioned|"
         r"which project|what project|inventory|breakdown|tally|rank|how many conversations|across all)\b",

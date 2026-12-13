@@ -625,6 +625,19 @@ export const AgentWorkspace: React.FC<{
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
   const [expandedActivity, setExpandedActivity] = useState<Record<string, boolean>>({});
   const [isScrolledUp, setIsScrolledUp] = useState(false);
+  const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
+  const [savingArtifactTurnId, setSavingArtifactTurnId] = useState<string | null>(null);
+  const [chatsFilter, setChatsFilter] = useState("");
+  const [chatsRailOpen, setChatsRailOpen] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem("seed_ws_chats_rail");
+      if (saved === "1") return true;
+      if (saved === "0") return false;
+    } catch {
+      // ignore
+    }
+    return typeof window !== "undefined" ? window.innerWidth >= 1040 : true;
+  });
 
   // Context attachments & focus
   const [focusSeed, setFocusSeed] = useState<{ seed_id: string; title: string } | null>(null);
@@ -1115,7 +1128,7 @@ export const AgentWorkspace: React.FC<{
     try {
       const pid = projId !== undefined ? projId : (activeProject?.project_id || "");
       const qs = pid ? `&project_id=${encodeURIComponent(pid)}` : "";
-      const data = await apiJson<{ sessions?: SessionSummary[] }>(`/api/v2/work/sessions?limit=25${qs}`);
+      const data = await apiJson<{ sessions?: SessionSummary[] }>(`/api/v2/work/sessions?limit=50${qs}`);
       setSessions(data.sessions || []);
     } catch {
       // ignore
@@ -1169,7 +1182,39 @@ export const AgentWorkspace: React.FC<{
       const opts = await apiJson<ModelOptionsCatalog>("/api/v2/work/model-options");
       setModelOptions(opts);
       if (applyDefaults) {
-        if (opts.platform_ai?.available && opts.platform_ai?.default_provider) {
+        let savedModel = "";
+        let savedProvider = "";
+        let savedBilled = "";
+        try {
+          savedModel = (window.localStorage.getItem("seed_ws_selected_model") || "").trim();
+          savedProvider = (window.localStorage.getItem("seed_ws_selected_provider") || "").trim();
+          savedBilled = (window.localStorage.getItem("seed_ws_selected_billed") || "").trim();
+        } catch {
+          // ignore
+        }
+        const curatedIds = new Set((opts.platform_ai?.curated_models || []).map((m) => m.id));
+        if (
+          savedBilled === "platform" &&
+          opts.platform_ai?.available &&
+          savedProvider &&
+          savedModel &&
+          (savedModel === "auto" || curatedIds.size === 0 || curatedIds.has(savedModel) || savedProvider !== "openrouter")
+        ) {
+          setBilled("platform");
+          setProvider(savedProvider);
+          setModel(savedModel);
+        } else if (savedBilled === "own_key" && opts.own_key?.any_connected && savedProvider && savedModel) {
+          const matchOwn = opts.own_key.providers.find((p) => p.connected && p.provider === savedProvider);
+          if (matchOwn) {
+            setBilled("own_key");
+            setProvider(savedProvider);
+            setModel(savedModel);
+          } else if (opts.platform_ai?.available && opts.platform_ai?.default_provider) {
+            setBilled("platform");
+            setProvider(opts.platform_ai.default_provider);
+            setModel(opts.platform_ai.default_model || MODEL_PRESETS[opts.platform_ai.default_provider]?.defaultModel || "");
+          }
+        } else if (opts.platform_ai?.available && opts.platform_ai?.default_provider) {
           setBilled("platform");
           setProvider(opts.platform_ai.default_provider);
           setModel(opts.platform_ai.default_model || MODEL_PRESETS[opts.platform_ai.default_provider]?.defaultModel || "");
@@ -1626,6 +1671,130 @@ export const AgentWorkspace: React.FC<{
       await loadSessions();
     } catch {
       // ignore
+    }
+  };
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("seed_ws_chats_rail", chatsRailOpen ? "1" : "0");
+    } catch {
+      // ignore
+    }
+  }, [chatsRailOpen]);
+
+  useEffect(() => {
+    if (!provider || !model) return;
+    try {
+      window.localStorage.setItem("seed_ws_selected_provider", provider);
+      window.localStorage.setItem("seed_ws_selected_model", model);
+      window.localStorage.setItem("seed_ws_selected_billed", billed);
+    } catch {
+      // ignore
+    }
+  }, [provider, model, billed]);
+
+  const deriveResponseTitle = (content: string, fallback: string): string => {
+    const headingMatch = content.match(/^\s*#{1,3}\s+(.+)$/m);
+    if (headingMatch && headingMatch[1]) {
+      const cleaned = headingMatch[1].replace(/[*_`#]/g, "").trim();
+      if (cleaned.length >= 3) return cleaned.slice(0, 96);
+    }
+    const base = (fallback || "SeedReflections Response").trim();
+    return base.slice(0, 96) || "SeedReflections Response";
+  };
+
+  const slugifyFilename = (raw: string): string =>
+    raw
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 64) || "seedreflections-response";
+
+  const copyTurnMarkdown = async (turnId: string, content: string) => {
+    const text = content || "";
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(text);
+      } else {
+        throw new Error("Clipboard API unavailable");
+      }
+    } catch {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      } catch {
+        return;
+      }
+    }
+    setCopiedTurnId(turnId);
+    window.setTimeout(() => {
+      setCopiedTurnId((curr) => (curr === turnId ? null : curr));
+    }, 1800);
+  };
+
+  const downloadMarkdownText = (content: string, titleHint: string) => {
+    const blob = new Blob([content || ""], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${slugifyFilename(titleHint)}.md`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const downloadFullThreadMarkdown = () => {
+    if (!turns.length) return;
+    const title = sessionTitle || "SeedReflections Workspace Thread";
+    const lines: string[] = [
+      `# ${title}`,
+      "",
+      `- **Exported:** ${new Date().toISOString()}`,
+      `- **Turns:** ${turns.length}`,
+      "",
+      "---",
+      "",
+    ];
+    for (const t of turns) {
+      const speaker = t.role === "user" ? "You" : `SeedReflections${t.usage?.model ? ` (${formatAttributionModel(t.usage.model)})` : ""}`;
+      lines.push(`## ${speaker}`, "", t.content || "", "", "---", "");
+    }
+    downloadMarkdownText(lines.join("\n"), title);
+  };
+
+  const saveTurnAsArtifact = async (turn: ThreadTurn) => {
+    const content = (turn.content || "").trim();
+    if (!content || savingArtifactTurnId) return;
+    setSavingArtifactTurnId(turn.id);
+    try {
+      const title = deriveResponseTitle(content, sessionTitle || "Workspace Output");
+      const resp = await apiJson<{ artifact?: ArtifactRecord }>("/api/v2/artifacts", {
+        method: "POST",
+        body: JSON.stringify({
+          title,
+          kind: "document",
+          content_md: content,
+          project_id: activeProject?.project_id || undefined,
+          conversation_ids: (turn.sources || []).map((s) => s.conversation_id).filter(Boolean),
+        }),
+      });
+      if (resp.artifact) {
+        await loadSourcesAndArtifacts();
+        callbacks?.onArtifactSaved?.();
+        await openArtifactInCanvas(resp.artifact, "preview");
+      }
+    } catch (err) {
+      setCanvasNotice((err as Error).message || "Could not save response as artifact.");
+    } finally {
+      setSavingArtifactTurnId(null);
     }
   };
 
@@ -3960,16 +4129,15 @@ export const AgentWorkspace: React.FC<{
       {/* Whisper-quiet top bar */}
       <div className="aw-topbar">
         <div className="aw-topbar-left">
-          {callbacks?.onToggleMemory && (
-            <button
-              type="button"
-              className="aw-pill-btn aw-subtle"
-              onClick={() => callbacks.onToggleMemory?.()}
-            >
-              <OpIcon name="menu" size={14} />
-              <span>Project memory</span>
-            </button>
-          )}
+          <button
+            type="button"
+            className={`aw-pill-btn ${chatsRailOpen ? "aw-active" : "aw-subtle"}`}
+            title={chatsRailOpen ? "Hide saved chats sidebar" : "Show saved chats sidebar"}
+            onClick={() => setChatsRailOpen((v) => !v)}
+          >
+            <OpIcon name="menu" size={14} />
+            <span>Chats{sessions.length > 0 ? ` (${sessions.length})` : ""}</span>
+          </button>
           <div className="aw-session-wrap">
             <button
               type="button"
@@ -4109,9 +4277,19 @@ export const AgentWorkspace: React.FC<{
             </button>
           )}
           {turns.length > 0 && (
-            <button type="button" className="aw-pill-btn aw-subtle" onClick={startNewSession}>
-              New chat
-            </button>
+            <>
+              <button
+                type="button"
+                className="aw-pill-btn aw-subtle"
+                title="Download this entire conversation as Markdown"
+                onClick={downloadFullThreadMarkdown}
+              >
+                ↓ Export .md
+              </button>
+              <button type="button" className="aw-pill-btn aw-subtle" onClick={startNewSession}>
+                New chat
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -4272,8 +4450,161 @@ export const AgentWorkspace: React.FC<{
         </div>
       )}
 
-      {/* Main Split: Centered AI Playground OR Active Thread + Slide-Open Right Canvas */}
+      {/* Main Split: Collapsible Left Saved-Chats Rail + Active Thread + Slide-Open Right Canvas */}
       <div className="aw-body">
+        {chatsRailOpen && (
+          <aside className="aw-chats-rail" aria-label="Saved workspace conversations">
+            <div className="aw-chats-rail-head">
+              <span className="aw-chats-rail-title">Saved chats</span>
+              <div className="aw-chats-rail-head-actions">
+                <button
+                  type="button"
+                  className="aw-chats-new-btn"
+                  title="Start a new workspace conversation"
+                  onClick={startNewSession}
+                >
+                  ＋ New
+                </button>
+                <button
+                  type="button"
+                  className="aw-chats-close-btn"
+                  title="Hide sidebar"
+                  aria-label="Hide saved chats sidebar"
+                  onClick={() => setChatsRailOpen(false)}
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+            <div className="aw-chats-search-wrap">
+              <input
+                type="search"
+                className="aw-chats-search"
+                value={chatsFilter}
+                onChange={(e) => setChatsFilter(e.target.value)}
+                placeholder="Filter saved chats…"
+                aria-label="Filter saved workspace chats"
+              />
+            </div>
+            <div className="aw-chats-list">
+              {(() => {
+                const q = chatsFilter.trim().toLowerCase();
+                const filtered = sessions
+                  .filter((s) => {
+                    if (!q) return true;
+                    return (
+                      (s.title || "").toLowerCase().includes(q) ||
+                      (s.preview || "").toLowerCase().includes(q)
+                    );
+                  })
+                  .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+                if (!filtered.length) {
+                  return (
+                    <div className="aw-chats-empty">
+                      {sessions.length
+                        ? "No saved chats match your filter."
+                        : "Every conversation you run in Workspace is automatically saved right here."}
+                    </div>
+                  );
+                }
+                return filtered.map((s) => {
+                  const isActive = s.id === sessionId;
+                  const isRenaming = renamingSessionId === s.id;
+                  return (
+                    <div
+                      key={s.id}
+                      className={`aw-chat-row ${isActive ? "active" : ""}`}
+                    >
+                      {isRenaming ? (
+                        <input
+                          type="text"
+                          className="aw-chat-rename-input"
+                          value={renameDraft}
+                          autoFocus
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                          onBlur={() => void commitRenameSession(s.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") void commitRenameSession(s.id);
+                            if (e.key === "Escape") setRenamingSessionId(null);
+                          }}
+                        />
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="aw-chat-row-main"
+                            title={s.title || `Thread ${s.id.slice(0, 6)}`}
+                            onClick={() => void loadSessionById(s.id)}
+                          >
+                            <span className="aw-chat-row-title">
+                              {s.pinned ? "★ " : ""}
+                              {s.title || `Thread ${s.id.slice(0, 6)}`}
+                            </span>
+                            <span className="aw-chat-row-meta">
+                              {s.turn_count ? `${s.turn_count} ${s.turn_count === 1 ? "turn" : "turns"}` : "Saved"}
+                              {s.updated_at ? ` · ${formatRelativeTime(s.updated_at)}` : ""}
+                            </span>
+                          </button>
+                          <div className="aw-chat-row-actions">
+                            <button
+                              type="button"
+                              className="aw-chat-act-btn"
+                              title={s.pinned ? "Unpin chat" : "Pin chat"}
+                              aria-label={s.pinned ? "Unpin chat" : "Pin chat"}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void togglePinSession(s);
+                              }}
+                            >
+                              {s.pinned ? "★" : "☆"}
+                            </button>
+                            <button
+                              type="button"
+                              className="aw-chat-act-btn"
+                              title="Rename chat"
+                              aria-label="Rename chat"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setRenameDraft(s.title || "");
+                                setRenamingSessionId(s.id);
+                              }}
+                            >
+                              ✎
+                            </button>
+                            <button
+                              type="button"
+                              className="aw-chat-act-btn danger"
+                              title="Delete chat"
+                              aria-label="Delete chat"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void deleteSessionById(s.id);
+                              }}
+                            >
+                              ×
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+            <div className="aw-chats-rail-foot">
+              {callbacks?.onToggleMemory && (
+                <button
+                  type="button"
+                  className="aw-chats-foot-btn"
+                  onClick={() => callbacks.onToggleMemory?.()}
+                >
+                  <OpIcon name="layers" size={13} />
+                  <span>Project memory &amp; ideas</span>
+                </button>
+              )}
+            </div>
+          </aside>
+        )}
         <div className="aw-stage">
           <div className="aw-thread-scroll" ref={scrollRef} onScroll={handleThreadScroll}>
             {isHomeState ? (
@@ -5267,6 +5598,41 @@ export const AgentWorkspace: React.FC<{
                               {src.messages?.length ? <span>· #{src.messages[0]}</span> : null}
                             </button>
                           ))}
+                        </div>
+                      )}
+
+                      {!turn.streaming && turn.content && (
+                        <div className="aw-turn-actions" role="group" aria-label="Response actions">
+                          <button
+                            type="button"
+                            className={`aw-turn-act-btn ${copiedTurnId === turn.id ? "copied" : ""}`}
+                            onClick={() => void copyTurnMarkdown(turn.id, turn.content)}
+                            title="Copy response Markdown to clipboard"
+                          >
+                            {copiedTurnId === turn.id ? "✓ Copied" : "Copy"}
+                          </button>
+                          <button
+                            type="button"
+                            className="aw-turn-act-btn"
+                            onClick={() =>
+                              downloadMarkdownText(
+                                turn.content,
+                                deriveResponseTitle(turn.content, sessionTitle || "seedreflections-response")
+                              )
+                            }
+                            title="Download this response as a .md file"
+                          >
+                            ↓ Download .md
+                          </button>
+                          <button
+                            type="button"
+                            className="aw-turn-act-btn"
+                            disabled={savingArtifactTurnId === turn.id}
+                            onClick={() => void saveTurnAsArtifact(turn)}
+                            title="Save this response as a Work Artifact and open in Canvas"
+                          >
+                            {savingArtifactTurnId === turn.id ? "Saving…" : "Save as Artifact"}
+                          </button>
                         </div>
                       )}
 

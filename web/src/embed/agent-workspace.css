@@ -1985,3 +1985,312 @@
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.35; transform: scale(0.85); }
 }
+
+/* Sleek Left Saved-Chats Sidebar */
+.aw-chats-rail {
+  width: 252px;
+  min-width: 228px;
+  max-width: 280px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--aw-border-subtle);
+  background: var(--aw-surface);
+  overflow: hidden;
+}
+
+.aw-chats-rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 12px 8px;
+  flex-shrink: 0;
+}
+
+.aw-chats-rail-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--aw-text-muted);
+}
+
+.aw-chats-rail-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.aw-chats-new-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--aw-border);
+  background: var(--aw-card);
+  color: var(--aw-text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.aw-chats-new-btn:hover {
+  border-color: var(--aw-green);
+  color: var(--aw-green);
+  background: var(--aw-green-dim);
+}
+
+.aw-chats-close-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--aw-text-muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.aw-chats-close-btn:hover {
+  background: var(--aw-surface-hover);
+  color: var(--aw-text);
+}
+
+.aw-chats-search-wrap {
+  padding: 0 10px 8px;
+  flex-shrink: 0;
+}
+
+.aw-chats-search {
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--aw-border);
+  background: var(--aw-card);
+  color: var(--aw-text);
+  font-size: 12.5px;
+  outline: none;
+  transition: border-color 0.14s ease;
+}
+
+.aw-chats-search:focus {
+  border-color: var(--aw-green);
+}
+
+.aw-chats-search::placeholder {
+  color: var(--aw-text-muted);
+}
+
+.aw-chats-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.aw-chats-empty {
+  padding: 14px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--aw-text-muted);
+}
+
+.aw-chat-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.aw-chat-row:hover {
+  background: var(--aw-surface-hover);
+}
+
+.aw-chat-row.active {
+  background: var(--aw-card);
+  border-color: var(--aw-border);
+  box-shadow: inset 3px 0 0 var(--aw-green);
+}
+
+.aw-chat-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  padding: 7px 8px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.aw-chat-row-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--aw-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aw-chat-row.active .aw-chat-row-title {
+  font-weight: 600;
+  color: var(--aw-green);
+}
+
+.aw-chat-row-meta {
+  font-size: 11px;
+  color: var(--aw-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aw-chat-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding-right: 4px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.aw-chat-row:hover .aw-chat-row-actions,
+.aw-chat-row:focus-within .aw-chat-row-actions,
+.aw-chat-row.active .aw-chat-row-actions {
+  opacity: 1;
+}
+
+.aw-chat-act-btn {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--aw-text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.aw-chat-act-btn:hover {
+  background: var(--aw-card);
+  color: var(--aw-text);
+}
+
+.aw-chat-act-btn.danger:hover {
+  color: var(--aw-red);
+  background: var(--aw-red-dim);
+}
+
+.aw-chat-rename-input {
+  width: 100%;
+  margin: 4px 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--aw-green);
+  background: var(--aw-card);
+  color: var(--aw-text);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.aw-chats-rail-foot {
+  padding: 8px 10px;
+  border-top: 1px solid var(--aw-border-subtle);
+  flex-shrink: 0;
+}
+
+.aw-chats-foot-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--aw-border);
+  background: var(--aw-card);
+  color: var(--aw-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease;
+}
+
+.aw-chats-foot-btn:hover {
+  border-color: var(--aw-border-strong);
+  color: var(--aw-text);
+}
+
+@media (max-width: 900px) {
+  .aw-chats-rail {
+    position: absolute;
+    top: 48px;
+    left: 0;
+    bottom: 0;
+    z-index: 30;
+    width: 272px;
+    box-shadow: var(--aw-shadow-pop);
+  }
+}
+
+/* Assistant Response Action Bar (Copy, Download .md, Save as Artifact) */
+.aw-turn-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.aw-turn-act-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--aw-border);
+  background: var(--aw-surface);
+  color: var(--aw-text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.aw-turn-act-btn:hover:not(:disabled) {
+  border-color: var(--aw-green);
+  background: var(--aw-green-dim);
+  color: var(--aw-green);
+}
+
+.aw-turn-act-btn.copied {
+  border-color: var(--aw-green);
+  background: var(--aw-green-dim);
+  color: var(--aw-green);
+  font-weight: 600;
+}
+
+.aw-turn-act-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
