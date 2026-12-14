@@ -355,7 +355,7 @@ class AiArchitecturalMapAndReviewUiTests(unittest.TestCase):
         verbatim = "Architecture keeps raw evidence immutable inside local SQLite frames."
         msgs = [{"id": "m-0", "role": "user", "content": verbatim}]
         filler = "Detailed technical discussion step about archive segmentation and indexing " * 14
-        for idx in range(1, 34):
+        for idx in range(1, 90):
             msgs.append({"id": f"m-{idx}", "role": "assistant" if idx % 2 else "user", "content": f"Turn {idx}: {filler}"})
         payload = json.dumps([{"id": "conv-long-sampled", "title": "Long Sampled Thread", "messages": msgs}]).encode("utf-8")
         archive_store.import_json(payload, filename="claude_long.json")
@@ -392,7 +392,7 @@ class AiArchitecturalMapAndReviewUiTests(unittest.TestCase):
         cov = data["results"][0]["coverage"]
         self.assertTrue(cov["sampled"])
         self.assertLess(cov["messages_included"], cov["messages_total"])
-        self.assertEqual(cov["messages_total"], 34)
+        self.assertEqual(cov["messages_total"], 90)
 
         listed = client.get("/api/v2/candidates?status=pending").json()
         self.assertEqual(len(listed["candidates"]), 1)

@@ -57,7 +57,7 @@ MAX_TOOL_RESULT_CHARS = 8000
 MAX_TOOLS_PER_STEP = 4
 MAX_TOOL_CALLS_PER_TURN = 14
 MAX_DEEP_WORK_TOOL_CALLS = 22
-MAX_ARCHIVE_SEARCHES_WHEN_ATTACHED = 3
+MAX_ARCHIVE_SEARCHES_WHEN_ATTACHED = 1
 DEFAULT_MAX_TURN_COST_USD = float(os.environ.get("SEED_REFLECTIONS_MAX_TURN_COST_USD", "0.45"))
 DEFAULT_DEEP_WORK_MAX_COST_USD = float(os.environ.get("SEED_REFLECTIONS_MAX_DEEP_WORK_COST_USD", "0.85"))
 
@@ -160,6 +160,23 @@ BASE_TOOLS = [
                 "limit": {"type": "integer", "minimum": 1, "maximum": 15, "default": 8},
             },
             "required": ["query"],
+        },
+    },
+    {
+        "name": "correlate_across_threads",
+        "description": (
+            "Trace how a concept, product, project, or architecture evolved across ALL platforms "
+            "(ChatGPT, Claude, Codex, Gemini, Antigravity) in chronological order. Returns exact cross-platform "
+            "spread, co-occurring concepts, and strictly verbatim cited passages with message ordinals in one call. "
+            "Use this whenever the user asks to connect ideas, synthesize across conversations, or trace evolution."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "topic": {"type": "string", "description": "Concept, project, product, or architecture name to correlate across threads."},
+                "max_threads": {"type": "integer", "minimum": 1, "maximum": 30, "default": 16},
+            },
+            "required": ["topic"],
         },
     },
     {
@@ -376,6 +393,7 @@ class WorkStreamBody(BaseModel):
     attached_conversation_ids: list[str] = Field(default_factory=list, max_length=12)
     attached_files: list[dict[str, Any]] = Field(default_factory=list, max_length=8)
     skill_ids: list[str] = Field(default_factory=list, max_length=6)
+    search_scope: str = Field(default="auto", pattern="^(auto|attached_only|whole_archive)$")
     history: list[dict[str, str]] = Field(default_factory=list)
 
 
@@ -1007,9 +1025,11 @@ def _prepare_work_turn(
     )
 
     allow_local_python = runtime.mode == "local"
+    strict_attached_only = bool(explicit_attached_ids) and body.search_scope == "attached_only"
     base_tools = [
         t for t in BASE_TOOLS
-        if allow_local_python or t.get("name") != "run_python"
+        if (allow_local_python or t.get("name") != "run_python")
+        and (not strict_attached_only or t.get("name") not in {"search_archive", "correlate_across_threads"})
     ]
     mcp_tool_specs, mcp_dispatch, mcp_server_names = mcp_client.build_workspace_mcp_tools(ws_id)
     conn_tool_specs, conn_dispatch, conn_names = build_workspace_connector_tools(runtime, ws_id)
@@ -1063,6 +1083,12 @@ def _prepare_work_turn(
             if result and "total_matches" in result:
                 return f'Archive "{q}" · {result["total_matches"]} matches' if q else f'Archive · {result["total_matches"]} chats'
             return f'Searching archive "{q}"' if q else "Searching archive"
+        if name == "correlate_across_threads":
+            topic_s = str(args.get("topic") or "").strip()[:32]
+            if result and "total_matching_threads" in result:
+                plats = len(result.get("platforms_represented") or {})
+                return f'Correlated "{topic_s}" · {result["total_matching_threads"]} chats ({plats} platforms)'
+            return f'Correlating "{topic_s}" across threads' if topic_s else "Correlating across threads"
         if name == "outline_conversation":
             title = str((result or {}).get("title") or "").strip()[:34]
             cnt = (result or {}).get("heading_count")
@@ -1152,8 +1178,38 @@ def _prepare_work_turn(
             )
         if name.startswith("srt1_") and srt1_mgr is not None and srt1_stream_id:
             return srt1_mgr.dispatch_tool(ws_id, stream_id=srt1_stream_id, tool_name=name, args=args)
+        if name == "correlate_across_threads":
+            if strict_attached_only:
+                return {
+                    "scope_guardrail": True,
+                    "notice": (
+                        "Search scope is locked to the attached thread(s) only. "
+                        "Use `outline_conversation`, `search_in_conversation`, and `read_conversation` on the attached thread(s)."
+                    ),
+                }
+            topic_str = str(args.get("topic") or "").strip()
+            corr = archive_bridge.correlate_concept_across_archive(
+                runtime,
+                ws_id,
+                topic_str,
+                allowed_ids=project_allowed_ids,
+                max_threads=min(30, max(1, int(args.get("max_threads") or 16))),
+            )
+            for entry in (corr.get("evolution_timeline") or [])[:12]:
+                ords = [int(p["message_ordinal"]) for p in (entry.get("verbatim_passages") or []) if "message_ordinal" in p]
+                note_source(str(entry.get("conversation_id") or ""), str(entry.get("title") or "Untitled"), ords[:5])
+            return corr
         if name == "search_archive":
-            if explicit_attached_ids and not explicit_archive_request:
+            if strict_attached_only:
+                return {
+                    "scope_guardrail": True,
+                    "notice": (
+                        "Search scope is locked to the attached thread(s) only. "
+                        "Do NOT search unrelated archive conversations. Use `outline_conversation`, "
+                        "`search_in_conversation`, and `read_conversation` on the attached conversation ID(s)."
+                    ),
+                }
+            if explicit_attached_ids and body.search_scope != "whole_archive" and not explicit_archive_request:
                 archive_search_calls += 1
                 if archive_search_calls > MAX_ARCHIVE_SEARCHES_WHEN_ATTACHED:
                     return {
@@ -1212,12 +1268,6 @@ def _prepare_work_turn(
                 "headings": outline,
                 "hint": "Use read_conversation(conversation_id, start=ordinal, count=4) to read any section in full.",
             }
-        if name == "outline_conversation":
-            title = str((result or {}).get("title") or "").strip()[:34]
-            cnt = (result or {}).get("heading_count")
-            if title and cnt is not None:
-                return f'Outlined "{title}" · {cnt} sections'
-            return f'Outlined "{title}"' if title else "Outlining conversation"
         if name == "read_conversation":
             req_cid = str(args.get("conversation_id") or "").strip()
             if project_allowed_ids is not None and req_cid not in project_allowed_ids:

@@ -30,6 +30,45 @@ MAX_ATTACHMENT_BYTES = int(os.environ.get("SEED_REFLECTIONS_MAX_ATTACHMENT_BYTES
 HOSTED_STORAGE_BYTES = int(os.environ.get("SEED_REFLECTIONS_HOSTED_STORAGE_BYTES", str(5 * 1024 * 1024 * 1024)))
 STREAM_CHUNK_BYTES = 256 * 1024
 
+STORAGE_PLAN_TIERS: dict[str, dict[str, Any]] = {
+    "FREE_5GB": {
+        "id": "FREE_5GB",
+        "label": "Starter · 5 GB",
+        "limit_bytes": 5 * 1024 * 1024 * 1024,
+        "monthly_usd": 0,
+        "description": "Default hosted archive quota covering preserved exports and attachment blobs.",
+    },
+    "PRO_25GB": {
+        "id": "PRO_25GB",
+        "label": "Pro Archive · 25 GB",
+        "limit_bytes": 25 * 1024 * 1024 * 1024,
+        "monthly_usd": 12,
+        "description": "Expanded hosted capacity for multi-year AI exports, PDFs, and work packages.",
+    },
+    "STUDIO_100GB": {
+        "id": "STUDIO_100GB",
+        "label": "Studio Vault · 100 GB",
+        "limit_bytes": 100 * 1024 * 1024 * 1024,
+        "monthly_usd": 39,
+        "description": "High-volume archive storage for full Google Takeout, multi-platform archives, and teams.",
+    },
+}
+
+
+def _resolve_hosted_storage_plan(limit_bytes: int) -> dict[str, Any]:
+    """Identify the matching storage plan tier for a configured hosted byte ceiling."""
+    for tier in STORAGE_PLAN_TIERS.values():
+        if int(tier["limit_bytes"]) == int(limit_bytes):
+            return dict(tier)
+    gb = round(limit_bytes / (1024 * 1024 * 1024), 2)
+    return {
+        "id": "CUSTOM",
+        "label": f"Custom · {gb:g} GB",
+        "limit_bytes": int(limit_bytes),
+        "monthly_usd": None,
+        "description": "Custom hosted workspace storage limit configured on this server.",
+    }
+
 
 def _normalize_legacy_job(job: dict[str, Any]) -> dict[str, Any]:
     out = dict(job)
@@ -322,6 +361,84 @@ def overview(
     runtime: AppRuntime = Depends(get_runtime),
 ):
     return archive_bridge.merged_overview(runtime, session.workspace_id)
+
+
+@router.get("/storage/quota")
+def workspace_storage_quota(
+    session: SessionContext = Depends(require_authenticated),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Return live workspace storage usage, active plan tier, and expansion tiers (fail-closed in hosted mode)."""
+    ws_id = session.workspace_id
+    tiers = list(STORAGE_PLAN_TIERS.values())
+    if ws_id == "local" or runtime.mode == "local":
+        try:
+            blob_bytes = work_package_store.workspace_blob_bytes(ws_id)
+        except Exception:
+            blob_bytes = 0
+        return {
+            "mode": "local",
+            "plan_tier": "LOCAL_UNLIMITED",
+            "plan_label": "Local Desktop · Disk Capacity",
+            "used_bytes": blob_bytes,
+            "source_bytes": 0,
+            "attachment_blob_bytes": blob_bytes,
+            "limit_bytes": None,
+            "remaining_bytes": None,
+            "percent_used": 0.0,
+            "status": "ok",
+            "fail_closed": False,
+            "available_tiers": tiers,
+        }
+
+    try:
+        u = tenant_archive_store.usage(ws_id)
+        if not isinstance(u, dict) or "source_bytes" not in u:
+            raise work_package_store.StorageUsageUnavailableError("Workspace usage record is incomplete")
+        source_bytes = int(u["source_bytes"])
+        blob_bytes = (
+            int(u["attachment_blob_bytes"])
+            if "attachment_blob_bytes" in u
+            else work_package_store.workspace_blob_bytes(ws_id)
+        )
+        if source_bytes < 0 or blob_bytes < 0:
+            raise work_package_store.StorageUsageUnavailableError("Workspace usage returned negative bytes")
+        used_bytes = source_bytes + blob_bytes
+    except work_package_store.StorageUsageUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Unable to verify hosted workspace storage usage: {exc}",
+        ) from None
+
+    limit_bytes = int(HOSTED_STORAGE_BYTES)
+    plan = _resolve_hosted_storage_plan(limit_bytes)
+    remaining_bytes = max(0, limit_bytes - used_bytes)
+    pct = round(min(100.0, (used_bytes / limit_bytes) * 100.0), 2) if limit_bytes > 0 else 100.0
+    if used_bytes >= limit_bytes:
+        status = "full"
+    elif pct >= 90.0:
+        status = "critical"
+    elif pct >= 70.0:
+        status = "warning"
+    else:
+        status = "ok"
+
+    return {
+        "mode": "hosted",
+        "plan_tier": plan["id"],
+        "plan_label": plan["label"],
+        "used_bytes": used_bytes,
+        "source_bytes": source_bytes,
+        "attachment_blob_bytes": blob_bytes,
+        "limit_bytes": limit_bytes,
+        "remaining_bytes": remaining_bytes,
+        "percent_used": pct,
+        "status": status,
+        "fail_closed": True,
+        "available_tiers": tiers,
+    }
 
 
 def _hosted_storage_used_bytes(workspace_id: str) -> int:
@@ -775,6 +892,29 @@ def backfill_archive_attachments(
     """Scan existing conversations' preserved raw_json to index attachments and Claude artifacts idempotently."""
     return work_package_store.backfill_workspace_attachments(
         session.workspace_id, limit=body.limit, offset=body.offset
+    )
+
+
+@router.get("/archive/correlate")
+def correlate_archive_concept(
+    topic: str = Query(..., min_length=2, max_length=120),
+    max_threads: int = Query(default=20, ge=1, le=40),
+    project_id: str | None = Query(default=None),
+    session: SessionContext = Depends(require_authenticated),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Trace how a concept, product, or architecture evolved across platforms with verbatim source citations."""
+    allowed_ids: set[str] | None = None
+    if project_id:
+        from scia_api.routers.projects import get_project_store
+
+        allowed_ids = get_project_store(runtime).list_conversation_ids(session.workspace_id, project_id)
+    return archive_bridge.correlate_concept_across_archive(
+        runtime,
+        session.workspace_id,
+        topic,
+        allowed_ids=allowed_ids,
+        max_threads=max_threads,
     )
 
 

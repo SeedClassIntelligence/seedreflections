@@ -221,12 +221,15 @@ a{color:var(--accent);text-decoration:none}
   transition: all 0.25s ease;
 }
 .cockpit-chat.agent-workspace-mounted {
+  display: flex !important;
+  flex-direction: column !important;
   padding: 0;
   background: transparent;
   border-color: var(--border);
   height: calc(100vh - 188px);
   min-height: 500px;
   max-height: 760px;
+  overflow: hidden;
 }
 .cockpit-chat.agent-workspace-mounted > .cockpit-panel-head,
 .cockpit-chat.agent-workspace-mounted > .chat-wrap {
@@ -2281,6 +2284,8 @@ body {
     color: var(--pg-text) !important;
   }
   .cockpit-chat.agent-workspace-mounted {
+    display: flex !important;
+    flex-direction: column !important;
     width: 100% !important;
     height: 100% !important;
     min-height: 0 !important;
@@ -2288,7 +2293,7 @@ body {
     border: 1px solid var(--pg-border) !important;
     border-radius: 14px !important;
     background: var(--pg-bg) !important;
-    overflow: hidden;
+    overflow: hidden !important;
   }
 }
 @media (max-width: 720px) {
@@ -2453,6 +2458,7 @@ body {
       <div class="journey-step"><strong>3</strong> Choose what matters</div>
       <div class="journey-step"><strong>4</strong> Continue the work</div>
     </div>
+    <div id="workspace-storage-meter" style="margin:12px 0 14px;padding:12px 14px;border:1px solid var(--border);border-radius:10px;background:var(--bg-elevated);display:none" aria-live="polite"></div>
     <div class="source-methods" role="group" aria-label="Add source method">
       <button class="source-method active" data-source-method="upload" onclick="showSourceMethod('upload')">Upload export</button>
       <button class="source-method" data-source-method="paste" onclick="showSourceMethod('paste')">Paste conversation</button>
@@ -2627,6 +2633,7 @@ body {
         <input type="text" id="archive-map-search" placeholder="Search across every imported message..." onkeydown="if(event.key==='Enter'){searchArchiveMap()}" aria-label="Search imported messages">
       </div>
       <button class="btn btn-ghost" onclick="searchArchiveMap()">Search archive</button>
+      <button class="btn btn-ghost" id="correlate-topic-btn" onclick="correlateArchiveTopic()" title="Trace how the searched concept evolved chronologically across ChatGPT, Claude, Codex, and Gemini with verbatim citations">✦ Correlate topic</button>
       <select id="archive-map-platform" onchange="archiveMapPage=1;loadArchiveThreads(archiveConversationQuery,false)" aria-label="Filter conversations by platform" style="background:var(--bg-elevated);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:7px 10px;font-size:12.5px">
         <option value="">All sources</option>
       </select>
@@ -2645,6 +2652,13 @@ body {
       <button class="btn btn-primary" onclick="switchDashTab('intake')">＋ Add history</button>
       <span id="archive-map-count" style="font-size:12px;color:var(--text-muted)"></span>
       <span id="archive-analysis-status" style="font-size:12px;color:var(--text-muted)"></span>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11.5px;color:var(--text-muted);margin:-4px 0 12px;padding:6px 10px;border-radius:8px;background:var(--bg-elevated);border:1px solid var(--border)">
+      <strong style="color:var(--text)">Archive stages:</strong>
+      <span>1. Imported (readable &amp; searchable)</span> ·
+      <span>2. Files Indexed (artifacts &amp; uploads linked)</span> ·
+      <span>3. AI-Mapped (architectural ideas extracted)</span> ·
+      <span>4. Accepted Memory (approved in Review)</span>
     </div>
     <div class="archive-map-layout">
       <div class="archive-card-grid" id="archive-map-grid"></div>
@@ -6831,8 +6845,18 @@ function renderArchiveMap() {
   var cardsHtml = pageItems.map(function(conv) {
     var active = activeWorkingThreadId === conv.id ? ' active' : '';
     var msgDepth = conv.depth != null ? conv.depth : (conv.message_count || 0);
+    var stageLabel = conv.ai_mapped
+      ? 'AI-Mapped'
+      : (conv.attachment_coverage && Number(conv.attachment_coverage.total || 0) > 0)
+        ? ('Files Indexed (' + Number(conv.attachment_coverage.total) + ')')
+        : (conv.analyzed || conv.scanned)
+          ? 'Scanned'
+          : 'Imported';
+    var stageStyle = conv.ai_mapped
+      ? 'background:rgba(16,185,129,0.16);color:#10b981;border:1px solid rgba(16,185,129,0.35)'
+      : 'background:var(--bg-elevated);color:var(--text-muted);border:1px solid var(--border)';
     return '<article class="archive-map-card' + active + '" onclick="openArchiveConversation(\'' + escHtml(conv.id) + '\')">' +
-      '<div class="archive-platform">' + escHtml(conv.platform || 'conversation') + '</div>' +
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px"><div class="archive-platform">' + escHtml(conv.platform || 'conversation') + '</div><span style="font-size:10px;padding:2px 7px;border-radius:999px;font-weight:600;' + stageStyle + '">' + escHtml(stageLabel) + '</span></div>' +
       '<h3>' + escHtml(conv.title) + '</h3>' +
       '<p>' + escHtml(conv.snippet || conv.preview || 'Open this conversation to inspect its original messages.') + '</p>' +
       '<div class="archive-card-meta"><span>' + Number(msgDepth).toLocaleString() + ' messages</span><span>' + escHtml(String(conv.created_at || 'Imported').slice(0,10)) + '</span></div>' +
@@ -6859,6 +6883,60 @@ function searchArchiveMap() {
   archiveMapPage = 1;
   var input = document.getElementById('archive-map-search');
   loadArchiveThreads(input ? input.value.trim() : '');
+}
+
+async function correlateArchiveTopic() {
+  var input = document.getElementById('archive-map-search');
+  var topic = (input && input.value ? input.value.trim() : '') || (archiveConversationQuery || '').trim();
+  if (!topic) {
+    topic = (window.prompt('Enter a concept, product, or architecture name to trace across all platforms (e.g. SION, Bionetiks, LegalTrigger):') || '').trim();
+    if (!topic) return;
+    if (input) input.value = topic;
+  }
+  var panel = document.getElementById('archive-map-detail');
+  if (panel) panel.innerHTML = '<div class="archive-detail-empty">Tracing “' + escHtml(topic) + '” chronologically across all platforms…</div>';
+  try {
+    var resp = await fetch('/api/v2/archive/correlate?topic=' + encodeURIComponent(topic) + '&max_threads=20', {
+      headers: productAuthHeaders ? productAuthHeaders() : {},
+      credentials: 'same-origin'
+    });
+    var data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || data.error || 'Correlation failed');
+    var plats = data.platforms_represented || {};
+    var platBadges = Object.keys(plats).map(function(p) {
+      return '<span style="font-size:11px;padding:3px 8px;border-radius:999px;background:var(--bg-elevated);border:1px solid var(--border);color:var(--text)">' + escHtml(p) + ': <strong>' + Number(plats[p]).toLocaleString() + '</strong></span>';
+    }).join(' ');
+    var coConcepts = (data.co_occurring_concepts || []).map(function(c) {
+      return '<button type="button" class="btn btn-ghost btn-sm" style="font-size:11px;padding:2px 8px" onclick="document.getElementById(\'archive-map-search\').value=\'' + escHtml(c.concept) + '\';correlateArchiveTopic()">' + escHtml(c.concept) + ' (' + c.shared_threads + ')</button>';
+    }).join(' ');
+    var entries = data.evolution_timeline || [];
+    var rowsHtml = entries.length ? entries.map(function(e) {
+      var passages = (e.verbatim_passages || []).map(function(p) {
+        var jumpArg = p.message_id ? ('\'' + escHtml(p.message_id) + '\'') : 'null';
+        return '<div style="margin-top:6px;padding:8px 10px;border-left:2px solid var(--green);background:var(--bg-elevated);border-radius:0 6px 6px 0;font-size:12px;line-height:1.45">'
+          + '<div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--text-muted);margin-bottom:4px"><span>' + escHtml(p.role) + ' · msg #' + (Number(p.message_ordinal) + 1) + '</span>'
+          + '<button type="button" class="btn btn-ghost btn-sm" style="padding:1px 6px;font-size:11px" onclick="openArchiveConversation(\'' + escHtml(e.conversation_id) + '\', ' + jumpArg + ', ' + Math.max(0, Number(p.message_ordinal) - 2) + ')">Jump to source →</button></div>'
+          + '<div style="color:var(--text)">“' + escHtml(p.verbatim_excerpt || '') + '”</div></div>';
+      }).join('');
+      return '<div style="padding:12px 14px;border:1px solid var(--border);border-radius:10px;margin-bottom:10px;background:var(--bg-card)">'
+        + '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">'
+        + '<strong style="font-size:13.5px;color:var(--text)">' + escHtml(e.title) + '</strong>'
+        + '<span style="font-size:11px;color:var(--text-muted)">' + escHtml(e.platform) + ' · ' + escHtml(e.date || 'undated') + ' · ' + Number(e.message_count || 0) + ' msgs</span></div>'
+        + (passages || '<div style="font-size:12px;color:var(--text-muted);margin-top:4px">Matched in conversation metadata/title. <button type="button" class="btn btn-ghost btn-sm" onclick="openArchiveConversation(\'' + escHtml(e.conversation_id) + '\')">Open thread →</button></div>')
+        + '</div>';
+    }).join('') : '<div class="archive-detail-empty">No conversations matched “' + escHtml(topic) + '”.</div>';
+    if (panel) {
+      panel.innerHTML = '<div class="archive-detail-head">'
+        + '<div class="archive-platform">Cross-Platform Concept Evolution · Verbatim Grounded</div>'
+        + '<h2 style="font-size:18px;margin:6px 0 4px">“' + escHtml(data.topic) + '” — ' + Number(data.total_matching_threads || 0).toLocaleString() + ' matching threads</h2>'
+        + '<div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">Timeline: ' + escHtml((data.timeline && data.timeline.first_seen) || '—') + ' → ' + escHtml((data.timeline && data.timeline.latest_seen) || '—') + (data.cross_platform_bridge ? ' · Cross-platform bridge detected' : '') + '</div>'
+        + '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">' + platBadges + '</div>'
+        + (coConcepts ? '<div style="font-size:11.5px;color:var(--text-muted);margin-top:6px"><strong>Co-occurring concepts:</strong> <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">' + coConcepts + '</div></div>' : '')
+        + '</div><div class="archive-detail-body">' + rowsHtml + '</div>';
+    }
+  } catch (err) {
+    if (panel) panel.innerHTML = '<div class="archive-detail-empty" style="color:var(--red)">' + escHtml(err.message || 'Could not correlate concept.') + '</div>';
+  }
 }
 
 function _formatWpBytes(n) {
@@ -7108,10 +7186,15 @@ async function openArchiveConversation(conversationId, focusMessageId, msgOffset
       : (totalMsgs.toLocaleString() + ' source messages');
     var html = '<div class="archive-detail-head"><div class="archive-platform">' + escHtml(conv.platform || 'conversation') + '</div><h2 style="font-size:18px;line-height:1.3;margin:8px 0 5px">' + escHtml(conv.title) + '</h2><div style="font-size:12px;color:var(--text-muted)">' + escHtml(rangeLabel) + ' · provenance preserved</div></div>';
     html += _renderWorkPackageBar(conversationId, threadAttachments, threadCoverage);
-    if (detail.has_prev || detail.has_next) {
-      html += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--border);background:var(--bg-elevated)">'
+    if (detail.has_prev || detail.has_next || totalMsgs > 20) {
+      html += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 16px;border-bottom:1px solid var(--border);background:var(--bg-elevated)">'
         + '<button type="button" class="btn btn-ghost btn-sm" ' + (detail.has_prev ? ('onclick="openArchiveConversation(\'' + escHtml(conversationId) + '\', null, ' + Math.max(0, actualOff - pageLimit) + ')"') : 'disabled') + '>← Earlier messages</button>'
         + '<span style="font-size:12px;color:var(--text-muted)">' + escHtml(rangeLabel) + '</span>'
+        + '<form style="display:inline-flex;align-items:center;gap:4px" onsubmit="event.preventDefault();var v=Math.max(1,parseInt(this.msgnum.value,10)||1);openArchiveConversation(\'' + escHtml(conversationId) + '\',null,Math.max(0,v-1));">'
+        + '<label style="font-size:11px;color:var(--text-muted)">Jump #</label>'
+        + '<input name="msgnum" type="number" min="1" max="' + Math.max(1, totalMsgs) + '" placeholder="' + (actualOff + 1) + '" style="width:62px;padding:3px 6px;font-size:11.5px;border-radius:6px;border:1px solid var(--border);background:var(--bg-card);color:var(--text)">'
+        + '<button type="submit" class="btn btn-ghost btn-sm" style="padding:3px 8px;font-size:11.5px">Go</button>'
+        + '</form>'
         + '<button type="button" class="btn btn-ghost btn-sm" ' + (detail.has_next ? ('onclick="openArchiveConversation(\'' + escHtml(conversationId) + '\', null, ' + (actualOff + messages.length) + ')"') : 'disabled') + '>Next messages →</button>'
         + '</div>';
     }
@@ -9449,10 +9532,60 @@ function switchDashTab(tabId) {
     setTimeout(function(){ renderLineageGraphSVG(); }, 50);
   }
   if (tabId === 'projects') loadProjectsSpace();
+  if (tabId === 'intake') loadWorkspaceStorageQuota();
   if (tabId === 'map') renderArchiveMap();
   if (tabId === 'review') loadCandidateQueue();
   if (tabId === 'artifacts') loadArtifacts();
   if (tabId === 'tools') loadWorkspaceTools();
+}
+
+async function loadWorkspaceStorageQuota() {
+  var el = document.getElementById('workspace-storage-meter');
+  if (!el) return;
+  function _fmtBytes(b) {
+    var n = Number(b || 0);
+    if (n >= 1024 * 1024 * 1024) return (n / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+    if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
+    if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+    return n + ' B';
+  }
+  try {
+    var r = await fetch('/api/v2/storage/quota', { headers: authHeaders() });
+    if (!r.ok) { el.style.display = 'none'; return; }
+    var d = await r.json();
+    el.style.display = 'block';
+    if (d.mode === 'local' || !d.limit_bytes) {
+      el.innerHTML =
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">' +
+          '<div style="font-size:12.5px"><strong>' + esc(d.plan_label || 'Local Desktop') + '</strong> · <span style="color:var(--text-muted)">Attachments stored locally: ' + _fmtBytes(d.attachment_blob_bytes) + '</span></div>' +
+          '<span class="seed-badge" style="background:var(--green-glow);color:var(--green)">No hosted cap</span>' +
+        '</div>';
+      return;
+    }
+    var pct = Math.max(0, Math.min(100, Number(d.percent_used || 0)));
+    var barColor = d.status === 'full' || d.status === 'critical' ? 'var(--red)' : (d.status === 'warning' ? 'var(--amber, #d29922)' : 'var(--green)');
+    var tierChips = (d.available_tiers || []).map(function(t) {
+      var active = t.id === d.plan_tier;
+      var price = t.monthly_usd === 0 ? 'Included' : ('$' + t.monthly_usd + '/mo');
+      return '<span style="display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:999px;font-size:11px;border:1px solid ' + (active ? 'var(--green)' : 'var(--border)') + ';background:' + (active ? 'var(--green-glow)' : 'transparent') + ';color:' + (active ? 'var(--green)' : 'var(--text-muted)') + '">' +
+        esc(t.label) + ' · ' + esc(price) + (active ? ' (Active)' : '') +
+      '</span>';
+    }).join('');
+    el.innerHTML =
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">' +
+        '<div style="font-size:12.5px"><strong>Hosted Storage · ' + esc(d.plan_label) + '</strong> <span style="color:var(--text-muted)">(' + _fmtBytes(d.used_bytes) + ' of ' + _fmtBytes(d.limit_bytes) + ' · ' + pct.toFixed(1) + '%)</span></div>' +
+        '<div style="font-size:11.5px;color:var(--text-muted)">Sources: ' + _fmtBytes(d.source_bytes) + ' · Attachments: ' + _fmtBytes(d.attachment_blob_bytes) + ' · Remaining: ' + _fmtBytes(d.remaining_bytes) + '</div>' +
+      '</div>' +
+      '<div style="height:6px;border-radius:999px;background:var(--border);overflow:hidden;margin-bottom:8px">' +
+        '<div style="height:100%;width:' + Math.max(pct, d.used_bytes > 0 ? 1 : 0) + '%;background:' + barColor + ';transition:width .25s ease"></div>' +
+      '</div>' +
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap">' + tierChips + '</div>' +
+        '<span style="font-size:11px;color:var(--text-muted)">Enforced fail-closed across uploads, ZIPs, and SeedBridge.</span>' +
+      '</div>';
+  } catch (e) {
+    el.style.display = 'none';
+  }
 }
 
 window.runPromptInWorkspace = function(promptText) {
@@ -9930,13 +10063,13 @@ async function mountAgentWorkspaceIfAvailable() {
       var link = document.createElement('link');
       link.id = 'seed-agent-workspace-css';
       link.rel = 'stylesheet';
-      link.href = '/assets/agent-workspace.css?v=20261212-04';
+      link.href = '/assets/agent-workspace.css?v=20261213-01';
       document.head.appendChild(link);
     }
     await new Promise(function(resolve, reject) {
       if (window.SeedAgentWorkspace) { resolve(); return; }
       var script = document.createElement('script');
-      script.src = '/assets/agent-workspace.js?v=20261212-04';
+      script.src = '/assets/agent-workspace.js?v=20261213-01';
       script.onload = resolve;
       script.onerror = reject;
       document.body.appendChild(script);

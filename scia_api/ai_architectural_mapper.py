@@ -365,6 +365,130 @@ def build_architectural_transcript(
     }
 
 
+def build_architectural_transcript_windows(
+    title: str,
+    platform: str,
+    messages: list[dict[str, Any]],
+    *,
+    window_chars: int = 18000,
+    max_windows: int = 4,
+) -> tuple[list[tuple[str, dict[str, Any]]], dict[str, Any]]:
+    """Split long conversations into sequential non-overlapping windows so full threads can be analyzed."""
+    header_base = f"CONVERSATION TITLE: {title or 'Untitled'}\nSOURCE PLATFORM: {platform or 'archive'}\nTOTAL MESSAGES: {len(messages)}\n"
+    total_messages = len(messages)
+    if not messages:
+        empty_cov = {
+            "messages_total": 0,
+            "messages_included": 0,
+            "windows_analyzed": 0,
+            "windows_needed": 0,
+            "sampled": False,
+            "full_thread_covered": True,
+            "coverage_pct": 100.0,
+            "chars_included": 0,
+        }
+        return [], empty_cov
+
+    rendered: list[tuple[int, str, bool]] = []
+    for msg in messages:
+        ordinal = int(msg.get("ordinal") if msg.get("ordinal") is not None else len(rendered))
+        role = str(msg.get("role") or "user").upper()
+        body = str(msg.get("content") or "").strip()
+        if not body:
+            continue
+        trimmed = False
+        if len(body) > 3200:
+            body = body[:2200].rstrip() + "\n[...middle trimmed...]\n" + body[-800:].lstrip()
+            trimmed = True
+        rendered.append((ordinal, f"[MSG {ordinal} · {role}]\n{body}\n", trimmed))
+
+    if not rendered:
+        empty_cov = {
+            "messages_total": total_messages,
+            "messages_included": 0,
+            "windows_analyzed": 0,
+            "windows_needed": 0,
+            "sampled": False,
+            "full_thread_covered": True,
+            "coverage_pct": 100.0,
+            "chars_included": 0,
+        }
+        return [], empty_cov
+
+    # Pack rendered messages into sequential windows up to window_chars each
+    all_windows: list[list[tuple[int, str, bool]]] = []
+    current: list[tuple[int, str, bool]] = []
+    cur_chars = len(header_base) + 48
+    for item in rendered:
+        chunk_len = len(item[1]) + 1
+        if current and (cur_chars + chunk_len > window_chars):
+            all_windows.append(current)
+            current = [item]
+            cur_chars = len(header_base) + 48 + chunk_len
+        else:
+            current.append(item)
+            cur_chars += chunk_len
+    if current:
+        all_windows.append(current)
+
+    windows_needed = len(all_windows)
+    capped_limit = max(1, int(max_windows or 1))
+    if windows_needed <= capped_limit:
+        selected_windows = all_windows
+    else:
+        # Evenly cover start, middle, and end windows when thread exceeds max_windows
+        indices = sorted({
+            0,
+            windows_needed - 1,
+            *[
+                min(windows_needed - 1, int(round(i * (windows_needed - 1) / float(max(1, capped_limit - 1)))))
+                for i in range(capped_limit)
+            ],
+        })[:capped_limit]
+        selected_windows = [all_windows[i] for i in indices]
+
+    out_windows: list[tuple[str, dict[str, Any]]] = []
+    total_msgs_included = 0
+    total_chars_included = 0
+    any_trimmed = False
+    for w_idx, w_items in enumerate(selected_windows, 1):
+        ord_start = w_items[0][0]
+        ord_end = w_items[-1][0]
+        w_header = f"{header_base}WINDOW: {w_idx} of {len(selected_windows)} (messages {ord_start}–{ord_end})\n\n"
+        w_text = w_header + "\n".join(x[1] for x in w_items)
+        w_trimmed = any(x[2] for x in w_items)
+        any_trimmed = any_trimmed or w_trimmed
+        total_msgs_included += len(w_items)
+        total_chars_included += len(w_text)
+        out_windows.append(
+            (
+                w_text,
+                {
+                    "window_index": w_idx,
+                    "windows_total": len(selected_windows),
+                    "messages_total": total_messages,
+                    "messages_included": len(w_items),
+                    "sampled": bool(windows_needed > capped_limit or w_trimmed),
+                    "chars_included": len(w_text),
+                },
+            )
+        )
+
+    full_covered = (windows_needed <= capped_limit) and not any_trimmed and (total_msgs_included >= len(rendered))
+    coverage_pct = round(min(100.0, (total_msgs_included / float(max(1, len(rendered)))) * 100.0), 1)
+    overall_cov = {
+        "messages_total": total_messages,
+        "messages_included": total_msgs_included,
+        "windows_analyzed": len(out_windows),
+        "windows_needed": windows_needed,
+        "sampled": not full_covered,
+        "full_thread_covered": full_covered,
+        "coverage_pct": coverage_pct,
+        "chars_included": total_chars_included,
+    }
+    return out_windows, overall_cov
+
+
 def _extract_json_object(raw_text: str) -> dict[str, Any]:
     text = str(raw_text or "").strip()
     if not text:
@@ -567,8 +691,10 @@ def extract_architectural_findings(
     runtime: AppRuntime,
     conversation_detail: dict[str, Any],
     route: ModelRoute,
+    *,
+    max_windows: int = 4,
 ) -> dict[str, Any]:
-    """Run one spend-governed AI architectural analysis call on a single conversation."""
+    """Run spend-governed multi-window AI architectural analysis on a single conversation."""
     conv = conversation_detail.get("conversation") or {}
     messages = list(conversation_detail.get("messages") or [])
     if not messages:
@@ -579,45 +705,67 @@ def extract_architectural_findings(
             "prompt_tokens": 0,
             "completion_tokens": 0,
             "rejected_unverified": 0,
-            "coverage": {"messages_total": 0, "messages_included": 0, "sampled": False, "chars_included": 0},
+            "coverage": {
+                "messages_total": 0,
+                "messages_included": 0,
+                "windows_analyzed": 0,
+                "windows_needed": 0,
+                "sampled": False,
+                "full_thread_covered": True,
+                "coverage_pct": 100.0,
+                "chars_included": 0,
+            },
         }
 
-    transcript, coverage = build_architectural_transcript(
+    windows, coverage = build_architectural_transcript_windows(
         str(conv.get("title") or "Untitled"),
         str(conv.get("platform") or "archive"),
         messages,
+        max_windows=max_windows,
     )
-    llm_messages = [
-        {"role": "system", "content": _SYSTEM_PROMPT},
-        {
-            "role": "user",
-            "content": (
-                "Analyze this archived conversation and extract ONLY genuine architectural ideas, "
-                "system decisions, design concepts, or open architectural questions as strict JSON.\n\n"
-                + transcript
-            ),
-        },
-    ]
 
-    chunks: list[str] = []
     served_model = route.model
     cost_usd = 0.0
     prompt_tokens = 0
     completion_tokens = 0
+    all_verified: list[dict[str, Any]] = []
+    seen_titles: set[str] = set()
+    rejected_unverified = 0
 
-    for event in runtime.gateway.stream_chat(route, llm_messages, tools=None, caller="ai_architectural_map"):
-        if event.kind == "delta" and event.text:
-            chunks.append(event.text)
-        elif event.kind == "done":
-            served_model = event.model or served_model
-            cost_usd = float(event.cost_usd or 0.0)
-            prompt_tokens = int(event.prompt_tokens or 0)
-            completion_tokens = int(event.completion_tokens or 0)
+    for w_text, _w_cov in windows:
+        llm_messages = [
+            {"role": "system", "content": _SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": (
+                    "Analyze this archived conversation window and extract ONLY genuine architectural ideas, "
+                    "system decisions, design concepts, or open architectural questions as strict JSON.\n\n"
+                    + w_text
+                ),
+            },
+        ]
+        chunks: list[str] = []
+        for event in runtime.gateway.stream_chat(route, llm_messages, tools=None, caller="ai_architectural_map"):
+            if event.kind == "delta" and event.text:
+                chunks.append(event.text)
+            elif event.kind == "done":
+                served_model = event.model or served_model
+                cost_usd = round(cost_usd + float(event.cost_usd or 0.0), 6)
+                prompt_tokens += int(event.prompt_tokens or 0)
+                completion_tokens += int(event.completion_tokens or 0)
 
-    parsed = _extract_json_object("".join(chunks))
-    verified, rejected_unverified = _verify_and_ground_findings(
-        parsed.get("findings"), messages, served_model, coverage=coverage
-    )
+        parsed = _extract_json_object("".join(chunks))
+        w_verified, w_rejected = _verify_and_ground_findings(
+            parsed.get("findings"), messages, served_model, coverage=coverage
+        )
+        rejected_unverified += w_rejected
+        for item in w_verified:
+            tkey = str(item.get("title") or "").strip().lower()
+            if tkey and tkey not in seen_titles:
+                seen_titles.add(tkey)
+                all_verified.append(item)
+
+    verified = all_verified[:16]
     return {
         "findings": verified,
         "model": served_model,

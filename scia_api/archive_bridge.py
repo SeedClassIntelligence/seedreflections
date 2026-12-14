@@ -134,6 +134,92 @@ def _normalize_legacy_conversation(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _iter_all_conversations(
+    runtime: AppRuntime,
+    workspace_id: str,
+    *,
+    query: str = "",
+    platform: str = "",
+    allowed_ids: set[str] | None = None,
+    batch_size: int = 500,
+    max_rows: int = 25000,
+) -> list[dict[str, Any]]:
+    """Paginate across primary + bridged legacy stores with zero 2,000-row silent cap."""
+    plat_filter = str(platform or "").strip().lower()
+    filtering = allowed_ids is not None
+    if filtering and len(allowed_ids) == 0:
+        return []
+
+    by_id: dict[str, dict[str, Any]] = {}
+    ordered: list[dict[str, Any]] = []
+
+    # 1. Paginate UnifiedArchiveRepository
+    off = 0
+    while len(ordered) < max_rows:
+        batch = runtime.repo.list_conversations(
+            workspace_id,
+            query=query,
+            limit=batch_size,
+            offset=off,
+            sort="newest",
+            platform=plat_filter,
+        )
+        if not batch:
+            break
+        for item in batch:
+            cid = item.get("conversation_id") or item.get("id")
+            if not cid or cid in by_id:
+                continue
+            if filtering and cid not in allowed_ids:
+                continue
+            norm = dict(item)
+            norm.setdefault("id", cid)
+            norm.setdefault("conversation_id", cid)
+            norm.setdefault("platform", norm.get("source_provider") or "archive")
+            norm["source_platform"] = normalize_source_platform(norm.get("platform") or norm.get("source_provider"))
+            norm["original_model"] = extract_original_model(norm)
+            by_id[cid] = norm
+            ordered.append(norm)
+        if len(batch) < batch_size:
+            break
+        off += len(batch)
+
+    if not runtime.legacy_data_bridge:
+        return ordered
+
+    # 2. Paginate bridged legacy archive store
+    off = 0
+    while len(ordered) < max_rows:
+        try:
+            if workspace_id == "local":
+                legacy_batch = archive_store.list_conversations(
+                    query, limit=batch_size, offset=off, platform=plat_filter
+                )
+            else:
+                legacy_batch = tenant_archive_store.list_conversations(
+                    workspace_id, query, limit=batch_size, offset=off, platform=plat_filter
+                )
+        except Exception:
+            break
+        if not legacy_batch:
+            break
+        for raw in legacy_batch:
+            cid = raw.get("conversation_id") or raw.get("id")
+            if not cid or cid in by_id:
+                continue
+            if filtering and cid not in allowed_ids:
+                continue
+            norm = _normalize_legacy_conversation(raw)
+            norm.pop("messages", None)
+            by_id[cid] = norm
+            ordered.append(norm)
+        if len(legacy_batch) < batch_size:
+            break
+        off += len(legacy_batch)
+
+    return ordered
+
+
 def list_conversations(
     runtime: AppRuntime,
     workspace_id: str,
@@ -156,8 +242,20 @@ def list_conversations(
         return [], 0
 
     filtering = allowed_ids is not None
-    need_full_scan = filtering or sort_key != "newest"
-    fetch_cap = 2000 if need_full_scan else min(2000, max(limit + offset, 50))
+    need_full_scan = filtering or sort_key != "newest" or (offset + limit) > 1500
+    if need_full_scan:
+        all_rows = _iter_all_conversations(
+            runtime,
+            workspace_id,
+            query=query,
+            platform=plat_filter,
+            allowed_ids=allowed_ids,
+        )
+        if sort_key != "newest":
+            all_rows = _sort_conversations(all_rows, sort_key)
+        return all_rows[offset : offset + limit], len(all_rows)
+
+    fetch_cap = max(limit + offset, 50)
 
     primary = runtime.repo.list_conversations(
         workspace_id, query=query, limit=fetch_cap if need_full_scan else limit, offset=0 if need_full_scan else offset, sort=sort_key, platform=plat_filter
@@ -252,9 +350,10 @@ def archive_inventory(
     allowed_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     """Compute exact 100%-archive statistics, platform counts, detected project clusters, and exact term counts."""
-    all_convs, total = list_conversations(
-        runtime, workspace_id, query="", limit=2000, offset=0, sort="newest", allowed_ids=allowed_ids
+    all_convs = _iter_all_conversations(
+        runtime, workspace_id, query="", platform="", allowed_ids=allowed_ids
     )
+    total = len(all_convs)
     by_platform: Counter[str] = Counter()
     dates: list[str] = []
     # Extract recurring project/entity tokens from titles + snippets across the whole archive
@@ -354,6 +453,139 @@ def archive_inventory(
             if complete_scan
             else f"Total and platform counts reflect all {true_total:,} conversations; topic cluster detection sampled the most recent {scanned_count:,} conversations."
         ),
+    }
+
+
+def correlate_concept_across_archive(
+    runtime: AppRuntime,
+    workspace_id: str,
+    topic: str,
+    *,
+    allowed_ids: set[str] | None = None,
+    max_threads: int = 20,
+    max_passages_per_thread: int = 2,
+) -> dict[str, Any]:
+    """Trace how a concept, product, or architecture evolved across platforms with verbatim source citations."""
+    clean_topic = re.sub(r"\s+", " ", str(topic or "").strip())
+    if not clean_topic:
+        return {"topic": "", "total_matching_threads": 0, "threads_analyzed": 0, "evolution_timeline": []}
+
+    bounded_threads = max(1, min(int(max_threads or 20), 40))
+    matches = _iter_all_conversations(
+        runtime,
+        workspace_id,
+        query=clean_topic,
+        allowed_ids=allowed_ids,
+        max_rows=5000,
+    )
+    # Sort chronologically so the caller sees how the idea evolved from earliest to latest
+    matches.sort(key=lambda c: str(c.get("created_at") or c.get("updated_at") or "9999"))
+    total_matching = len(matches)
+
+    # Spread selection across earliest, middle, and latest if there are more matches than bounded_threads
+    if len(matches) > bounded_threads:
+        step = len(matches) / float(bounded_threads)
+        chosen = [matches[min(len(matches) - 1, int(i * step))] for i in range(bounded_threads)]
+    else:
+        chosen = matches
+
+    topic_low = clean_topic.lower()
+    topic_tokens = [
+        tok for tok in re.findall(r"[a-z0-9_-]{3,}", topic_low)
+        if tok not in _INVENTORY_STOPWORDS
+    ]
+    word_re = re.compile(r"\b[A-Za-z][A-Za-z0-9_-]{2,28}\b")
+    platform_counts: Counter[str] = Counter()
+    co_concepts: Counter[str] = Counter()
+    co_labels: dict[str, str] = {}
+    timeline_entries: list[dict[str, Any]] = []
+
+    for conv in matches:
+        plat = str(conv.get("platform") or conv.get("source_provider") or "archive").strip().lower()
+        platform_counts[plat] += 1
+
+    for conv in chosen:
+        cid = str(conv.get("conversation_id") or conv.get("id") or "")
+        if not cid:
+            continue
+        detail = get_conversation(runtime, workspace_id, cid)
+        msgs = list((detail or {}).get("messages") or [])
+        title = str(conv.get("title") or "Untitled")
+        plat = str(conv.get("platform") or conv.get("source_provider") or "archive").strip().lower()
+        date_str = str(conv.get("created_at") or conv.get("updated_at") or "")[:10]
+
+        # Extract co-occurring architectural/project concepts from title + matching messages
+        seen_concepts: set[str] = set()
+        for tok in word_re.findall(title):
+            low = tok.lower()
+            if low in _INVENTORY_STOPWORDS or low == topic_low or low in topic_tokens or low.isdigit():
+                continue
+            if (tok.isupper() and len(tok) >= 3) or any(ch.isupper() for ch in tok[1:]) or tok[0].isupper():
+                if low not in seen_concepts:
+                    seen_concepts.add(low)
+                    co_concepts[low] += 1
+                    co_labels.setdefault(low, tok)
+
+        passages: list[dict[str, Any]] = []
+        for idx, msg in enumerate(msgs):
+            content = str(msg.get("content") or "").strip()
+            if not content:
+                continue
+            low_content = content.lower()
+            hit_pos = low_content.find(topic_low)
+            if hit_pos < 0 and len(topic_tokens) >= 2:
+                if all(tok in low_content for tok in topic_tokens[:3]):
+                    hit_pos = low_content.find(topic_tokens[0])
+            if hit_pos < 0:
+                continue
+            start_i = max(0, hit_pos - 120)
+            end_i = min(len(content), hit_pos + len(clean_topic) + 260)
+            excerpt = content[start_i:end_i].strip()
+            passages.append({
+                "message_ordinal": int(msg.get("ordinal") if msg.get("ordinal") is not None else idx),
+                "message_id": str(msg.get("id") or ""),
+                "role": str(msg.get("role") or "user"),
+                "verbatim_excerpt": excerpt,
+            })
+            for tok in word_re.findall(excerpt):
+                low = tok.lower()
+                if low in _INVENTORY_STOPWORDS or low == topic_low or low in topic_tokens or low.isdigit():
+                    continue
+                if (tok.isupper() and len(tok) >= 3) or any(ch.isupper() for ch in tok[1:]):
+                    if low not in seen_concepts:
+                        seen_concepts.add(low)
+                        co_concepts[low] += 1
+                        co_labels.setdefault(low, tok)
+            if len(passages) >= max_passages_per_thread:
+                break
+
+        timeline_entries.append({
+            "conversation_id": cid,
+            "title": title,
+            "platform": plat,
+            "date": date_str,
+            "message_count": len(msgs),
+            "verbatim_passages": passages,
+        })
+
+    dates = [e["date"] for e in timeline_entries if e["date"] and e["date"] != "—"]
+    return {
+        "topic": clean_topic,
+        "total_matching_threads": total_matching,
+        "threads_analyzed": len(timeline_entries),
+        "platforms_represented": dict(platform_counts.most_common()),
+        "cross_platform_bridge": len(platform_counts) >= 2,
+        "timeline": {
+            "first_seen": min(dates) if dates else "",
+            "latest_seen": max(dates) if dates else "",
+        },
+        "co_occurring_concepts": [
+            {"concept": co_labels[low], "shared_threads": cnt}
+            for low, cnt in co_concepts.most_common(12)
+            if cnt >= 2
+        ],
+        "evolution_timeline": timeline_entries,
+        "grounding_guarantee": "Every excerpt is extracted verbatim from stored source messages with exact message_ordinal.",
     }
 
 

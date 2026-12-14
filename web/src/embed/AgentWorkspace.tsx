@@ -708,6 +708,7 @@ export const AgentWorkspace: React.FC<{
   const [assigningConv, setAssigningConv] = useState<AttachedConversation | null>(null);
   const [attachedConvs, setAttachedConvs] = useState<AttachedConversation[]>([]);
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
+  const [attachedOnlyScope, setAttachedOnlyScope] = useState<boolean>(true);
   const [uploadingFile, setUploadingFile] = useState(false);
   const [draggingOver, setDraggingOver] = useState(false);
 
@@ -2746,6 +2747,12 @@ export const AgentWorkspace: React.FC<{
             project_id: activeProject?.project_id || null,
             seed_id: focusSeed?.seed_id || null,
             attached_conversation_ids: currentConvs.map((c) => c.conversation_id),
+            search_scope:
+              currentConvs.length > 0 || currentFiles.some((f) => Boolean(f.conversation_id))
+                ? attachedOnlyScope
+                  ? "attached_only"
+                  : "whole_archive"
+                : "auto",
             skill_ids: activeSkillIds,
             attached_files: currentFiles.map((f) => ({
               filename: f.filename,
@@ -2821,8 +2828,15 @@ export const AgentWorkspace: React.FC<{
           tool_mode: scope === "read_only" ? "read_only" : "draft_and_propose",
           runner_id: runnerId,
           workspace_path: workspacePath,
+          project_id: activeProject?.project_id || null,
           seed_id: focusSeed?.seed_id || null,
           attached_conversation_ids: currentConvs.map((c) => c.conversation_id),
+          search_scope:
+            currentConvs.length > 0 || currentFiles.some((f) => Boolean(f.conversation_id))
+              ? attachedOnlyScope
+                ? "attached_only"
+                : "whole_archive"
+              : "auto",
           skill_ids: activeSkillIds,
           attached_files: currentFiles.map((f) => ({
             filename: f.filename,
@@ -3472,6 +3486,27 @@ export const AgentWorkspace: React.FC<{
               </button>
             </span>
           ))}
+          {(attachedConvs.length > 0 || attachedFiles.some((f) => Boolean(f.conversation_id))) && (
+            <button
+              type="button"
+              className={`aw-attached-chip ${attachedOnlyScope ? "aw-scope-locked" : ""}`}
+              style={{
+                cursor: "pointer",
+                borderColor: attachedOnlyScope ? "var(--aw-green)" : "var(--aw-border-strong)",
+                background: attachedOnlyScope ? "var(--aw-green-dim)" : "var(--aw-surface)",
+                color: attachedOnlyScope ? "var(--aw-green)" : "var(--aw-text-secondary)",
+                fontWeight: 600,
+              }}
+              title={
+                attachedOnlyScope
+                  ? "Locked to attached thread(s) only to save cost and stay focused. Click to allow whole-archive search."
+                  : "Whole-archive search enabled alongside attached thread(s). Click to lock to attached thread(s) only."
+              }
+              onClick={() => setAttachedOnlyScope((prev) => !prev)}
+            >
+              {attachedOnlyScope ? "🔒 This thread only" : "🌐 Whole archive"}
+            </button>
+          )}
         </div>
       )}
 
