@@ -34,6 +34,29 @@ class BackupTests(unittest.TestCase):
             self.assertEqual((Path(restored) / "tenant_sources/ws1/doc.txt").read_text(), "source text")
             copy.close()
 
+    def test_db_only_snapshot_keeps_wal_databases_and_skips_heavy_blobs(self):
+        with tempfile.TemporaryDirectory() as data, tempfile.TemporaryDirectory() as restored:
+            db = sqlite3.connect(Path(data) / "archive.db")
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("CREATE TABLE t(v TEXT)")
+            db.execute("INSERT INTO t VALUES('wal-row')")
+            db.commit()
+            (Path(data) / "blobs").mkdir(parents=True)
+            (Path(data) / "blobs" / "huge.bin").write_bytes(b"X" * 4096)
+            out = io.BytesIO()
+            backup_snapshot.snapshot(data, out, db_only=True, compresslevel=1)
+            db.close()
+            with tarfile.open(fileobj=io.BytesIO(out.getvalue()), mode="r:gz") as tar:
+                names = tar.getnames()
+                tar.extractall(restored)
+            self.assertIn("archive.db", names)
+            self.assertNotIn("blobs/huge.bin", names)
+            copy = sqlite3.connect(Path(restored) / "archive.db")
+            self.assertEqual(copy.execute("SELECT COUNT(*) FROM t").fetchone()[0], 1)
+            copy.close()
+        update_sh = (ROOT / "deploy" / "update.sh").read_text(encoding="utf-8")
+        self.assertIn("--db-only", update_sh)
+
 
 class KitTests(unittest.TestCase):
     @needs_bash

@@ -8,8 +8,8 @@ BRANCH="${1:-$(git rev-parse --abbrev-ref HEAD)}"
 COMPOSE="docker compose -f docker-compose.prod.yml"
 PREVIOUS="$(git rev-parse HEAD)"
 
-echo "==> Backup before updating"
-"$APP/deploy/backup.sh"
+echo "==> Fast consistent DB backup before updating (full blob archive runs nightly)"
+"$APP/deploy/backup.sh" --db-only
 
 echo "==> Fetching $BRANCH"
 git fetch origin "$BRANCH"
