@@ -7198,6 +7198,24 @@ async function openArchiveConversation(conversationId, focusMessageId, msgOffset
         + '<button type="button" class="btn btn-ghost btn-sm" ' + (detail.has_next ? ('onclick="openArchiveConversation(\'' + escHtml(conversationId) + '\', null, ' + (actualOff + messages.length) + ')"') : 'disabled') + '>Next messages →</button>'
         + '</div>';
     }
+    html += '<details style="padding:8px 16px;border-bottom:1px solid var(--border);background:var(--bg-card)">'
+      + '<summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--green)">✦ Compile verbatim message range → Artifact or .md (zero AI cost)</summary>'
+      + '<form style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px" onsubmit="event.preventDefault();compileArchiveRange(\'' + escHtml(conversationId) + '\', this, false);">'
+      + '<label style="font-size:11.5px;color:var(--text-muted)">From #</label>'
+      + '<input name="from_num" type="number" min="1" max="' + Math.max(1, totalMsgs) + '" value="' + (actualOff + 1) + '" style="width:66px;padding:4px 6px;font-size:12px;border-radius:6px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text)">'
+      + '<label style="font-size:11.5px;color:var(--text-muted)">To #</label>'
+      + '<input name="to_num" type="number" min="1" max="' + Math.max(1, totalMsgs) + '" value="' + Math.max(1, totalMsgs) + '" style="width:66px;padding:4px 6px;font-size:12px;border-radius:6px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text)">'
+      + '<select name="role" style="padding:4px 8px;font-size:12px;border-radius:6px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text)">'
+      + '<option value="assistant" selected>AI replies only</option>'
+      + '<option value="all">All messages</option>'
+      + '<option value="user">Your prompts only</option>'
+      + '</select>'
+      + '<input name="title" type="text" placeholder="Optional document title (e.g. SeedFlow Phase 1)" style="flex:1 1 200px;min-width:160px;padding:4px 8px;font-size:12px;border-radius:6px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text)">'
+      + '<button type="submit" class="btn btn-primary btn-sm" style="padding:4px 10px;font-size:11.5px">Save as Artifact</button>'
+      + '<button type="button" class="btn btn-ghost btn-sm" style="padding:4px 10px;font-size:11.5px" onclick="compileArchiveRange(\'' + escHtml(conversationId) + '\', this.form, true)">Download .md</button>'
+      + '</form>'
+      + '<div class="compile-range-status" style="font-size:11.5px;color:var(--text-muted);margin-top:6px"></div>'
+      + '</details>';
     html += '<div class="archive-detail-body">';
     messages.forEach(function(message) {
       var ordTag = message.ordinal != null ? (' · #' + (Number(message.ordinal) + 1)) : '';
@@ -7237,6 +7255,58 @@ async function openArchiveConversation(conversationId, focusMessageId, msgOffset
     }
   } catch (error) {
     if (panel) panel.innerHTML = '<div class="archive-detail-empty">The source conversation could not be opened.</div>';
+  }
+}
+
+async function compileArchiveRange(conversationId, formEl, downloadOnly) {
+  if (!formEl) return;
+  var statusEl = formEl.parentElement && formEl.parentElement.querySelector('.compile-range-status');
+  var fromNum = Math.max(1, parseInt(formEl.from_num && formEl.from_num.value, 10) || 1);
+  var toNum = Math.max(fromNum, parseInt(formEl.to_num && formEl.to_num.value, 10) || fromNum);
+  var roleVal = (formEl.role && formEl.role.value) || 'assistant';
+  var titleVal = (formEl.title && formEl.title.value || '').trim();
+  if (statusEl) statusEl.textContent = downloadOnly ? 'Compiling verbatim Markdown download…' : 'Compiling verbatim artifact…';
+  try {
+    var resp = await productFetch('/api/v2/conversations/' + encodeURIComponent(conversationId) + '/compile-artifact', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: titleVal,
+        ordinal_start: fromNum - 1,
+        ordinal_end: toNum - 1,
+        role: roleVal,
+        download: !!downloadOnly
+      })
+    });
+    if (resp.status === 401) { clearStaleSessionAndRedirect(true); return; }
+    if (!resp.ok) {
+      var errMsg = 'Compile failed';
+      try { var errObj = await resp.json(); errMsg = errObj.detail || errObj.error || errMsg; } catch (e) {}
+      throw new Error(errMsg);
+    }
+    if (downloadOnly) {
+      var blob = await resp.blob();
+      var disp = resp.headers.get('content-disposition') || '';
+      var m = disp.match(/filename="([^"]+)"/i);
+      var fname = (m && m[1]) || 'verbatim-compilation.md';
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url; a.download = fname;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function(){ URL.revokeObjectURL(url); }, 1500);
+      if (statusEl) statusEl.textContent = '✓ Downloaded ' + fname + ' (100% verbatim · zero AI cost).';
+      showToast('Downloaded verbatim Markdown (' + fname + ')');
+      return;
+    }
+    var data = await resp.json();
+    if (statusEl) {
+      statusEl.innerHTML = '✓ Saved verbatim artifact <strong>' + escHtml(data.title || 'Compiled document') + '</strong> (' + Number(data.compiled_count || 0) + ' msgs · ' + Number(data.word_count || 0).toLocaleString() + ' words) · <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:11px" onclick="switchDashTab(\'artifacts\')">Open in Work artifacts →</button>';
+    }
+    showToast('Saved verbatim artifact (' + Number(data.compiled_count || 0) + ' messages)');
+  } catch (err) {
+    if (statusEl) statusEl.textContent = 'Error: ' + ((err && err.message) || 'Could not compile range.');
+    showToast((err && err.message) || 'Could not compile range', 'error');
   }
 }
 
@@ -10262,7 +10332,7 @@ function checkPendingClipperApproval() {
   };
 }
 </script>
-<script src="assets/prompt-engine.js?v=20261209-03"></script>
+<script src="assets/prompt-engine.js?v=20261214-04"></script>
 <script src="assets/a11y.js"></script>
 <script src="assets/dialogs.js"></script>
 </body>

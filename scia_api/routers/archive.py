@@ -756,6 +756,90 @@ def list_conversation_attachments(
     )
 
 
+class CompileMessagesBody(BaseModel):
+    title: str = Field(default="", max_length=240)
+    ordinal_start: int | None = Field(default=None, ge=0)
+    ordinal_end: int | None = Field(default=None, ge=0)
+    ordinals: list[int] | None = None
+    role: str = Field(default="assistant", pattern="^(assistant|user|all)$")
+    heading_filter: str = Field(default="", max_length=200)
+    include_role_headers: bool | None = None
+    kind: str = Field(default="report", pattern="^(report|plan|brief|note)$")
+    download: bool = Field(default=False)
+    project_id: str | None = Field(default=None, max_length=120)
+
+
+@router.post("/conversations/{conversation_id}/compile-artifact")
+def compile_conversation_artifact(
+    conversation_id: str,
+    body: CompileMessagesBody,
+    session: SessionContext = Depends(require_authenticated),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Deterministically compile a range of messages bit-for-bit verbatim into a Workspace Artifact or Markdown download."""
+    try:
+        compiled = archive_bridge.compile_conversation_messages_verbatim(
+            runtime,
+            session.workspace_id,
+            conversation_id,
+            title=body.title,
+            ordinals=body.ordinals,
+            ordinal_start=body.ordinal_start,
+            ordinal_end=body.ordinal_end,
+            role_filter=body.role,
+            heading_filter=body.heading_filter,
+            include_role_headers=body.include_role_headers,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+    if body.download:
+        safe_base = re.sub(r"[^a-zA-Z0-9._-]+", "-", compiled["title"]).strip("-")[:80] or "verbatim-compilation"
+        return Response(
+            content=compiled["content_md"].encode("utf-8"),
+            media_type="text/markdown; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe_base}.md"',
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    if not body.download and str(getattr(session, "role", "owner") or "owner").lower() == "viewer":
+        raise HTTPException(status_code=403, detail="Viewer role can download Markdown but cannot save new workspace artifacts.")
+
+    saved = runtime.repo.save_artifact(
+        session.workspace_id,
+        kind=body.kind,
+        title=compiled["title"],
+        content_md=compiled["content_md"],
+        created_by="user",
+        project_id=body.project_id,
+        evidence_manifest=[
+            {
+                "conversation_id": compiled["conversation_id"],
+                "title": compiled["source_title"],
+                "ordinals": compiled["ordinals"],
+            }
+        ],
+    )
+    norm = archive_bridge.normalize_artifact(saved)
+    archive_bridge.sync_artifact_to_legacy(runtime, session.workspace_id, norm)
+    return {
+        "saved": True,
+        "verbatim": True,
+        "artifact": norm,
+        "artifact_id": norm["artifact_id"],
+        "title": norm["title"],
+        "compiled_count": compiled["compiled_count"],
+        "ordinals": compiled["ordinals"],
+        "word_count": compiled["word_count"],
+        "char_count": compiled["char_count"],
+        "titles_preview": compiled["titles_preview"],
+    }
+
+
 @router.get("/conversations/{conversation_id}/attachments/{attachment_id}/download")
 def download_conversation_attachment(
     conversation_id: str,

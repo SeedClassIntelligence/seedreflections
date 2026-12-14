@@ -589,6 +589,140 @@ def correlate_concept_across_archive(
     }
 
 
+def compile_conversation_messages_verbatim(
+    runtime: AppRuntime,
+    workspace_id: str,
+    conversation_id: str,
+    *,
+    title: str = "",
+    ordinals: list[int] | None = None,
+    ordinal_start: int | None = None,
+    ordinal_end: int | None = None,
+    role_filter: str = "assistant",
+    heading_filter: str = "",
+    include_role_headers: bool | None = None,
+    max_messages: int = 200,
+) -> dict[str, Any]:
+    """Deterministically compile stored conversation messages bit-for-bit verbatim into Markdown.
+
+    Reads directly from SQLite so multi-volume specs or 43-methodology runs can be assembled into
+    a saved Workspace artifact or downloadable `.md` file in milliseconds with zero LLM output-token
+    cost, zero truncation, and zero paraphrasing.
+    """
+    found = get_conversation(runtime, workspace_id, str(conversation_id or "").strip())
+    if not found:
+        raise KeyError("Conversation not found in this workspace.")
+
+    conv_meta = found.get("conversation") if isinstance(found.get("conversation"), dict) else found
+    cid = str(conv_meta.get("id") or conv_meta.get("conversation_id") or conversation_id)
+    source_title = str(conv_meta.get("title") or "Untitled Conversation")
+    platform = str(conv_meta.get("platform") or conv_meta.get("source_platform") or "archive")
+    msgs = found.get("messages") or []
+    if not msgs:
+        raise ValueError("This conversation has no stored messages to compile.")
+
+    norm_role = str(role_filter or "assistant").strip().lower()
+    if norm_role not in {"assistant", "user", "all"}:
+        norm_role = "assistant"
+    h_filter = str(heading_filter or "").strip().lower()
+
+    explicit_set: set[int] | None = None
+    if ordinals:
+        explicit_set = {int(o) for o in ordinals if isinstance(o, (int, float)) or str(o).lstrip("-").isdigit()}
+    start_ord = int(ordinal_start) if ordinal_start is not None else None
+    end_ord = int(ordinal_end) if ordinal_end is not None else None
+    if start_ord is not None and end_ord is not None and end_ord < start_ord:
+        start_ord, end_ord = end_ord, start_ord
+
+    selected: list[tuple[int, str, str]] = []
+    for idx, m in enumerate(msgs):
+        ord_val = int(m.get("ordinal") if m.get("ordinal") is not None else idx)
+        if explicit_set is not None:
+            if ord_val not in explicit_set:
+                continue
+        else:
+            if start_ord is not None and ord_val < start_ord:
+                continue
+            if end_ord is not None and ord_val > end_ord:
+                continue
+        m_role = str(m.get("role") or "user").strip().lower()
+        is_assist = m_role in {"assistant", "model", "chatgpt", "claude", "gemini"}
+        if norm_role == "assistant" and not is_assist:
+            continue
+        if norm_role == "user" and is_assist:
+            continue
+        raw_content = str(m.get("content") or "")
+        if not raw_content.strip():
+            continue
+        if h_filter and h_filter not in raw_content.lower():
+            continue
+        selected.append((ord_val, "assistant" if is_assist else "user", raw_content))
+        if len(selected) >= max(1, min(int(max_messages or 200), 500)):
+            break
+
+    if not selected:
+        raise ValueError(
+            "No messages matched the requested ordinal range/role/filter in this conversation."
+        )
+
+    doc_title = str(title or "").strip()
+    if not doc_title:
+        first_ord, last_ord = selected[0][0], selected[-1][0]
+        doc_title = f"{source_title} — Verbatim Compilation (Ordinals {first_ord}–{last_ord})"
+
+    show_role_headers = (
+        bool(include_role_headers)
+        if include_role_headers is not None
+        else (norm_role == "all")
+    )
+
+    used_ordinals = [item[0] for item in selected]
+    titles_preview: list[str] = []
+    body_blocks: list[str] = []
+    total_words = 0
+
+    for ord_val, role_label, raw_content in selected:
+        total_words += len(raw_content.split())
+        first_line = ""
+        for ln in raw_content.splitlines():
+            s = ln.strip().lstrip("#").strip()
+            if s:
+                first_line = s[:120]
+                break
+        titles_preview.append(f"[{ord_val}] {first_line}" if first_line else f"[{ord_val}] ({role_label})")
+        if show_role_headers:
+            speaker = "You" if role_label == "user" else platform.title()
+            body_blocks.append(f"<!-- source_ordinal: {ord_val} -->\n### Message #{ord_val + 1} · {speaker}\n\n{raw_content}")
+        else:
+            body_blocks.append(f"<!-- source_ordinal: {ord_val} -->\n{raw_content}")
+
+    ord_span = f"{used_ordinals[0]}–{used_ordinals[-1]}" if len(used_ordinals) > 1 else str(used_ordinals[0])
+    header_lines = [
+        f"# {doc_title}",
+        "",
+        f"- **Source Conversation:** {source_title} ({platform})",
+        f"- **Messages Compiled:** {len(selected)} verbatim ({norm_role} · ordinals {ord_span})",
+        f"- **Total Words:** {total_words:,}",
+        "- **Provenance:** Assembled bit-for-bit verbatim directly from stored source messages (zero AI paraphrasing or compression).",
+        "",
+        "---",
+        "",
+    ]
+    content_md = "\n".join(header_lines) + "\n\n---\n\n".join(body_blocks) + "\n"
+    return {
+        "conversation_id": cid,
+        "source_title": source_title,
+        "platform": platform,
+        "title": doc_title,
+        "content_md": content_md,
+        "compiled_count": len(selected),
+        "ordinals": used_ordinals,
+        "word_count": total_words,
+        "char_count": len(content_md),
+        "titles_preview": titles_preview[:60],
+    }
+
+
 def clean_noisy_titles(runtime: AppRuntime, workspace_id: str) -> dict[str, int]:
     """Clean boilerplate/clipped conversation titles across primary and bridged legacy stores."""
     primary_stats = runtime.repo.clean_noisy_titles(workspace_id)

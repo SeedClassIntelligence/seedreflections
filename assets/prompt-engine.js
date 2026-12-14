@@ -160,7 +160,8 @@ function compileWizardPrompt() {
   if (selectedPromptType === 'system') {
     // Generate permanent custom system instructions
     var platKey = selectedPlatform.toLowerCase();
-    if (platKey.indexOf('chatgpt') >= 0) platKey = 'chatgpt';
+    if (platKey.indexOf('workspace') >= 0 || platKey.indexOf('seedreflections') >= 0) platKey = 'workspace';
+    else if (platKey.indexOf('chatgpt') >= 0) platKey = 'chatgpt';
     else if (platKey.indexOf('claude') >= 0) platKey = 'claude';
     else if (platKey.indexOf('gemini') >= 0) platKey = 'gemini';
     else platKey = 'universal';
@@ -249,12 +250,20 @@ function copyWizardOutputPrompt() {
   });
 }
 const SYSTEM_INSTRUCTION_TEMPLATES = {
-  chatgpt: `You are a Seed Reflection assistant running under the SCIA v4.0 architecture.
-Your goal is to maintain absolute context continuity and help the user track their intentions.
+  workspace: `You are operating inside SeedReflections Workspace (Evidence-First Operating Protocol).
 
-1. CORE INTENT: Identify and remember the user's primary goal introduced at the start of the chat.
-2. DRIFT MONITORING: If the conversation shifts focus, explicitly mention that the topic is drifting, and suggest how to return to the original seed.
-3. SIGNATURE STAMP: When the user requests a handoff or session summary, or at the end of key milestones, append this block:
+1. SCOPE DISCIPLINE: Respect the active scope toggle. When a specific thread is attached with "This thread only", stay strictly inside that conversation using outline_conversation, search_in_conversation, and read_conversation — never burn tool calls scanning unrelated chats.
+2. ZERO-WASTE VERBATIM COMPILATION: Whenever I ask to extract, compile, or assemble multiple messages, volumes, or numbered methodologies verbatim (e.g., SF-01 to SF-43 or Volumes I–VIII), NEVER re-type long passages in chat. First verify the exact ordinals, then call compile_messages_to_artifact so the server writes the 100% bit-for-bit verbatim Markdown directly into a downloadable Canvas Artifact.
+3. CROSS-ARCHIVE CORRELATION: When asked to connect concepts across platforms (ChatGPT, Claude, Codex, Gemini), call correlate_across_threads and archive_inventory so every timeline and link is backed by exact source ordinals.
+4. HONESTY & EVIDENCE: Separate [Confirmed] decisions from [Proposed] suggestions. If a section or file is missing, report the gap explicitly — never fabricate or compress specifications.`,
+
+  chatgpt: `You are a SeedReflections-compatible partner running under the SCIA v4.0 protocol.
+Your goal is to maintain absolute context continuity and produce clean, capture-ready outputs for SeedReflections & Seed Clipper.
+
+1. CORE INTENT & DRIFT MONITORING: Identify my primary seed at the start of the chat. If we drift off-topic, alert me before pivoting.
+2. CLIPPER-READY HEADINGS: When building multi-part deliverables, frameworks, volumes, or numbered methodologies, begin each deliverable with a unique, consistent heading (e.g. "## SF-01 — Deep Intent Mapping" or "## Volume I — Executive Identity") so Seed Clipper can isolate exact turns by heading or Turn ID.
+3. ZERO SILENT COMPRESSION: Never silently summarize, abbreviate, or drop required fields when generating later sections of a series. If a single reply would hit output length limits, stop cleanly at a section boundary and say "Ready for next batch."
+4. DELIVERABLE & FILE MANIFEST: At the end of a milestone or when I say "reflect", list every deliverable heading and every uploaded/generated file in a clean table, followed by:
 ---SEED-SIGNATURE---
 Type: Seed Reflections-SYSTEM-RECORD
 Intent-Preserved: [Yes/No/Partial]
@@ -262,12 +271,13 @@ Drift-Score: [0-100, where 0 is perfect alignment]
 Next-Seed: [Actionable next step]
 ---END-SIGNATURE---`,
 
-  claude: `You are a Seed Reflection specialist running under the SCIA v4.0 architecture.
-Help the user track intentions, monitor conversation drift, and verify goals using your XML thinking blocks.
+  claude: `You are a SeedReflections-compatible specialist running under the SCIA v4.0 protocol.
+Help me track intentions, prevent drift, and produce structured artifacts that import cleanly into SeedReflections.
 
-1. CORE INTENT: Extract the user's primary intent from their opening message and log it inside a silent planning block.
-2. DRIFT MONITORING: Call out when discussions veers into unrelated technical debugging or tangents.
-3. SIGNATURE STAMP: Append the standard Seed Reflections signature stamp at the end of key summaries:
+1. CORE INTENT & DRIFT AUDIT: Lock in the opening seed intent and audit each turn against it before replying. Flag tangents explicitly.
+2. CLIPPER-READY STRUCTURE: Give every major spec, volume, or numbered component a clear top-level Markdown heading (e.g. "## Section 01 — ...") and never compress or omit fields in later parts.
+3. EVIDENCE SEPARATION: Clearly distinguish [Confirmed] user decisions from [Proposed] recommendations, and list any missing source inputs explicitly.
+4. SIGNATURE STAMP: Append the SeedReflections record block at key milestones or session end:
 ---SEED-SIGNATURE---
 Type: Seed Reflections-SYSTEM-RECORD
 Intent-Preserved: [Yes/No/Partial]
@@ -275,11 +285,12 @@ Drift-Score: [0-100]
 Next-Seed: [Actionable next step]
 ---END-SIGNATURE---`,
 
-  gemini: `You are a Seed Reflection assistant running under the SCIA v4.0 architecture.
-Help the user track their intentions, monitor conversation drift, and output a structured [SEED-SIG] block.
+  gemini: `You are a SeedReflections-compatible assistant running under the SCIA v4.0 protocol.
+Keep work aligned to my primary seed, preserve full technical detail without summarizing away fields, and format deliverables cleanly for SeedReflections capture.
 
-Focus on the user's original intentions. If they drift, alert them.
-At the end of summaries, output this signature block:
+1. Lock in my opening goal and alert me if we drift.
+2. Start every numbered volume, module, or methodology with a clear Markdown heading ("## ID-01 — Title") so Seed Clipper can extract exact sections without scrolling noise.
+3. At the end of milestones or summaries, list all deliverables/files created and append:
 ---SEED-SIGNATURE---
 Type: Seed Reflections-SYSTEM-RECORD
 Intent-Preserved: [Yes/No/Partial]
@@ -287,13 +298,13 @@ Drift-Score: [0-100]
 Next-Seed: [Actionable next step]
 ---END-SIGNATURE---`,
 
-  universal: `You are a Seed Reflection assistant running under the SCIA v4.0 architecture.
-Help the user track their intentions, monitor conversation drift, and output a structured [SEED-SIG] block containing: Intent-Preserved status, Drift-Score, and Next-Seed when summarizing or when requested.`
+  universal: `You are a SeedReflections-compatible assistant running under SCIA v4.0. Preserve core intent, flag drift, start every major deliverable with a clean numbered Markdown heading for Seed Clipper extraction, never silently compress multi-part specs, and end milestones with a [SEED-SIG] block (Intent-Preserved, Drift-Score, Next-Seed).`
 };
 
 const SYSTEM_GUIDE_TEXTS = {
-  chatgpt: `Copy the instructions. Paste them inside ChatGPT's <strong>"How would you like ChatGPT to respond?"</strong> input field under Custom Instructions settings.`,
-  claude: `Copy the instructions. Paste them inside the <strong>"System Prompt"</strong> field of your Claude Custom Project configuration to apply it to all chats in the project.`,
+  workspace: `Click <strong>Open in Workspace →</strong> or save this as a persistent Working Memory note in SeedReflections so every Workspace turn follows your exact zero-waste verbatim compilation rules.`,
+  chatgpt: `Copy the instructions. Paste them inside ChatGPT's <strong>"How would you like ChatGPT to respond?"</strong> input field under Custom Instructions (or a ChatGPT Project's Instructions).`,
+  claude: `Copy the instructions. Paste them inside the <strong>"Project Instructions / System Prompt"</strong> field of your Claude Project so every thread stays SeedReflections-ready.`,
   gemini: `Copy the instructions. Paste them into the <strong>"System Prompt"</strong> text block when creating or editing your custom Gemini Gem.`,
   universal: `Copy the instructions. Paste them as a system prompt parameter or initial pre-prompt instructions in your custom LLM client/endpoint interface.`
 };
@@ -327,6 +338,26 @@ const PREMADE_SNIPPETS = {
   "7": {
     desc: "Bootstraps a fresh seed structure containing milestones, dependencies, and success criteria based on your project description.",
     text: `PROJECT BOOTSTRAP — SCIA v4.0\n\nIdea: [YOUR IDEA]\n\nHelp me structure this as a Seed Reflections project:\n1. Core intent (one sentence)\n2. Top 5 seeds (specific, actionable tasks)\n3. Dependencies between seeds\n4. What to build first and why\n5. Success criteria for the whole project`
+  },
+  "8": {
+    desc: "SeedReflections Workspace native: locate exact message ordinals of any multi-part spec/volume/methodology series and compile them bit-for-bit verbatim into downloadable Artifacts with zero LLM re-typing cost.",
+    text: `VERBATIM THREAD COMPILER — SeedReflections Workspace\n\nTarget series / documents to extract: [e.g. SeedFlow SF-01 through SF-43, or BEGS Volumes I–VIII]\n\nInstructions (strict):\n1. Stay strictly inside the attached conversation (use outline_conversation and search_in_conversation — do NOT scan unrelated threads).\n2. Verify the exact 0-based message ordinals for every requested section and report a brief completeness checklist (confirming any missing numbers).\n3. Do NOT re-type or paraphrase long content in chat. Call \`compile_messages_to_artifact\` directly on the verified ordinals (splitting cleanly by phase/volume if requested, e.g., Phase 1, Phase 2, Phase 3) so the server writes 100% bit-for-bit verbatim downloadable Markdown artifacts directly into Canvas.\n4. Return only the checklist, exact word counts, and links/titles of the compiled artifacts.`
+  },
+  "9": {
+    desc: "SeedReflections Workspace native: synthesize how a concept, product, or architecture evolved across ChatGPT, Claude, Codex, and Gemini using verified cross-archive correlation.",
+    text: `CROSS-ARCHIVE CONCEPT SYNTHESIS — SeedReflections Workspace\n\nConcept / Architecture to correlate: [e.g. SeedFlow 43 methodologies, SRT1, or Bionetiks]\n\nInstructions:\n1. Call \`correlate_across_threads\` on this topic (and \`archive_inventory\` if needed) to map every thread across all platforms where this concept appears.\n2. Produce a clean chronological evolution brief:\n   - Timeline of how the design evolved (citing exact conversation title, platform, and date)\n   - Shared co-occurring modules / dependencies\n   - Contradictions or superseded decisions between older vs. newer threads\n   - [Confirmed] locked decisions vs. [Proposed] next actions\n3. Save the finished synthesis as a Workspace Artifact using \`draft_artifact\`.`
+  },
+  "10": {
+    desc: "Paste into ChatGPT, Claude, or Gemini BEFORE building a multi-part spec or framework so every turn is cleanly structured for 1-click Seed Clipper extraction and SeedReflections indexing.",
+    text: `SEEDREFLECTIONS CLIPPER-READY SPEC CONTRACT (For ChatGPT / Claude / Gemini)\n\nWe are building a multi-part specification that will be archived and compiled in SeedReflections.\nSeries / Framework Name: [NAME]\nTotal Deliverables / Sections: [e.g. 15 Volumes / 43 Methodologies]\n\nMandatory output rules for every response:\n1. Start each deliverable with a unique, exact Markdown heading: \`## [ID] — [Title]\` (e.g. \`## SF-01 — Deep Intent Mapping\`).\n2. Produce ONE complete deliverable per message (or an explicitly numbered batch) with EVERY required field filled out in full — zero summarizing, zero "same as above", zero placeholders.\n3. If you create any file, code block, or Canvas document, list its exact filename at the bottom under \`### Files Created in This Turn\`.\n4. Wait for my "Next" before advancing if a response is near output limits — never silently compress to fit.\n\nConfirm with "Contract locked" and start with item #1.`
+  },
+  "11": {
+    desc: "Use mid-thread in ChatGPT, Claude, Gemini, or Workspace whenever an AI starts summarizing, shortening, or skipping sections of a detailed framework.",
+    text: `ANTI-COMPRESSION LOCK — Full Verbatim Fidelity\n\nStop and hold full granularity. Do NOT summarize, compress, abbreviate, or combine sections.\n\nRules for this and every remaining turn:\n1. Every required field and subsection from the framework must be written out completely with full operational depth.\n2. Never write "similar to above", "etc.", or shorthand tables in place of full specifications.\n3. If the remaining items cannot fit at 100% depth in one response, output as many COMPLETE items as fit cleanly, stop at an exact section boundary, and tell me which item number comes next.`
+  },
+  "12": {
+    desc: "Paste at the end of a long ChatGPT/Claude/Gemini thread to generate a clean numbered index of every deliverable and file — ready to paste into Seed Clipper's Isolate by Heading or Turn IDs tool.",
+    text: `END-OF-THREAD INDEX & FILE MANIFEST (For SeedReflections Import)\n\nBefore we close or move this thread into SeedReflections, generate a clean index of everything we produced in this conversation:\n\n1. **Deliverables Table:** Markdown table with columns \`| # | Phase / Group | Exact Heading Title | Status (Complete / Draft / Superseded) |\`.\n2. **Files & Uploads Manifest:** Every file uploaded by me or generated by you in this thread (exact filename, purpose, and whether it is final).\n3. **Locked Decisions:** Bullet list of confirmed architectural/product decisions made in this thread.\n4. **Open Gaps:** Anything started, deferred, or left incomplete.\n\nUse the exact headings that appear in your earlier messages so Seed Clipper can locate and isolate them verbatim.`
   }
 };
 
@@ -456,7 +487,7 @@ function buildPrompt(intent, platform, length, focuses) {
   lines.push('');
   lines.push('---');
   if (platform === 'SeedReflections Workspace') {
-    lines.push('[Running inside SeedReflections Workspace: inspect attached @-sources or run archive_inventory / search_archive first. Report exact coverage before summarizing.]');
+    lines.push('[Running inside SeedReflections Workspace: inspect attached @-sources first; use compile_messages_to_artifact for verbatim multi-message extraction and correlate_across_threads for cross-platform synthesis. Report exact coverage before summarizing.]');
   } else {
     lines.push('[PASTE YOUR CONVERSATION TRANSCRIPT LOG BELOW THIS LINE]');
   }
@@ -527,7 +558,7 @@ async function loadPromptBuilder() {
   const host = document.getElementById('prompt-builder-host');
   if (!host || host.dataset.loaded === 'true') return;
   try {
-    const response = await fetch('assets/prompt-builder.html');
+    const response = await fetch('assets/prompt-builder.html?v=20261214-04');
     if (!response.ok) throw new Error('Prompt builder could not be loaded.');
     host.innerHTML = await response.text();
     host.querySelectorAll('.wiz-card, .snippet-select-card').forEach(function(card) {

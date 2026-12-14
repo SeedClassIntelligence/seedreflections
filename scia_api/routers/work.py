@@ -322,6 +322,29 @@ BASE_TOOLS = [
         },
     },
     {
+        "name": "compile_messages_to_artifact",
+        "description": "Deterministically compile exact stored messages from a conversation bit-for-bit verbatim directly from the database into a saved, downloadable Workspace Artifact (Markdown). ALWAYS use this instead of re-typing long verbatim sections, multi-volume specs, or numbered methodologies (e.g. SF-01 to SF-43 or Volumes I-VIII) in chat — zero paraphrasing, zero truncation, near-zero token cost.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "conversation_id": {"type": "string", "description": "Exact conversation ID to compile messages from."},
+                "title": {"type": "string", "description": "Clean human title for the compiled document (e.g. 'SeedFlow Phase 1 — Understand (SF-01 to SF-13)')."},
+                "ordinal_start": {"type": "integer", "minimum": 0, "description": "Inclusive 0-based starting message ordinal (e.g. 430)."},
+                "ordinal_end": {"type": "integer", "minimum": 0, "description": "Inclusive 0-based ending message ordinal (e.g. 454)."},
+                "ordinals": {
+                    "type": "array",
+                    "items": {"type": "integer", "minimum": 0},
+                    "description": "Optional explicit list of 0-based message ordinals to compile (overrides ordinal_start/ordinal_end).",
+                },
+                "role": {"type": "string", "enum": ["assistant", "user", "all"], "default": "assistant", "description": "Which speaker turns to include (default 'assistant' for clean spec/methodology compilation)."},
+                "heading_filter": {"type": "string", "description": "Optional case-insensitive substring every included message must contain (e.g. 'SF-')."},
+                "include_role_headers": {"type": "boolean", "description": "Whether to insert '### Message #N · Speaker' headers above each message (defaults to false for assistant-only, true for all)."},
+                "kind": {"type": "string", "enum": ["report", "plan", "brief", "note"], "default": "report"},
+            },
+            "required": ["conversation_id", "title"],
+        },
+    },
+    {
         "name": "remember_note",
         "description": "Save or update a concise persistent Working Memory note for this workspace (e.g. user goals, target pricing, preferred style, key standing decisions) so it is automatically recalled across future sessions.",
         "inputSchema": {
@@ -1098,6 +1121,12 @@ def _prepare_work_turn(
         if name == "read_conversation":
             title = str((result or {}).get("title") or "").strip()[:34]
             return f'Read "{title}"' if title else "Reading conversation"
+        if name == "compile_messages_to_artifact":
+            t = str(args.get("title") or (result or {}).get("title") or "").strip()[:34]
+            cnt = (result or {}).get("compiled_count")
+            if t and cnt is not None:
+                return f'Compiled "{t}" · {cnt} msgs verbatim'
+            return f'Compiling "{t}" verbatim' if t else "Compiling messages verbatim"
         if name == "search_in_conversation":
             q = str(args.get("query") or "").strip()[:30]
             return f'In-thread "{q}"' if q else "Searching thread"
@@ -1328,6 +1357,66 @@ def _prepare_work_turn(
                 "has_more_messages": has_more_messages,
                 "next_start": (last_idx_included + 1) if has_more_messages else None,
                 "messages": out_msgs,
+            }
+        if name == "compile_messages_to_artifact":
+            if len(drafts_created) >= 6:
+                return {"error": "Maximum of 6 artifacts per turn reached."}
+            req_cid = str(args.get("conversation_id") or "").strip()
+            if not req_cid:
+                return {"error": "conversation_id is required."}
+            if project_allowed_ids is not None and req_cid not in project_allowed_ids:
+                return {"error": "This conversation is outside the active isolated project."}
+            if strict_attached_only and req_cid not in explicit_attached_ids:
+                return {"error": "Thread-only lock is active: compile only from the attached conversation(s)."}
+            raw_ords = args.get("ordinals") if isinstance(args.get("ordinals"), list) else None
+            o_start = int(args["ordinal_start"]) if args.get("ordinal_start") is not None else None
+            o_end = int(args["ordinal_end"]) if args.get("ordinal_end") is not None else None
+            try:
+                compiled = archive_bridge.compile_conversation_messages_verbatim(
+                    runtime,
+                    ws_id,
+                    req_cid,
+                    title=str(args.get("title") or "").strip(),
+                    ordinals=raw_ords,
+                    ordinal_start=o_start,
+                    ordinal_end=o_end,
+                    role_filter=str(args.get("role") or "assistant"),
+                    heading_filter=str(args.get("heading_filter") or ""),
+                    include_role_headers=args.get("include_role_headers")
+                    if isinstance(args.get("include_role_headers"), bool)
+                    else None,
+                )
+            except (KeyError, ValueError) as exc:
+                return {"error": str(exc)}
+            note_source(compiled["conversation_id"], compiled["source_title"], compiled["ordinals"])
+            kind = str(args.get("kind") or "report").strip().lower()
+            if kind not in {"report", "plan", "brief", "note"}:
+                kind = "report"
+            saved = runtime.repo.save_artifact(
+                ws_id,
+                kind=kind,
+                title=compiled["title"],
+                content_md=compiled["content_md"],
+                created_by="assistant",
+                project_id=body.project_id,
+                seed_id=body.seed_id,
+                evidence_manifest=list(cited_sources.values()),
+            )
+            norm = archive_bridge.normalize_artifact(saved)
+            archive_bridge.sync_artifact_to_legacy(runtime, ws_id, norm)
+            drafts_created.append(norm)
+            return {
+                "saved": True,
+                "verbatim": True,
+                "artifact_id": norm["artifact_id"],
+                "title": norm["title"],
+                "state": norm.get("state", "draft"),
+                "compiled_count": compiled["compiled_count"],
+                "ordinals": compiled["ordinals"],
+                "word_count": compiled["word_count"],
+                "char_count": compiled["char_count"],
+                "titles_preview": compiled["titles_preview"],
+                "note": "Full bit-for-bit verbatim Markdown saved directly to Workspace Canvas (zero paraphrasing). Do NOT re-type the body in chat; summarize what was compiled and point the user to the artifact card.",
             }
         if name == "search_in_conversation":
             req_cid = str(args.get("conversation_id") or "").strip()
@@ -1705,7 +1794,14 @@ def _prepare_work_turn(
                 "(4) When an attached source is marked preview_only=\"true\" or has an archived_conversation_id, "
                 "check its <attached_outline> or call `outline_conversation` first, then use `search_in_conversation` and "
                 "paged `read_conversation(conversation_id, start, char_offset)` to read the exact sections needed — "
-                "never spam repetitive searches."
+                "never spam repetitive searches. "
+                "(5) VERBATIM COMPILATION RULE: Whenever the user asks to extract, assemble, compile, or deliver "
+                "multiple messages, volumes, or numbered methodologies VERBATIM from a conversation (e.g. SF-01–SF-43 "
+                "or Volumes I–VIII), NEVER re-type long passages in chat! First confirm the exact 0-based ordinals "
+                "with `outline_conversation` or `search_in_conversation`, then call `compile_messages_to_artifact` "
+                "(you can compile up to 6 verbatim documents per turn, e.g. Phase 1, Phase 2, Phase 3). The server "
+                "assembles the exact stored messages bit-for-bit directly into downloadable Workspace Artifacts with "
+                "zero paraphrasing, zero truncation, and near-zero token cost."
                 + attached_focus_prompt
                 + project_isolation_prompt
                 + memory_block
