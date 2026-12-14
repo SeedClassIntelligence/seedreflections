@@ -68,6 +68,19 @@
         ? ' (~' + Math.max(1, Math.round(active.wordCount / 350)) + ' pages)'
         : '';
       $('p-meta').textContent = active.messages.length + (count < total ? (' of ' + total) : '') + ' messages (' + roles.user + ' you · ' + roles.assistant + ' ' + label + ')' + words + approxPages;
+      var filesEl = $('p-files');
+      if (filesEl) {
+        var attList = Array.isArray(active.attachments) ? active.attachments : [];
+        if (attList.length > 0) {
+          var acc = attList.filter(function (a) { return !!a.accessible; }).length;
+          var refOnly = attList.length - acc;
+          filesEl.textContent = '📎 ' + attList.length + ' file' + (attList.length === 1 ? '' : 's') + ' found · ' + acc + ' auto-downloadable' + (refOnly > 0 ? (' · ' + refOnly + ' reference-only') : '');
+          filesEl.hidden = false;
+        } else {
+          filesEl.textContent = '';
+          filesEl.hidden = true;
+        }
+      }
     }
   }
 
@@ -214,13 +227,14 @@
       if (attList.length > 0) {
         var acc = attList.filter(function (a) { return !!a.accessible; }).length;
         var refOnly = attList.length - acc;
-        filesEl.textContent = '📎 ' + attList.length + ' file' + (attList.length === 1 ? '' : 's') + ' visible · ' + acc + ' downloadable' + (refOnly > 0 ? (' · ' + refOnly + ' reference-only') : '');
+        filesEl.textContent = '📎 ' + attList.length + ' file' + (attList.length === 1 ? '' : 's') + ' found · ' + acc + ' auto-downloadable' + (refOnly > 0 ? (' · ' + refOnly + ' reference-only') : '');
         filesEl.hidden = false;
       } else {
         filesEl.textContent = '';
         filesEl.hidden = true;
       }
     }
+    if ($('p-file-failures')) $('p-file-failures').hidden = true;
     if (oneSided || underCaptured) show('diag-box', true);
     var firstText = String(result.messages[0].text || '');
     var totalWordsStr = result.wordCount != null ? Number(result.wordCount).toLocaleString() + ' words' : result.messages.length + ' messages';
@@ -892,45 +906,238 @@
     });
   }
 
+  async function getChatGptMainWorldAuth(tabId, preferredAccountId) {
+    try {
+      var run = await chrome.scripting.executeScript({
+        target: { tabId: tabId },
+        world: 'MAIN',
+        args: [preferredAccountId || ''],
+        func: async function (prefAcct) {
+          function readCookie(name) {
+            try {
+              var raw = String(document.cookie || '');
+              var parts = raw.split(';');
+              var prefix = name + '=';
+              for (var i = 0; i < parts.length; i++) {
+                var p = parts[i].trim();
+                if (p.indexOf(prefix) === 0) return decodeURIComponent(p.slice(prefix.length));
+              }
+            } catch (e) {}
+            return '';
+          }
+          try {
+            var sessResp = await window.fetch('/api/auth/session', { credentials: 'include' });
+            if (!sessResp || !sessResp.ok) return { ok: false, reason: 'ChatGPT session unavailable (HTTP ' + (sessResp ? sessResp.status : 0) + ')' };
+            var sessJson = await sessResp.json();
+            var token = sessJson && sessJson.accessToken ? String(sessJson.accessToken) : '';
+            if (!token) return { ok: false, reason: 'ChatGPT access token missing' };
+            var acct = (prefAcct && prefAcct !== 'personal')
+              ? prefAcct
+              : (readCookie('_account') || (sessJson && sessJson.account && sessJson.account.id) || '');
+            if (acct === 'personal') acct = '';
+            return {
+              ok: true,
+              token: token,
+              deviceId: readCookie('oai-device-id'),
+              accountId: acct,
+              language: (navigator && navigator.language) || 'en-US'
+            };
+          } catch (e) {
+            return { ok: false, reason: String((e && e.message) || e) };
+          }
+        }
+      });
+      return (run && run[0] && run[0].result) || { ok: false, reason: 'Auth read returned empty' };
+    } catch (e) {
+      return { ok: false, reason: String((e && e.message) || e) };
+    }
+  }
+
+  async function fetchChatGptAttachmentInMainWorld(tabId, auth, convId, item) {
+    try {
+      var run = await chrome.scripting.executeScript({
+        target: { tabId: tabId },
+        world: 'MAIN',
+        args: [auth, convId || '', item],
+        func: async function (a, cid, it) {
+          function bytesToBase64(buf) {
+            var bytes = new Uint8Array(buf);
+            var chunks = [];
+            var step = 0x8000;
+            for (var i = 0; i < bytes.length; i += step) {
+              chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + step)));
+            }
+            return { base64: btoa(chunks.join('')), byteSize: bytes.length };
+          }
+          async function fetchBinary(url, fname, fmime, sameOrigin) {
+            var r = await window.fetch(url, { credentials: sameOrigin ? 'include' : 'omit' });
+            if (!r || !r.ok) {
+              var st = r ? r.status : 0;
+              return {
+                ok: false,
+                status: st,
+                code: (st === 404 || st === 410) ? 'expired' : 'http_error',
+                reason: (st === 404 || st === 410) ? ('Expired/unavailable on ChatGPT (HTTP ' + st + ')') : ('Download failed (HTTP ' + st + ')')
+              };
+            }
+            var buf = await r.arrayBuffer();
+            if (!buf || !buf.byteLength) return { ok: false, code: 'empty', reason: 'Empty file' };
+            if (buf.byteLength > 20 * 1024 * 1024) {
+              return { ok: false, code: 'too_large', reason: 'Exceeds 20 MB browser-clipper limit (' + Math.round(buf.byteLength / (1024 * 1024)) + ' MB)' };
+            }
+            var enc = bytesToBase64(buf);
+            var ct = (r.headers && r.headers.get('content-type')) || fmime || 'application/octet-stream';
+            return { ok: true, base64: enc.base64, byteSize: enc.byteSize, mimeType: ct, filename: fname || it.filename || 'attachment.bin' };
+          }
+          try {
+            var origin = location.origin || '';
+            if (it.downloadUrl && /^(https?:|blob:)/i.test(String(it.downloadUrl))) {
+              var dTry = await fetchBinary(it.downloadUrl, it.filename, it.mimeType, String(it.downloadUrl).indexOf(origin) === 0);
+              if (dTry && dTry.ok) return dTry;
+              if (!it.providerFileId && !it.sandboxPath) return dTry;
+            }
+            if (!a || !a.ok || !a.token) {
+              return { ok: false, code: 'auth', reason: (a && a.reason) || 'ChatGPT auth unavailable' };
+            }
+            var headers = {
+              Authorization: 'Bearer ' + a.token,
+              Accept: 'application/json',
+              'oai-language': a.language || 'en-US'
+            };
+            if (a.deviceId) headers['oai-device-id'] = a.deviceId;
+            if (a.accountId) headers['ChatGPT-Account-Id'] = a.accountId;
+
+            var convForFile = it.conversationId || cid || '';
+            var endpoints = [];
+            if (it.providerFileId) {
+              var fid = encodeURIComponent(it.providerFileId);
+              if (convForFile) endpoints.push('/backend-api/files/download/' + fid + '?conversation_id=' + encodeURIComponent(convForFile) + '&inline=false');
+              endpoints.push('/backend-api/files/' + fid + '/download');
+            } else if (it.sandboxPath && convForFile) {
+              var sp = encodeURIComponent(it.sandboxPath);
+              var mid = it.messageSourceId ? ('&message_id=' + encodeURIComponent(it.messageSourceId)) : '';
+              endpoints.push('/backend-api/conversation/' + encodeURIComponent(convForFile) + '/interpreter/download?sandbox_path=' + sp + mid);
+            }
+            if (!endpoints.length) {
+              return { ok: false, code: 'no_source', reason: 'Reference-only file (no provider ID or download URL)' };
+            }
+
+            var lastStatus = 0;
+            var lastReason = 'No download URL returned';
+            for (var i = 0; i < endpoints.length; i++) {
+              var resp = await window.fetch(endpoints[i], { credentials: 'include', headers: headers });
+              lastStatus = resp ? resp.status : 0;
+              if (!resp || !resp.ok) {
+                lastReason = (lastStatus === 404 || lastStatus === 410)
+                  ? ('Expired or unavailable on ChatGPT (HTTP ' + lastStatus + ')')
+                  : ('ChatGPT file lookup failed (HTTP ' + lastStatus + ')');
+                continue;
+              }
+              var ctype = (resp.headers && resp.headers.get('content-type')) || '';
+              if (/application\/json/i.test(ctype)) {
+                var j = await resp.json();
+                var dlUrl = j && (j.download_url || j.downloadUrl || j.url);
+                var rName = (j && (j.file_name || j.filename)) || it.filename;
+                if (!dlUrl) {
+                  lastReason = (j && (j.error_message || j.detail || j.error)) || 'ChatGPT returned no download URL (file expired)';
+                  continue;
+                }
+                return await fetchBinary(dlUrl, rName, it.mimeType, dlUrl.indexOf(origin) === 0);
+              }
+              var buf = await resp.arrayBuffer();
+              if (!buf || !buf.byteLength) { lastReason = 'Empty file response'; continue; }
+              if (buf.byteLength > 20 * 1024 * 1024) {
+                return { ok: false, code: 'too_large', reason: 'Exceeds 20 MB browser-clipper limit' };
+              }
+              var enc = bytesToBase64(buf);
+              return { ok: true, base64: enc.base64, byteSize: enc.byteSize, mimeType: ctype || it.mimeType || 'application/octet-stream', filename: it.filename || 'attachment.bin' };
+            }
+            return {
+              ok: false,
+              status: lastStatus,
+              code: (lastStatus === 404 || lastStatus === 410) ? 'expired' : 'http_error',
+              reason: lastReason
+            };
+          } catch (e) {
+            return { ok: false, code: 'error', reason: String((e && e.message) || e || 'Download blocked') };
+          }
+        }
+      });
+      return (run && run[0] && run[0].result) || { ok: false, code: 'empty_result', reason: 'Empty downloader result' };
+    } catch (e) {
+      return { ok: false, code: 'exec_err', reason: String((e && e.message) || e) };
+    }
+  }
+
   $('send').addEventListener('click', async function () {
     var active = getActiveCapture();
     if (!active) return;
-    var button = $('send'); button.disabled = true; button.textContent = 'Saving…'; setError(''); setStatus('Saving to SeedReflections…');
+    var button = $('send'); button.disabled = true; button.textContent = 'Saving…'; setError(''); setStatus('Saving conversation to SeedReflections…');
+    if ($('p-file-failures')) $('p-file-failures').hidden = true;
     try {
       var saved = await store().get(['server', 'token']);
       var result = await S.send(saved.server, saved.token, active);
       var convId = (result.conversation_ids && result.conversation_ids[0] && result.conversation_ids[0].id) || '';
       var convSourceId = S.stableId ? S.stableId(active) : '';
 
-      // Retrieve accessible files from the active tab session and attach them to the thread
+      // Retrieve accessible files from the active tab session (including ChatGPT MAIN-world file downloads)
       var attList = Array.isArray(active.attachments) ? active.attachments : [];
       var filesFound = attList.length;
       var filesSaved = 0;
       var filesSkippedDup = 0;
       var filesNeedAction = 0;
+      var failedFiles = [];
+      var quotaStopped = false;
+      var quotaMessage = '';
+
       if (filesFound > 0) {
         var activeTabs = await chrome.tabs.query({ active: true, currentWindow: true });
         var curTab = activeTabs && activeTabs[0];
+        var isChatGptTab = !!(curTab && curTab.url && /^https:\/\/(?:[^/]*\.)?(?:chatgpt\.com|chat\.openai\.com)\//i.test(curTab.url));
+        var needsChatGptAuth = isChatGptTab && attList.some(function (a) { return a && (a.providerFileId || a.sandboxPath); });
+        var mainAuth = needsChatGptAuth ? await getChatGptMainWorldAuth(curTab.id, active.chatGptAccountId || '') : null;
+        var chatGptConvId = active.chatGptConversationId || '';
+        if (!chatGptConvId && curTab && curTab.url) {
+          var cm = String(curTab.url).match(/\/c\/([0-9a-f-]{16,64})/i);
+          if (cm) chatGptConvId = cm[1];
+        }
+
         for (var fi = 0; fi < attList.length; fi++) {
           var item = attList[fi];
-          if (!item || !item.downloadUrl || !curTab || !curTab.id) {
+          var fname = (item && item.filename) || ('file-' + (fi + 1));
+          if (quotaStopped) {
             filesNeedAction++;
+            failedFiles.push({ filename: fname, reason: 'Skipped: workspace storage quota reached' });
             continue;
           }
-          setStatus('Saving thread files (' + (fi + 1) + '/' + filesFound + '): ' + item.filename + '…');
+          var canChatGptResolve = isChatGptTab && item && (item.providerFileId || item.sandboxPath);
+          var hasDirectUrl = !!(item && item.downloadUrl);
+          if (!curTab || !curTab.id || (!canChatGptResolve && !hasDirectUrl)) {
+            filesNeedAction++;
+            failedFiles.push({ filename: fname, reason: 'Reference-only (no downloadable link on this tab)' });
+            continue;
+          }
+          button.textContent = 'Saving files (' + (fi + 1) + '/' + filesFound + ')…';
+          setStatus('Downloading & attaching file ' + (fi + 1) + ' of ' + filesFound + ': ' + fname + '…');
           try {
-            var fetched = await chrome.scripting.executeScript({
-              target: { tabId: curTab.id },
-              args: [item.downloadUrl],
-              func: function (url) {
-                return globalThis.__seedExtract && globalThis.__seedExtract.fetchAttachmentAsBase64
-                  ? globalThis.__seedExtract.fetchAttachmentAsBase64(url)
-                  : { ok: false, reason: 'Extractor unavailable' };
-              }
-            });
-            var fRes = fetched && fetched[0] && fetched[0].result;
+            var fRes;
+            if (canChatGptResolve) {
+              fRes = await fetchChatGptAttachmentInMainWorld(curTab.id, mainAuth, chatGptConvId, item);
+            } else {
+              var fetched = await chrome.scripting.executeScript({
+                target: { tabId: curTab.id },
+                args: [item.downloadUrl],
+                func: function (url) {
+                  return globalThis.__seedExtract && globalThis.__seedExtract.fetchAttachmentAsBase64
+                    ? globalThis.__seedExtract.fetchAttachmentAsBase64(url)
+                    : { ok: false, reason: 'Extractor unavailable' };
+                }
+              });
+              fRes = fetched && fetched[0] && fetched[0].result;
+            }
             if (!fRes || !fRes.ok || !fRes.base64) {
               filesNeedAction++;
+              failedFiles.push({ filename: fname, reason: (fRes && fRes.reason) || 'Could not download from tab' });
               continue;
             }
             var upRes = await S.sendAttachment(saved.server, saved.token, {
@@ -938,10 +1145,11 @@
               conversation_source_id: convSourceId,
               platform: active.platform || '',
               message_ordinal: typeof item.messageOrdinal === 'number' ? item.messageOrdinal : -1,
+              message_source_id: item.messageSourceId || '',
               provider_file_id: item.providerFileId || '',
               direction: item.direction || 'uploaded',
               kind: item.kind || 'file',
-              filename: item.filename || 'attachment.bin',
+              filename: fRes.filename || fname,
               mime_type: fRes.mimeType || item.mimeType || '',
               content_base64: fRes.base64,
               source_origin: 'clipper'
@@ -949,8 +1157,32 @@
             if (upRes && upRes.duplicate) filesSkippedDup++;
             filesSaved++;
           } catch (attErr) {
+            var errMsg = String((attErr && attErr.message) || attErr || 'Upload failed');
             filesNeedAction++;
+            failedFiles.push({ filename: fname, reason: errMsg });
+            if (/413|storage quota|storage limit|exceeds.*limit/i.test(errMsg)) {
+              quotaStopped = true;
+              quotaMessage = errMsg;
+            }
           }
+        }
+      }
+
+      var failBox = $('p-file-failures');
+      var failSum = $('p-file-failures-summary');
+      var failList = $('p-file-failures-list');
+      if (failBox && failSum && failList) {
+        if (failedFiles.length > 0) {
+          failSum.textContent = failedFiles.length + ' file' + (failedFiles.length === 1 ? '' : 's') + ' could not be auto-downloaded (click to see why)';
+          while (failList.firstChild) failList.removeChild(failList.firstChild);
+          for (var ff = 0; ff < failedFiles.length; ff++) {
+            var li = document.createElement('li');
+            li.textContent = failedFiles[ff].filename + ' — ' + failedFiles[ff].reason;
+            failList.appendChild(li);
+          }
+          failBox.hidden = false;
+        } else {
+          failBox.hidden = true;
         }
       }
 
@@ -966,8 +1198,9 @@
       } catch (e) {}
       var savedCount = result.message_count != null ? Number(result.message_count) : active.messages.length;
       var fileSummary = filesFound > 0
-        ? (' · ' + filesFound + ' files found · ' + filesSaved + ' saved' + (filesNeedAction > 0 ? (' · ' + filesNeedAction + ' need your action') : ''))
+        ? (' · ' + filesFound + ' files found · ' + filesSaved + ' saved' + (filesSkippedDup > 0 ? (' (' + filesSkippedDup + ' already stored)') : '') + (filesNeedAction > 0 ? (' · ' + filesNeedAction + ' need your action') : ''))
         : '';
+      if (quotaMessage) setError('Workspace storage limit reached while saving attachments: ' + quotaMessage);
       if (savedCount < active.messages.length) {
         button.textContent = '⚠ Saved ' + savedCount + ' of ' + active.messages.length;
         show('open-sr', true);

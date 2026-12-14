@@ -164,8 +164,8 @@ class Phases1To4UpgradesTests(unittest.TestCase):
         self.assertIn(".cockpit-chat.agent-workspace-mounted {", html)
         self.assertIn("display: flex !important;", html)
         self.assertIn("flex-direction: column !important;", html)
-        self.assertIn("agent-workspace.js?v=20261214-02", html)
-        self.assertIn("agent-workspace.css?v=20261214-02", html)
+        self.assertIn("agent-workspace.js?v=20261214-03", html)
+        self.assertIn("agent-workspace.css?v=20261214-03", html)
 
         tsx = (ROOT / "web" / "src" / "embed" / "AgentWorkspace.tsx").read_text(encoding="utf-8")
         self.assertIn("attachedOnlyScope", tsx)

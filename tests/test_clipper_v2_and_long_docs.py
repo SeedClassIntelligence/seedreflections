@@ -66,7 +66,7 @@ def _make_text_pdf_bytes(pages: list[str]) -> bytes:
 class ClipperV2AndLongDocsTests(unittest.TestCase):
     def test_clipper_v2_markdown_serializer_and_manifest(self):
         manifest = json.loads((ROOT / "extension/manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.8.1")
+        self.assertEqual(manifest["version"], "0.8.2")
         self.assertEqual(sorted(manifest["permissions"]), ["activeTab", "scripting", "storage"])
         self.assertNotIn("host_permissions", manifest)
         self.assertNotIn("content_scripts", manifest)
@@ -1161,7 +1161,7 @@ const partialDoc = {
         node = shutil.which("node")
         self.assertIsNotNone(node, "Node.js is required to test extension/lib/extract.js")
         manifest = json.loads((ROOT / "extension/manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.8.1")
+        self.assertEqual(manifest["version"], "0.8.2")
         js_code = r"""
 const ext = require('./extension/lib/extract.js');
 const hollowA = ext.isHollowTurnPlaceholder('ChatGPT said:ChatGPT');
@@ -1633,6 +1633,123 @@ const ext = require('./extension/lib/extract.js');
         self.assertTrue(res["usedTeamAcct"])
         self.assertEqual(res["preCount"], 4)
         self.assertEqual(res["preSource"], "main_world_session_tree")
+
+    def test_clipper_v082_auto_chatgpt_attachment_download_and_slice_remapping(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "Node.js is required to test extension/lib/extract.js")
+        js_code = r"""
+const ext = require('./extension/lib/extract.js');
+(async () => {
+  const mapping = {
+    root: { id: 'root', parent: null, children: ['u1'], message: null },
+    u1: {
+      id: 'u1', parent: 'root', children: ['a1'],
+      message: {
+        id: 'u1', author: { role: 'user' }, create_time: 10,
+        metadata: { attachments: [{ id: 'file-spec-001', name: 'BEGS_Spec.pdf', mimeType: 'application/pdf', size: 1200 }] },
+        content: {
+          content_type: 'multimodal_text',
+          parts: [
+            'Review attached spec and diagram',
+            { content_type: 'image_asset_pointer', asset_pointer: 'file-service://file-img-002' }
+          ]
+        }
+      }
+    },
+    a1: {
+      id: 'a1', parent: 'u1', children: ['u2'],
+      message: {
+        id: 'a1', author: { role: 'assistant' }, create_time: 11,
+        content: { content_type: 'text', parts: ['Done! Download [SeedFlow_43.md](sandbox:/mnt/data/SeedFlow_43.md)'] }
+      }
+    },
+    u2: {
+      id: 'u2', parent: 'a1', children: ['a2'],
+      message: {
+        id: 'u2', author: { role: 'user' }, create_time: 12,
+        metadata: { attachments: [{ id: 'file-expired-003', name: 'Old_Expired.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }] },
+        content: { content_type: 'text', parts: ['Also check this old file'] }
+      }
+    },
+    a2: {
+      id: 'a2', parent: 'u2', children: [],
+      message: {
+        id: 'a2', author: { role: 'assistant' }, create_time: 13,
+        content: { content_type: 'text', parts: ['Checked!'] }
+      }
+    }
+  };
+  const convPayload = { title: 'MIKH Attachments', conversation_id: '6aaf4c35-9348-83e8-ad82-5c1c5b7265fe', current_node: 'a2', mapping };
+  const doc = { title: 'MIKH - ChatGPT', cookie: 'oai-device-id=dev-9', querySelectorAll: () => [], body: null };
+  const loc = { hostname: 'chatgpt.com', origin: 'https://chatgpt.com', pathname: '/c/6aaf4c35-9348-83e8-ad82-5c1c5b7265fe' };
+
+  const full = await ext.collectFullThread(doc, loc, {}, { prefetchedChatGpt: { ok: true, data: convPayload, accountId: 'ws-team-9' } });
+  // Verify slicing turns [2, 3] keeps ONLY the 3rd attachment and remaps its ordinal to 0!
+  const sliced = ext.filterCapturedByIndices(full, [2, 3]);
+
+  const signedCreds = [];
+  const win = {
+    fetch: async (url, init) => {
+      if (url.includes('/backend-api/files/download/file-spec-001')) {
+        return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ download_url: 'https://files.oaiusercontent.com/signed/spec.pdf', file_name: 'BEGS_Spec.pdf' }) };
+      }
+      if (url.includes('/backend-api/conversation/6aaf4c35-9348-83e8-ad82-5c1c5b7265fe/interpreter/download')) {
+        return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ download_url: 'https://files.oaiusercontent.com/signed/SeedFlow_43.md' }) };
+      }
+      if (url.includes('/backend-api/files/download/file-expired-003') || url.includes('/backend-api/files/file-expired-003/download')) {
+        return { ok: false, status: 404, headers: { get: () => 'application/json' }, json: async () => ({ detail: 'File not found' }) };
+      }
+      if (url === 'https://files.oaiusercontent.com/signed/spec.pdf') {
+        signedCreds.push(init && init.credentials);
+        const buf = Buffer.from('%PDF-1.7 mock spec bytes');
+        return { ok: true, status: 200, headers: { get: () => 'application/pdf' }, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) };
+      }
+      if (url === 'https://files.oaiusercontent.com/signed/SeedFlow_43.md') {
+        signedCreds.push(init && init.credentials);
+        const buf = Buffer.from('# SF-01 through SF-43');
+        return { ok: true, status: 200, headers: { get: () => 'text/markdown' }, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) };
+      }
+      return { ok: false, status: 404, headers: { get: () => 'application/json' }, json: async () => ({}) };
+    }
+  };
+  const auth = { token: 'tok_123', deviceId: 'dev-9', accountId: 'ws-team-9' };
+  const dlPdf = await ext.fetchChatGptAttachmentAsBase64(doc, loc, win, full.attachments[0], auth);
+  const dlSandbox = await ext.fetchChatGptAttachmentAsBase64(doc, loc, win, full.attachments[2], auth);
+  const dlExpired = await ext.fetchChatGptAttachmentAsBase64(doc, loc, win, full.attachments[3], auth);
+
+  console.log(JSON.stringify({
+    totalAtts: full.attachments.length,
+    accessibleCount: full.accessibleFileCount,
+    attNames: full.attachments.map(a => a.filename),
+    slicedAttCount: sliced.attachments.length,
+    slicedAttName: sliced.attachments[0].filename,
+    slicedAttOrd: sliced.attachments[0].messageOrdinal,
+    dlPdfOk: dlPdf.ok,
+    dlPdfText: dlPdf.ok ? Buffer.from(dlPdf.base64, 'base64').toString('utf8') : '',
+    dlSandboxOk: dlSandbox.ok,
+    dlSandboxText: dlSandbox.ok ? Buffer.from(dlSandbox.base64, 'base64').toString('utf8') : '',
+    dlExpiredOk: dlExpired.ok,
+    dlExpiredCode: dlExpired.code,
+    signedCreds
+  }));
+})().catch(err => { console.error(err); process.exit(1); });
+"""
+        done = subprocess.run([node, "-e", js_code], cwd=str(ROOT), capture_output=True, text=True, timeout=20)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        res = json.loads(done.stdout.strip())
+        self.assertEqual(res["totalAtts"], 4)
+        self.assertEqual(res["accessibleCount"], 4)
+        self.assertEqual(res["attNames"], ["BEGS_Spec.pdf", "file-img-002.png", "SeedFlow_43.md", "Old_Expired.docx"])
+        self.assertEqual(res["slicedAttCount"], 1)
+        self.assertEqual(res["slicedAttName"], "Old_Expired.docx")
+        self.assertEqual(res["slicedAttOrd"], 0)
+        self.assertTrue(res["dlPdfOk"])
+        self.assertEqual(res["dlPdfText"], "%PDF-1.7 mock spec bytes")
+        self.assertTrue(res["dlSandboxOk"])
+        self.assertEqual(res["dlSandboxText"], "# SF-01 through SF-43")
+        self.assertFalse(res["dlExpiredOk"])
+        self.assertEqual(res["dlExpiredCode"], "expired")
+        self.assertEqual(res["signedCreds"], ["omit", "omit"])
 
 
 if __name__ == "__main__":

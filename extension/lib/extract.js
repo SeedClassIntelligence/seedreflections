@@ -1508,7 +1508,13 @@
     return clean(chunks.join('\n\n'));
   }
 
-  function walkChatGptBranch(mapping, startNodeId) {
+  function extractChatGptAssetPointerId(ptr) {
+    if (!ptr || typeof ptr !== 'string') return '';
+    var m = ptr.trim().match(/^(?:file-service|sediment):\/\/([A-Za-z0-9_-]{6,128})/i);
+    return m ? m[1] : '';
+  }
+
+  function walkChatGptBranch(mapping, startNodeId, convId) {
     var chain = [];
     var visited = Object.create(null);
     var curId = startNodeId;
@@ -1527,6 +1533,13 @@
     var userCount = 0;
     var assistantCount = 0;
 
+    function pushAtt(entry) {
+      var aKey = String(entry.providerFileId || entry.sandboxPath || entry.filename || '').toLowerCase();
+      if (!aKey || seenAtt[aKey]) return;
+      seenAtt[aKey] = true;
+      attachments.push(entry);
+    }
+
     for (var i = 0; i < chain.length; i++) {
       var node = chain[i];
       var msg = node && node.message;
@@ -1539,23 +1552,85 @@
       if (node.id) ids.push(String(node.id));
       if (msg.id && ids.indexOf(String(msg.id)) === -1) ids.push(String(msg.id));
       var primaryId = ids[0] || ('node-' + i);
+      var ordForAtt = messages.length;
 
+      // 1) Explicit metadata.attachments[] (uploaded PDFs, DOCX, images, spreadsheets, etc.)
       if (msg.metadata && Array.isArray(msg.metadata.attachments)) {
         for (var ai = 0; ai < msg.metadata.attachments.length; ai++) {
           var aObj = msg.metadata.attachments[ai];
-          if (!aObj || !aObj.name) continue;
-          var aKey = String(aObj.id || aObj.name);
-          if (seenAtt[aKey]) continue;
-          seenAtt[aKey] = true;
-          attachments.push({
-            filename: String(aObj.name),
+          if (!aObj || (!aObj.name && !aObj.id)) continue;
+          var pfid = String(aObj.id || '').trim();
+          var fname = String(aObj.name || (pfid ? (pfid + '.bin') : 'attachment.bin'));
+          var mime = String(aObj.mimeType || aObj.mime_type || '');
+          var isImg = /^image\//i.test(mime) || /\.(png|jpe?g|webp|gif|svg)$/i.test(fname);
+          pushAtt({
+            filename: fname,
             direction: authorRole === 'user' ? 'uploaded' : 'generated',
-            kind: 'file',
-            providerFileId: String(aObj.id || ''),
+            kind: isImg ? 'image' : 'file',
+            providerFileId: pfid,
+            sandboxPath: '',
+            conversationId: convId || '',
+            messageSourceId: primaryId,
             downloadUrl: '',
-            accessible: false,
-            messageOrdinal: messages.length,
-            mimeType: String(aObj.mimeType || aObj.mime_type || '')
+            fetchKind: pfid ? 'chatgpt_file' : '',
+            accessible: !!pfid,
+            messageOrdinal: ordForAtt,
+            mimeType: mime,
+            byteSize: typeof aObj.size === 'number' ? aObj.size : null
+          });
+        }
+      }
+
+      // 2) Embedded asset_pointer parts (images / audio / file-service pointers)
+      var cParts = msg.content && Array.isArray(msg.content.parts) ? msg.content.parts : [];
+      for (var cp = 0; cp < cParts.length; cp++) {
+        var part = cParts[cp];
+        if (!part || typeof part !== 'object') continue;
+        var ptrObj = part.image_asset_pointer || part.audio_asset_pointer || part.video_container_asset_pointer || part;
+        var ptrStr = (ptrObj && typeof ptrObj.asset_pointer === 'string') ? ptrObj.asset_pointer : (typeof part.asset_pointer === 'string' ? part.asset_pointer : '');
+        var ptrId = extractChatGptAssetPointerId(ptrStr);
+        if (!ptrId) continue;
+        var pType = String(part.content_type || ptrObj.content_type || '').toLowerCase();
+        var isImagePtr = pType.indexOf('image') !== -1 || !!part.image_asset_pointer;
+        var pName = String((part.metadata && (part.metadata.file_name || part.metadata.name)) || (isImagePtr ? (ptrId + '.png') : (ptrId + '.bin')));
+        pushAtt({
+          filename: pName,
+          direction: authorRole === 'user' ? 'uploaded' : 'generated',
+          kind: isImagePtr ? 'image' : 'file',
+          providerFileId: ptrId,
+          sandboxPath: '',
+          conversationId: convId || '',
+          messageSourceId: primaryId,
+          downloadUrl: '',
+          fetchKind: 'chatgpt_file',
+          accessible: true,
+          messageOrdinal: ordForAtt,
+          mimeType: isImagePtr ? 'image/png' : '',
+          byteSize: typeof ptrObj.size_bytes === 'number' ? ptrObj.size_bytes : null
+        });
+      }
+
+      // 3) Code Interpreter / sandbox generated file links (sandbox:/mnt/data/...)
+      if (body && body.indexOf('sandbox:/') !== -1) {
+        var sbRe = /sandbox:(\/[^\s)"'<>]+)/gi;
+        var sbMatch;
+        while ((sbMatch = sbRe.exec(body)) !== null) {
+          var sbPath = sbMatch[1];
+          var sbBase = sbPath.split('/').pop() || 'generated-file.bin';
+          try { sbBase = decodeURIComponent(sbBase); } catch (eDec) {}
+          pushAtt({
+            filename: sbBase,
+            direction: 'generated',
+            kind: /\.(png|jpe?g|webp|gif|svg)$/i.test(sbBase) ? 'image' : 'file',
+            providerFileId: '',
+            sandboxPath: sbPath,
+            conversationId: convId || '',
+            messageSourceId: primaryId,
+            downloadUrl: '',
+            fetchKind: 'chatgpt_sandbox',
+            accessible: !!convId,
+            messageOrdinal: ordForAtt,
+            mimeType: ''
           });
         }
       }
@@ -1582,9 +1657,10 @@
 
   // Walk the active branch (current_node -> root, reversed) of a ChatGPT conversation JSON payload.
   // Eliminates DOM lazy-loading and virtualization loss completely while preserving exact live turn UUIDs.
-  function parseChatGptConversationMapping(convJson) {
+  function parseChatGptConversationMapping(convJson, convIdOverride) {
     if (!convJson || !convJson.mapping || typeof convJson.mapping !== 'object') return null;
     var mapping = convJson.mapping;
+    var convId = String(convIdOverride || convJson.conversation_id || convJson.id || '');
     var curId = convJson.current_node;
     var keys = Object.keys(mapping);
     if (!curId || !mapping[curId]) {
@@ -1600,7 +1676,7 @@
     }
     if (!curId || !mapping[curId]) return null;
 
-    var walked = walkChatGptBranch(mapping, curId);
+    var walked = walkChatGptBranch(mapping, curId, convId);
     // Branch-healing safety net: if current_node landed on a branch with 0 assistant replies
     // while mapping contains real assistant turns, walk the latest assistant leaf instead.
     if (walked.assistantCount === 0 && keys.length > 0) {
@@ -1616,7 +1692,7 @@
         if (at >= bestAssistTime) { bestAssistTime = at; bestAssistId = keys[ak]; }
       }
       if (bestAssistId && bestAssistId !== curId) {
-        var healed = walkChatGptBranch(mapping, bestAssistId);
+        var healed = walkChatGptBranch(mapping, bestAssistId, convId);
         if (healed.assistantCount > 0 && healed.messages.length >= walked.messages.length) {
           walked = healed;
         }
@@ -1634,18 +1710,34 @@
     };
   }
 
-  function buildChatGptResultFromJson(site, doc, loc, convJson, sourceTag) {
-    var parsed = parseChatGptConversationMapping(convJson);
+  function buildChatGptResultFromJson(site, doc, loc, convJson, sourceTag, accountId) {
+    var convId = extractChatGptConversationId(loc) || String((convJson && (convJson.conversation_id || convJson.id)) || '');
+    var parsed = parseChatGptConversationMapping(convJson, convId);
     if (!parsed || !parsed.messages.length) return null;
 
     var title = parsed.title || clean((doc && doc.title) || '').replace(site.titleSuffix, '');
     var domAtts = doc ? inventoryThreadAttachments(doc, loc) : [];
-    var mergedAtts = domAtts.slice();
-    var seenNames = Object.create(null);
-    for (var da = 0; da < domAtts.length; da++) seenNames[(domAtts[da].providerFileId || domAtts[da].filename || '').toLowerCase()] = true;
-    for (var pa = 0; pa < parsed.attachments.length; pa++) {
-      var pk = (parsed.attachments[pa].providerFileId || parsed.attachments[pa].filename || '').toLowerCase();
-      if (!seenNames[pk]) { seenNames[pk] = true; mergedAtts.push(parsed.attachments[pa]); }
+    // Prefer parsed JSON attachments first (they have exact providerFileId, sandboxPath, and messageOrdinal),
+    // enriching them with any live DOM downloadUrl if present, then appending any DOM-only files.
+    var mergedAtts = parsed.attachments.slice();
+    var byId = Object.create(null);
+    var byName = Object.create(null);
+    for (var pa = 0; pa < mergedAtts.length; pa++) {
+      if (mergedAtts[pa].providerFileId) byId[mergedAtts[pa].providerFileId.toLowerCase()] = mergedAtts[pa];
+      if (mergedAtts[pa].filename) byName[mergedAtts[pa].filename.toLowerCase()] = mergedAtts[pa];
+    }
+    for (var da = 0; da < domAtts.length; da++) {
+      var dItem = domAtts[da];
+      var match = (dItem.providerFileId && byId[dItem.providerFileId.toLowerCase()])
+        || (dItem.filename && byName[dItem.filename.toLowerCase()]);
+      if (match) {
+        if (!match.downloadUrl && dItem.downloadUrl) {
+          match.downloadUrl = dItem.downloadUrl;
+          match.accessible = true;
+        }
+      } else {
+        mergedAtts.push(dItem);
+      }
     }
 
     return buildResult(site, doc || { title: title }, loc, parsed.messages, {
@@ -1653,6 +1745,8 @@
       attachments: mergedAtts,
       fileCount: mergedAtts.length,
       accessibleFileCount: mergedAtts.filter(function (a) { return !!a.accessible; }).length,
+      chatGptConversationId: convId,
+      chatGptAccountId: accountId || '',
       captureMode: 'full_thread',
       captureSource: sourceTag || 'active_session_tree',
       reachedTop: true,
@@ -1665,13 +1759,139 @@
     });
   }
 
+  async function fetchChatGptAttachmentAsBase64(doc, loc, win, item, authOpts) {
+    try {
+      if (!item) return { ok: false, code: 'invalid', reason: 'Missing attachment metadata' };
+      var fetchFn = (win && typeof win.fetch === 'function') ? win.fetch.bind(win) : (typeof fetch === 'function' ? fetch : null);
+      if (!fetchFn) return { ok: false, code: 'no_fetch', reason: 'Fetch unavailable' };
+
+      function bytesToBase64(buf) {
+        var bytes = new Uint8Array(buf);
+        var chunks = [];
+        var step = 0x8000;
+        for (var i = 0; i < bytes.length; i += step) {
+          chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + step)));
+        }
+        return { base64: btoa(chunks.join('')), byteSize: bytes.length };
+      }
+
+      async function downloadSignedUrl(url, fallbackName, fallbackMime, isSameOrigin) {
+        var r = await fetchFn(url, { credentials: isSameOrigin ? 'include' : 'omit' });
+        if (!r || !r.ok) {
+          var st = r ? r.status : 0;
+          return {
+            ok: false,
+            status: st,
+            code: (st === 404 || st === 410) ? 'expired' : 'http_error',
+            reason: (st === 404 || st === 410) ? ('Expired or unavailable on ChatGPT (HTTP ' + st + ')') : ('Download failed (HTTP ' + st + ')')
+          };
+        }
+        var buf = await r.arrayBuffer();
+        if (!buf || !buf.byteLength) return { ok: false, code: 'empty', reason: 'Empty file' };
+        if (buf.byteLength > 20 * 1024 * 1024) {
+          return { ok: false, code: 'too_large', reason: 'Exceeds 20 MB browser-clipper file limit (' + Math.round(buf.byteLength / (1024 * 1024)) + ' MB)' };
+        }
+        var enc = bytesToBase64(buf);
+        var ct = (r.headers && typeof r.headers.get === 'function' && r.headers.get('content-type')) || fallbackMime || 'application/octet-stream';
+        return { ok: true, base64: enc.base64, byteSize: enc.byteSize, mimeType: ct, filename: fallbackName || item.filename || 'attachment.bin' };
+      }
+
+      // 1) If we already have a direct downloadUrl, try it first
+      if (item.downloadUrl && /^(https?:|blob:)/i.test(String(item.downloadUrl))) {
+        var isSame = loc && loc.origin && String(item.downloadUrl).indexOf(loc.origin) === 0;
+        var directTry = await downloadSignedUrl(item.downloadUrl, item.filename, item.mimeType, isSame);
+        if (directTry && directTry.ok) return directTry;
+        if (!item.providerFileId && !item.sandboxPath) return directTry;
+      }
+
+      var origin = (loc && loc.origin) ? loc.origin : '';
+      var convId = item.conversationId || extractChatGptConversationId(loc) || '';
+      var opts = authOpts || {};
+      var token = opts.token || '';
+      var deviceId = opts.deviceId || readCookieValue(doc, 'oai-device-id');
+      var accountId = opts.accountId || readCookieValue(doc, '_account');
+      if (accountId === 'personal') accountId = '';
+
+      if (!token) {
+        var sessResp = await fetchFn(origin + '/api/auth/session', { credentials: 'include' });
+        if (!sessResp || !sessResp.ok) return { ok: false, code: 'auth', reason: 'ChatGPT session unavailable (HTTP ' + (sessResp ? sessResp.status : 0) + ')' };
+        var sessJson = await sessResp.json();
+        token = sessJson && sessJson.accessToken ? String(sessJson.accessToken) : '';
+        if (!accountId && sessJson && sessJson.account && sessJson.account.id) accountId = String(sessJson.account.id);
+      }
+      if (!token) return { ok: false, code: 'auth', reason: 'ChatGPT access token missing' };
+
+      var headers = { Authorization: 'Bearer ' + token, Accept: 'application/json' };
+      if (deviceId) headers['oai-device-id'] = deviceId;
+      if (accountId) headers['ChatGPT-Account-Id'] = accountId;
+
+      var endpoints = [];
+      if (item.providerFileId) {
+        var fid = encodeURIComponent(item.providerFileId);
+        if (convId) endpoints.push(origin + '/backend-api/files/download/' + fid + '?conversation_id=' + encodeURIComponent(convId) + '&inline=false');
+        endpoints.push(origin + '/backend-api/files/' + fid + '/download');
+      } else if (item.sandboxPath && convId) {
+        var sp = encodeURIComponent(item.sandboxPath);
+        var mid = item.messageSourceId ? ('&message_id=' + encodeURIComponent(item.messageSourceId)) : '';
+        endpoints.push(origin + '/backend-api/conversation/' + encodeURIComponent(convId) + '/interpreter/download?sandbox_path=' + sp + mid);
+      }
+      if (!endpoints.length) {
+        return { ok: false, code: 'no_source', reason: 'Reference-only file (no provider file ID or download link)' };
+      }
+
+      var lastStatus = 0;
+      var lastReason = 'File download endpoint returned no URL';
+      for (var ei = 0; ei < endpoints.length; ei++) {
+        var metaResp = await fetchFn(endpoints[ei], { credentials: 'include', headers: headers });
+        lastStatus = metaResp ? metaResp.status : 0;
+        if (!metaResp || !metaResp.ok) {
+          lastReason = (lastStatus === 404 || lastStatus === 410)
+            ? ('Expired or unavailable on ChatGPT (HTTP ' + lastStatus + ')')
+            : ('ChatGPT file lookup failed (HTTP ' + lastStatus + ')');
+          continue;
+        }
+        var ctype = (metaResp.headers && typeof metaResp.headers.get === 'function' && metaResp.headers.get('content-type')) || '';
+        if (/application\/json/i.test(ctype)) {
+          var metaJson = await metaResp.json();
+          var dlUrl = metaJson && (metaJson.download_url || metaJson.downloadUrl || metaJson.url);
+          var resolvedName = (metaJson && (metaJson.file_name || metaJson.filename)) || item.filename;
+          if (!dlUrl) {
+            lastReason = (metaJson && (metaJson.error_message || metaJson.detail || metaJson.error)) || 'ChatGPT returned no download URL (file may have expired)';
+            continue;
+          }
+          return await downloadSignedUrl(dlUrl, resolvedName, item.mimeType, dlUrl.indexOf(origin) === 0);
+        }
+        // Direct binary response
+        var directBuf = await metaResp.arrayBuffer();
+        if (!directBuf || !directBuf.byteLength) {
+          lastReason = 'Empty file response';
+          continue;
+        }
+        if (directBuf.byteLength > 20 * 1024 * 1024) {
+          return { ok: false, code: 'too_large', reason: 'Exceeds 20 MB browser-clipper file limit' };
+        }
+        var directEnc = bytesToBase64(directBuf);
+        return { ok: true, base64: directEnc.base64, byteSize: directEnc.byteSize, mimeType: ctype || item.mimeType || 'application/octet-stream', filename: item.filename || 'attachment.bin' };
+      }
+
+      return {
+        ok: false,
+        status: lastStatus,
+        code: (lastStatus === 404 || lastStatus === 410) ? 'expired' : 'http_error',
+        reason: lastReason
+      };
+    } catch (e) {
+      return { ok: false, code: 'error', reason: String((e && e.message) || e || 'Download blocked') };
+    }
+  }
+
   async function fetchChatGptActiveConversation(doc, loc, win, prefetched) {
     _lastChatGptDirectDiag = null;
     try {
       var site = siteFor(loc && loc.hostname);
       if (!site || site.platform !== 'chatgpt') return null;
       if (prefetched && prefetched.ok && prefetched.data) {
-        var preRes = buildChatGptResultFromJson(site, doc, loc, prefetched.data, 'main_world_session_tree');
+        var preRes = buildChatGptResultFromJson(site, doc, loc, prefetched.data, 'main_world_session_tree', prefetched.accountId || '');
         if (preRes) {
           _lastChatGptDirectDiag = { ok: true, source: 'main_world', accountId: prefetched.accountId || null, messages: preRes.messages.length };
           return preRes;
@@ -1769,7 +1989,8 @@
         return null;
       }
 
-      var built = buildChatGptResultFromJson(site, doc, loc, convJson, 'active_session_tree');
+      var usedAcct = tried.length ? tried[tried.length - 1].accountId : '';
+      var built = buildChatGptResultFromJson(site, doc, loc, convJson, 'active_session_tree', usedAcct === 'personal' ? '' : usedAcct);
       if (!built) {
         _lastChatGptDirectDiag = { ok: false, step: 'parse_empty', convId: convId, nodeKeys: Object.keys(convJson.mapping || {}).length };
         return null;
@@ -2826,7 +3047,7 @@
       } catch (e) {}
     }
     var report = {
-      version: '0.8.1',
+      version: '0.8.2',
       host: loc.hostname,
       pathShape: pathShape,
       supported: !!site,
@@ -3044,8 +3265,12 @@
     var idxSet = {};
     for (var i = 0; i < (indices || []).length; i++) idxSet[indices[i]] = true;
     var kept = [];
+    var oldToNew = Object.create(null);
     for (var j = 0; j < captured.messages.length; j++) {
-      if (idxSet[j]) kept.push(captured.messages[j]);
+      if (idxSet[j]) {
+        oldToNew[j] = kept.length;
+        kept.push(captured.messages[j]);
+      }
     }
     if (!kept.length) return null;
     var uCount = 0, aCount = 0;
@@ -3056,6 +3281,22 @@
     var out = {};
     for (var key in captured) {
       if (Object.prototype.hasOwnProperty.call(captured, key)) out[key] = captured[key];
+    }
+    if (Array.isArray(captured.attachments)) {
+      var keptAtts = [];
+      for (var ai = 0; ai < captured.attachments.length; ai++) {
+        var att = captured.attachments[ai];
+        var ord = typeof att.messageOrdinal === 'number' ? att.messageOrdinal : -1;
+        if (ord >= 0 && Object.prototype.hasOwnProperty.call(oldToNew, ord)) {
+          var cloneAtt = {};
+          for (var ak in att) if (Object.prototype.hasOwnProperty.call(att, ak)) cloneAtt[ak] = att[ak];
+          cloneAtt.messageOrdinal = oldToNew[ord];
+          keptAtts.push(cloneAtt);
+        }
+      }
+      out.attachments = keptAtts;
+      out.fileCount = keptAtts.length;
+      out.accessibleFileCount = keptAtts.filter(function (a) { return !!a.accessible; }).length;
     }
     out.messages = kept;
     out.wordCount = words;
@@ -3814,6 +4055,7 @@
     mergeOrderedSnapshots: mergeOrderedSnapshots,
     inventoryThreadAttachments: inventoryThreadAttachments,
     fetchAttachmentAsBase64: fetchAttachmentAsBase64,
+    fetchChatGptAttachmentAsBase64: fetchChatGptAttachmentAsBase64,
     toMarkdown: toMarkdown,
     safeFilename: safeFilename,
     siteFor: siteFor,
