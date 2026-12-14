@@ -66,7 +66,7 @@ def _make_text_pdf_bytes(pages: list[str]) -> bytes:
 class ClipperV2AndLongDocsTests(unittest.TestCase):
     def test_clipper_v2_markdown_serializer_and_manifest(self):
         manifest = json.loads((ROOT / "extension/manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.7.0")
+        self.assertEqual(manifest["version"], "0.7.1")
         self.assertEqual(sorted(manifest["permissions"]), ["activeTab", "scripting", "storage"])
         self.assertNotIn("host_permissions", manifest)
         self.assertNotIn("content_scripts", manifest)
@@ -1161,7 +1161,7 @@ const partialDoc = {
         node = shutil.which("node")
         self.assertIsNotNone(node, "Node.js is required to test extension/lib/extract.js")
         manifest = json.loads((ROOT / "extension/manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.7.0")
+        self.assertEqual(manifest["version"], "0.7.1")
         js_code = r"""
 const ext = require('./extension/lib/extract.js');
 const hollowA = ext.isHollowTurnPlaceholder('ChatGPT said:ChatGPT');
@@ -1211,6 +1211,230 @@ console.log(JSON.stringify({
         self.assertEqual(res["isolatedLast"], "Volume VIII MI MKH MIKH unified draft")
         self.assertEqual(res["isolatedMode"], "selected_messages")
         self.assertTrue(res["hasPickerFn"])
+
+    def test_clipper_v071_lazy_load_picker_last_80_custom_n_and_range(self):
+        popup_html = (ROOT / "extension/popup.html").read_text(encoding="utf-8")
+        for token in (
+            'id="sel-last25"',
+            'id="sel-last50"',
+            'id="sel-last80"',
+            'id="sel-last100"',
+            'id="sel-custom-n"',
+            'id="sel-custom-n-go"',
+            'id="sel-range-from"',
+            'id="sel-range-to"',
+            'id="sel-range-go"',
+            'id="sel-filter-q"',
+        ):
+            self.assertIn(token, popup_html)
+
+        popup_js = (ROOT / "extension/popup.js").read_text(encoding="utf-8")
+        self.assertIn("applySelectionPreset('last80')", popup_js)
+        self.assertIn("applySelectionPreset('lastN'", popup_js)
+        self.assertIn("applySelectionPreset('range'", popup_js)
+        self.assertIn("filterMessageSelectorRows", popup_js)
+
+        node = shutil.which("node")
+        self.assertIsNotNone(node)
+        # Simulate an 86-turn lazy-loaded ChatGPT thread that only mounts 12 turns initially,
+        # prepends older batches of 25 when scrolled near scrollTop=0, and recycles/unmounts out-of-window turns.
+        js_code = r"""
+const ext = require('./extension/lib/extract.js');
+const TOTAL = 86;
+const allTurns = [];
+for (let i = 1; i <= TOTAL; i++) {
+  allTurns.push({
+    id: 'turn-' + i,
+    role: i % 2 === 1 ? 'user' : 'assistant',
+    text: (i % 2 === 1 ? 'Prompt ' : 'Methodology ') + i + ' — Detailed three-phase filter description for item #' + i + '.'
+  });
+}
+
+function makeEl(tag, attrs, parent) {
+  const listeners = {};
+  const node = {
+    nodeType: 1,
+    tagName: String(tag || 'DIV').toUpperCase(),
+    className: (attrs && attrs.className) || '',
+    id: (attrs && attrs.id) || '',
+    style: { cssText: '' },
+    _attrs: Object.assign({}, attrs || {}),
+    childNodes: [],
+    parentNode: parent || null,
+    isConnected: true,
+    value: '',
+    checked: false,
+    disabled: false,
+    _text: '',
+    get textContent() {
+      if (this._text) return this._text;
+      return this.childNodes.map(c => c.textContent || '').join('');
+    },
+    set textContent(v) { this._text = String(v || ''); this.childNodes = []; },
+    get innerText() { return this.textContent; },
+    get firstChild() { return this.childNodes[0] || null; },
+    getAttribute(k) { return this._attrs[k] !== undefined ? this._attrs[k] : (k === 'id' ? (this.id || null) : null); },
+    setAttribute(k, v) { this._attrs[k] = String(v); if (k === 'id') this.id = String(v); },
+    removeAttribute(k) { delete this._attrs[k]; },
+    appendChild(c) { c.parentNode = this; c.isConnected = true; this.childNodes.push(c); return c; },
+    insertBefore(c, ref) {
+      c.parentNode = this; c.isConnected = true;
+      const idx = this.childNodes.indexOf(ref);
+      if (idx >= 0) this.childNodes.splice(idx, 0, c); else this.childNodes.unshift(c);
+      return c;
+    },
+    removeChild(c) {
+      const idx = this.childNodes.indexOf(c);
+      if (idx >= 0) this.childNodes.splice(idx, 1);
+      c.parentNode = null; c.isConnected = false;
+      return c;
+    },
+    addEventListener(ev, fn) { (listeners[ev] = listeners[ev] || []).push(fn); },
+    removeEventListener(ev, fn) { listeners[ev] = (listeners[ev] || []).filter(f => f !== fn); },
+    dispatchEvent(ev) {
+      const name = typeof ev === 'string' ? ev : ev.type;
+      (listeners[name] || []).forEach(fn => fn(ev));
+      if (name === 'scroll' && typeof this.onscroll === 'function') this.onscroll();
+    },
+    matches(sel) {
+      return sel.split(',').some(s => {
+        s = s.trim();
+        if (s === '[data-testid^="conversation-turn-"]') return String(this._attrs['data-testid'] || '').startsWith('conversation-turn-');
+        if (s === '[data-message-author-role]') return !!this._attrs['data-message-author-role'];
+        if (s === 'input[type="checkbox"]') return this.tagName === 'INPUT' && this.type === 'checkbox';
+        if (s === 'span') return this.tagName === 'SPAN';
+        if (s === 'button') return this.tagName === 'BUTTON';
+        if (s === '.seedreflections-turn-picker-bar' || s === ':scope > .seedreflections-turn-picker-bar') return this.className === 'seedreflections-turn-picker-bar';
+        if (s === '#seedreflections-picker-dock') return this.id === 'seedreflections-picker-dock';
+        if (s === '#seedreflections-picker-style') return this.id === 'seedreflections-picker-style';
+        if (s === '[data-sr-pick-idx]') return this._attrs['data-sr-pick-idx'] !== undefined;
+        if (s === '[data-sr-pick-key]') return this._attrs['data-sr-pick-key'] !== undefined;
+        return false;
+      });
+    },
+    closest() { return null; },
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (n) => {
+        for (const c of n.childNodes || []) {
+          if (c.nodeType !== 1) continue;
+          if (c.matches && c.matches(sel)) out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    }
+  };
+  return node;
+}
+
+const head = makeEl('head');
+const body = makeEl('body');
+const main = makeEl('main', {}, body);
+body.appendChild(main);
+
+// Virtualized scroll container: starts showing ONLY the last 12 turns (75..86)
+let windowStart = TOTAL - 12; // 74 (0-based)
+let windowEnd = TOTAL;        // 86
+let curScrollTop = 1200;
+const scroller = makeEl('div', {}, main);
+main.appendChild(scroller);
+Object.defineProperty(scroller, 'clientHeight', { get: () => 600 });
+Object.defineProperty(scroller, 'scrollHeight', { get: () => (windowEnd - windowStart) * 200 });
+Object.defineProperty(scroller, 'scrollTop', {
+  get: () => curScrollTop,
+  set: (v) => {
+    curScrollTop = Math.max(0, Number(v) || 0);
+    if (curScrollTop <= 60 && windowStart > 0) {
+      // Simulate ChatGPT lazy-loading 25 older turns and virtualizing/unmounting bottom turns
+      windowStart = Math.max(0, windowStart - 25);
+      windowEnd = Math.min(TOTAL, windowStart + 35);
+      remountWindow();
+      curScrollTop = 400;
+    } else if (curScrollTop > 1000 && windowEnd < TOTAL) {
+      windowEnd = TOTAL;
+      windowStart = Math.max(0, TOTAL - 20);
+      remountWindow();
+    }
+  }
+});
+
+function remountWindow() {
+  for (const old of scroller.childNodes) { old.isConnected = false; old.parentNode = null; }
+  scroller.childNodes = [];
+  for (let i = windowStart; i < windowEnd; i++) {
+    const t = allTurns[i];
+    const art = makeEl('article', {
+      'data-testid': 'conversation-turn-' + (i + 1),
+      'data-turn-id': t.id,
+      'data-message-author-role': t.role
+    }, scroller);
+    const p = makeEl('p', {}, art);
+    p.textContent = t.text;
+    art.appendChild(p);
+    scroller.appendChild(art);
+  }
+}
+remountWindow();
+
+const doc = {
+  title: '43 Methodologies Three-Phase Filter',
+  head, body,
+  documentElement: body,
+  scrollingElement: scroller,
+  createElement: (tag) => makeEl(tag),
+  createTextNode: (txt) => ({ nodeType: 3, textContent: String(txt || '') }),
+  getElementById: (id) => body.querySelector('#' + id) || head.querySelector('#' + id),
+  querySelector: (sel) => body.querySelector(sel),
+  querySelectorAll: (sel) => body.querySelectorAll(sel)
+};
+const loc = { hostname: 'chatgpt.com', origin: 'https://chatgpt.com', pathname: '/c/test-43-filter' };
+const win = {
+  innerHeight: 600,
+  Event: function (t) { this.type = t; },
+  getComputedStyle: (el) => ({ overflowY: el === scroller ? 'auto' : 'visible' })
+};
+
+(async () => {
+  const started = ext.startInteractiveMessagePicker(doc, loc, win);
+  if (!started.ok || started.selectableCount !== 12) {
+    throw new Error('Expected 12 initial mounted turns, got ' + JSON.stringify(started));
+  }
+  const dock = doc.querySelector('#seedreflections-picker-dock');
+  const btns = dock.querySelectorAll('button');
+  const btnLast80 = btns.find(b => b.textContent === 'Last 80');
+  const btnCapture = btns.find(b => b.textContent.indexOf('Select messages') !== -1 || b.textContent.indexOf('Capture') !== -1);
+  if (!btnLast80 || !btnCapture) throw new Error('Missing Last 80 or Capture button on picker dock');
+
+  // Click Last 80 -> must auto-climb lazy-loaded batches and cache hydrated turns even after unmount!
+  await btnLast80.onclick();
+  await btnCapture.onclick();
+
+  const job = win.__seedCaptureJob;
+  if (!job || !job.result || !job.result.ok) {
+    throw new Error('Capture job failed: ' + JSON.stringify(job));
+  }
+  console.log(JSON.stringify({
+    initialMounted: started.selectableCount,
+    capturedCount: job.result.messages.length,
+    firstCaptured: job.result.messages[0].text,
+    lastCaptured: job.result.messages[job.result.messages.length - 1].text,
+    skippedHollow: job.result.skippedHollow || 0,
+    completeCoverage: job.result.completeCoverage
+  }));
+})().catch(err => { console.error(err); process.exit(1); });
+"""
+        done = subprocess.run([node, "-e", js_code], cwd=str(ROOT), capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        res = json.loads(done.stdout.strip())
+        self.assertEqual(res["initialMounted"], 12)
+        self.assertEqual(res["capturedCount"], 80)
+        self.assertIn("Prompt 7 ", res["firstCaptured"])
+        self.assertIn("Methodology 86 ", res["lastCaptured"])
+        self.assertEqual(res["skippedHollow"], 0)
+        self.assertTrue(res["completeCoverage"])
 
 
 if __name__ == "__main__":

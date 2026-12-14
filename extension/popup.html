@@ -66,10 +66,24 @@
         <div class="msg-select-presets">
           <button type="button" id="sel-all" class="preset-btn">All</button>
           <button type="button" id="sel-last10" class="preset-btn">Last 10</button>
-          <button type="button" id="sel-last20" class="preset-btn">Last 20</button>
+          <button type="button" id="sel-last25" class="preset-btn">Last 25</button>
+          <button type="button" id="sel-last50" class="preset-btn">Last 50</button>
+          <button type="button" id="sel-last80" class="preset-btn">Last 80</button>
+          <button type="button" id="sel-last100" class="preset-btn">Last 100</button>
           <button type="button" id="sel-ai" class="preset-btn">AI only</button>
           <button type="button" id="sel-none" class="preset-btn">None</button>
         </div>
+        <div class="msg-select-custom">
+          <span class="msg-custom-lbl">Last</span>
+          <input type="number" id="sel-custom-n" min="1" max="5000" value="80" aria-label="Select last N messages">
+          <button type="button" id="sel-custom-n-go" class="preset-btn">Go</button>
+          <span class="msg-custom-lbl">#</span>
+          <input type="number" id="sel-range-from" min="1" placeholder="1" aria-label="Start message number">
+          <span class="msg-custom-lbl">–</span>
+          <input type="number" id="sel-range-to" min="1" placeholder="80" aria-label="End message number">
+          <button type="button" id="sel-range-go" class="preset-btn">Pick</button>
+        </div>
+        <input type="search" id="sel-filter-q" class="msg-filter-input" placeholder="Filter messages by keyword (e.g. Phase 1, Methodology)…">
         <div id="msg-select-list" class="msg-select-list"></div>
       </details>
       <p class="fine" id="p-notice"></p>

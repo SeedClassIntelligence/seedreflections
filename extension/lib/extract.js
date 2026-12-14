@@ -1713,6 +1713,12 @@
     });
   }
 
+  function sleep(ms) {
+    return new Promise(function (resolve) {
+      setTimeout(resolve, Math.max(0, Number(ms) || 0));
+    });
+  }
+
   function scrollToPos(container, pos, win) {
     var clamped = Math.max(0, pos);
     container.scrollTop = clamped;
@@ -1823,6 +1829,11 @@
 
       while (upSteps < maxUpSteps) {
         if (shouldCancel()) { cancelled = true; break; }
+        // Gentle IntersectionObserver bounce when pinned at top with no active loader to nudge stubborn lazy-loaders
+        if (upSteps >= 1 && stableTopChecks === 1 && Number(container.scrollTop || 0) <= 6 && Number(container.scrollHeight || 0) > 400 && !isHistoryLoading(doc, container)) {
+          scrollToPos(container, 48, win);
+          await sleep(Math.min(55, quietMs));
+        }
         scrollToPos(container, 0, win);
         var loadingNow = isHistoryLoading(doc, container);
         await waitForSettle(container, win, loadingNow ? Math.max(quietMs, 320) : quietMs, loadingNow ? Math.max(maxWaitMs, 2200) : maxWaitMs);
@@ -2450,14 +2461,19 @@
 
   function stopInteractiveMessagePicker(doc, win) {
     try {
+      if (win && typeof win.__seedPickerCleanup === 'function') {
+        try { win.__seedPickerCleanup(); } catch (e0) {}
+        win.__seedPickerCleanup = null;
+      }
       if (doc && doc.querySelectorAll) {
         var badges = doc.querySelectorAll('.seedreflections-turn-picker-bar, #seedreflections-picker-dock, #seedreflections-picker-style');
         for (var i = 0; i < badges.length; i++) {
           if (badges[i] && badges[i].parentNode) badges[i].parentNode.removeChild(badges[i]);
         }
-        var marked = doc.querySelectorAll('[data-sr-pick-idx]');
+        var marked = doc.querySelectorAll('[data-sr-pick-idx], [data-sr-pick-key]');
         for (var j = 0; j < marked.length; j++) {
           marked[j].removeAttribute('data-sr-pick-idx');
+          marked[j].removeAttribute('data-sr-pick-key');
           marked[j].removeAttribute('data-sr-picked');
         }
       }
@@ -2494,13 +2510,21 @@
     return raw;
   }
 
+  function pickerTurnKey(t, fallbackIndex) {
+    if (t && t.domId) return 'id:' + String(t.domId);
+    if (t && t.text && !isHollowTurnPlaceholder(t.text)) {
+      return 'sig:' + contentSignature({ role: t.role, text: t.text });
+    }
+    return 'idx:' + String(fallbackIndex);
+  }
+
   function startInteractiveMessagePicker(doc, loc, win) {
     var site = siteFor(loc.hostname);
     if (!site) return { ok: false, message: 'Open a supported AI chat tab first.' };
     stopInteractiveMessagePicker(doc, win);
 
-    var turns = findSelectableTurnNodes(site, doc);
-    if (!turns.length) {
+    var initialRaw = findSelectableTurnNodes(site, doc);
+    if (!initialRaw.length) {
       return { ok: false, message: 'No selectable messages found on this page yet. Scroll to the messages you want and try again.' };
     }
 
@@ -2508,105 +2532,461 @@
     var style = doc.createElement('style');
     style.id = 'seedreflections-picker-style';
     style.textContent = [
-      '[data-sr-pick-idx]{position:relative !important;transition:outline-color .15s ease,background-color .15s ease;}',
+      '[data-sr-pick-key]{position:relative !important;transition:outline-color .15s ease,background-color .15s ease;}',
       '[data-sr-picked="1"]{outline:2.5px solid #22995a !important;outline-offset:4px !important;border-radius:10px !important;background:rgba(34,153,90,0.06) !important;}',
       '.seedreflections-turn-picker-bar{display:inline-flex;align-items:center;gap:6px;margin:4px 0 6px;padding:4px 8px;border-radius:999px;background:#0e141b;color:#f0f6fc;border:1.5px solid #30363d;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Inter,sans-serif;font-size:11.5px;line-height:1.2;z-index:2147483640;position:relative;box-shadow:0 4px 14px rgba(0,0,0,.35);}',
       '.seedreflections-turn-picker-bar[data-checked="1"]{border-color:#22995a;background:#0e2418;}',
       '.seedreflections-turn-picker-bar button{background:#1c2530;color:#e6edf3;border:1px solid #30363d;border-radius:999px;padding:2px 7px;font-size:11px;font-weight:600;cursor:pointer;}',
-      '.seedreflections-turn-picker-bar button:hover{border-color:#3fb950;color:#3fb950;}'
+      '.seedreflections-turn-picker-bar button:hover{border-color:#3fb950;color:#3fb950;}',
+      '#seedreflections-picker-dock .sr-pbtn{background:#1c2530;color:#e6edf3;border:1px solid #30363d;border-radius:7px;padding:4px 8px;font-size:11px;font-weight:600;cursor:pointer;}',
+      '#seedreflections-picker-dock .sr-pbtn:hover{border-color:#3fb950;color:#3fb950;}',
+      '#seedreflections-picker-dock .sr-pbtn:disabled{opacity:.5;cursor:default;}',
+      '#seedreflections-picker-dock input[type="number"]{background:#090d13;color:#f0f6fc;border:1px solid #30363d;border-radius:6px;padding:3px 6px;font-size:11.5px;width:58px;}'
     ].join('\n');
     (doc.head || doc.documentElement).appendChild(style);
 
-    var selected = {};
-    var bars = [];
+    // Persistent lazy-load-aware turn store: preserves hydrated text even after ChatGPT/Claude unmounts scrolled turns!
+    var turns = []; // ordered array of { key, role, text, domId, sig, _el }
+    var byKey = Object.create(null);
+    var hydratedByKey = Object.create(null);
+    var selectedKeys = Object.create(null);
+    var barsByKey = Object.create(null);
     var dockCountEl = null;
+    var dockStatusEl = null;
     var dockCaptureBtn = null;
+    var dockLoadOlderBtn = null;
+    var dockStopLoadBtn = null;
+    var customLastInput = null;
+    var rangeFromInput = null;
+    var rangeToInput = null;
+    var isClimbing = false;
+    var cancelClimb = false;
+    var reachedThreadTop = false;
+    var observer = null;
+    var scrollContainer = null;
+    var rescanTimer = null;
+
+    function buildTurnEntry(rawTurn, idx) {
+      var text = clean(rawTurn.text || '');
+      var hollow = !text || isHollowTurnPlaceholder(text);
+      var key = pickerTurnKey(rawTurn, idx);
+      var sig = contentSignature({ role: rawTurn.role, text: hollow ? key : text });
+      return {
+        key: key,
+        role: rawTurn.role,
+        text: hollow ? '' : text,
+        domId: rawTurn.domId || null,
+        sig: sig,
+        _el: rawTurn._el || null
+      };
+    }
+
+    function attachBarToTurn(entry, orderIdx) {
+      var el = entry._el;
+      if (!el || !el.insertBefore) return;
+      el.setAttribute('data-sr-pick-key', entry.key);
+      el.setAttribute('data-sr-pick-idx', String(orderIdx));
+      var existingBar = el.querySelector ? el.querySelector(':scope > .seedreflections-turn-picker-bar') : null;
+      if (!existingBar && el.firstChild && el.firstChild.className === 'seedreflections-turn-picker-bar') {
+        existingBar = el.firstChild;
+      }
+      var roleLabel = entry.role === 'user' ? 'You' : (site.label || 'AI');
+      var cachedText = hydratedByKey[entry.key] || entry.text || '';
+      var previewWords = cachedText ? (String(cachedText).trim().split(/\s+/).filter(Boolean).length + 'w') : 'unloaded — will hydrate';
+      if (existingBar) {
+        var existingSpan = existingBar.querySelector('span');
+        if (existingSpan) existingSpan.textContent = '#' + (orderIdx + 1) + ' · ' + roleLabel + ' (' + previewWords + ')';
+        barsByKey[entry.key] = existingBar;
+        return;
+      }
+      var bar = doc.createElement('div');
+      bar.className = 'seedreflections-turn-picker-bar';
+      bar.setAttribute('data-checked', selectedKeys[entry.key] ? '1' : '0');
+
+      var label = doc.createElement('label');
+      label.style.cssText = 'display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0;user-select:none;font-weight:600';
+      var cb = doc.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = !!selectedKeys[entry.key];
+      cb.style.cssText = 'margin:0;accent-color:#22995a;cursor:pointer';
+      cb.addEventListener('change', function () {
+        if (cb.checked) selectedKeys[entry.key] = true;
+        else delete selectedKeys[entry.key];
+        refreshUi();
+      });
+      var span = doc.createElement('span');
+      span.textContent = '#' + (orderIdx + 1) + ' · ' + roleLabel + ' (' + previewWords + ')';
+      label.appendChild(cb);
+      label.appendChild(span);
+      bar.appendChild(label);
+
+      var fromHere = doc.createElement('button');
+      fromHere.type = 'button';
+      fromHere.textContent = 'From here ↓';
+      fromHere.title = 'Select this message and every message below it';
+      fromHere.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        var curIdx = -1;
+        for (var fi = 0; fi < turns.length; fi++) {
+          if (turns[fi].key === entry.key) { curIdx = fi; break; }
+        }
+        if (curIdx < 0) return;
+        selectedKeys = Object.create(null);
+        for (var m = curIdx; m < turns.length; m++) selectedKeys[turns[m].key] = true;
+        refreshUi();
+      });
+      bar.appendChild(fromHere);
+
+      el.insertBefore(bar, el.firstChild);
+      barsByKey[entry.key] = bar;
+    }
+
+    function syncVisibleTurns(direction) {
+      var rawNow = findSelectableTurnNodes(site, doc);
+      if (!rawNow.length) return 0;
+      var incoming = [];
+      for (var i = 0; i < rawNow.length; i++) {
+        var ent = buildTurnEntry(rawNow[i], i);
+        if (ent.text && (!hydratedByKey[ent.key] || ent.text.length > hydratedByKey[ent.key].length)) {
+          hydratedByKey[ent.key] = ent.text;
+        }
+        incoming.push(ent);
+      }
+      var beforeLen = turns.length;
+      if (!turns.length) {
+        turns = incoming;
+      } else {
+        turns = mergeOrderedSnapshots(turns, incoming, direction || 'down');
+      }
+      // Refresh live DOM pointers & cached hydrated text for every known turn
+      var liveMap = Object.create(null);
+      for (var j = 0; j < incoming.length; j++) liveMap[incoming[j].key] = incoming[j];
+      byKey = Object.create(null);
+      for (var k = 0; k < turns.length; k++) {
+        var item = turns[k];
+        if (!item.key) item.key = pickerTurnKey(item, k);
+        if (liveMap[item.key] && liveMap[item.key]._el) {
+          item._el = liveMap[item.key]._el;
+        }
+        if (item.text && (!hydratedByKey[item.key] || item.text.length > hydratedByKey[item.key].length)) {
+          hydratedByKey[item.key] = item.text;
+        } else if (hydratedByKey[item.key]) {
+          item.text = hydratedByKey[item.key];
+        }
+        byKey[item.key] = item;
+        if (item._el && item._el.isConnected !== false) {
+          attachBarToTurn(item, k);
+        }
+      }
+      refreshUi();
+      return turns.length - beforeLen;
+    }
 
     function refreshUi() {
       var count = 0;
+      var cachedCount = 0;
       for (var k = 0; k < turns.length; k++) {
-        var on = !!selected[k];
+        var t = turns[k];
+        var on = !!selectedKeys[t.key];
         if (on) count++;
-        var el = turns[k]._el;
-        if (el) el.setAttribute('data-sr-picked', on ? '1' : '0');
-        if (bars[k]) {
-          bars[k].setAttribute('data-checked', on ? '1' : '0');
-          var cb = bars[k].querySelector('input[type="checkbox"]');
+        if (hydratedByKey[t.key]) cachedCount++;
+        var el = t._el;
+        if (el && el.isConnected !== false) {
+          el.setAttribute('data-sr-picked', on ? '1' : '0');
+          el.setAttribute('data-sr-pick-idx', String(k));
+        }
+        var bar = barsByKey[t.key];
+        if (bar && bar.isConnected !== false) {
+          bar.setAttribute('data-checked', on ? '1' : '0');
+          var cb = bar.querySelector('input[type="checkbox"]');
           if (cb) cb.checked = on;
+          var sp = bar.querySelector('span');
+          if (sp) {
+            var rl = t.role === 'user' ? 'You' : (site.label || 'AI');
+            var ct = hydratedByKey[t.key] || t.text || '';
+            var pw = ct ? (String(ct).trim().split(/\s+/).filter(Boolean).length + 'w') : 'unloaded — will hydrate';
+            sp.textContent = '#' + (k + 1) + ' · ' + rl + ' (' + pw + ')';
+          }
         }
       }
-      if (dockCountEl) dockCountEl.textContent = count + ' of ' + turns.length + ' selected';
+      if (dockCountEl) {
+        dockCountEl.textContent = count + ' of ' + turns.length + ' selected (' + cachedCount + ' cached)';
+      }
       if (dockCaptureBtn) {
-        dockCaptureBtn.disabled = count === 0;
+        dockCaptureBtn.disabled = count === 0 || isClimbing;
         dockCaptureBtn.textContent = count > 0 ? ('Capture ' + count + ' Selected') : 'Select messages above';
+      }
+      if (rangeToInput && !rangeToInput.value && turns.length) {
+        rangeToInput.placeholder = String(turns.length);
       }
     }
 
-    for (var i = 0; i < turns.length; i++) {
-      (function (idx) {
-        var t = turns[idx];
-        var el = t._el;
-        if (!el || !el.insertBefore) return;
-        el.setAttribute('data-sr-pick-idx', String(idx));
-        var bar = doc.createElement('div');
-        bar.className = 'seedreflections-turn-picker-bar';
-        bar.setAttribute('data-checked', '0');
-
-        var label = doc.createElement('label');
-        label.style.cssText = 'display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0;user-select:none;font-weight:600';
-        var cb = doc.createElement('input');
-        cb.type = 'checkbox';
-        cb.style.cssText = 'margin:0;accent-color:#22995a;cursor:pointer';
-        cb.addEventListener('change', function () {
-          selected[idx] = !!cb.checked;
-          refreshUi();
-        });
-        var roleLabel = t.role === 'user' ? 'You' : (site.label || 'AI');
-        var previewWords = t.text ? (String(t.text).trim().split(/\s+/).filter(Boolean).length + 'w') : 'unloaded — will hydrate';
-        var span = doc.createElement('span');
-        span.textContent = '#' + (idx + 1) + ' · ' + roleLabel + ' (' + previewWords + ')';
-        label.appendChild(cb);
-        label.appendChild(span);
-        bar.appendChild(label);
-
-        var fromHere = doc.createElement('button');
-        fromHere.type = 'button';
-        fromHere.textContent = 'From here ↓';
-        fromHere.title = 'Select this message and every message below it';
-        fromHere.addEventListener('click', function (ev) {
-          ev.preventDefault();
-          ev.stopPropagation();
-          selected = {};
-          for (var m = idx; m < turns.length; m++) selected[m] = true;
-          refreshUi();
-        });
-        bar.appendChild(fromHere);
-
-        el.insertBefore(bar, el.firstChild);
-        bars[idx] = bar;
-      })(i);
+    function setDockStatus(msg) {
+      if (dockStatusEl) dockStatusEl.textContent = msg || '';
     }
 
+    function getActiveScrollContainer() {
+      var anchorEl = null;
+      for (var i = 0; i < turns.length; i++) {
+        if (turns[i]._el && turns[i]._el.isConnected !== false) { anchorEl = turns[i]._el; break; }
+      }
+      var pool = listScrollContainers(doc, win, anchorEl);
+      return pool[0] || doc.scrollingElement || doc.documentElement || doc.body;
+    }
+
+    // Climb UP on demand so lazy-loaded threads (ChatGPT/Claude/Gemini) load at least `targetCount` turns
+    // and cache every hydrated message in memory before virtualization unmounts it!
+    async function loadOlderTurnsUntil(targetCount) {
+      if (isClimbing) return turns.length;
+      isClimbing = true;
+      cancelClimb = false;
+      if (dockLoadOlderBtn) dockLoadOlderBtn.disabled = true;
+      if (dockStopLoadBtn) dockStopLoadBtn.style.display = 'inline-block';
+      refreshUi();
+
+      var container = getActiveScrollContainer();
+      var origTop = Number(container.scrollTop || 0);
+      var unvirt = null;
+      try {
+        unvirt = prepareUnvirtualizedCapture(doc, win);
+        if (unvirt && unvirt.dispatchedBeforePrint) {
+          await sleep(160);
+          syncVisibleTurns('up');
+        }
+        var maxSteps = targetCount === Infinity ? 450 : Math.min(450, Math.max(40, Math.ceil(targetCount * 2)));
+        var step = 0;
+        var stableTop = 0;
+        var prevH = Number(container.scrollHeight || 0);
+        var prevLen = turns.length;
+        var prevTopKey = turns.length ? turns[0].key : '';
+
+        while (!cancelClimb && step < maxSteps && turns.length < targetCount) {
+          setDockStatus('Loading older lazy-loaded turns… (' + turns.length + (targetCount < Infinity ? (' / ' + targetCount) : '') + ' loaded)');
+          // Climb upward by ~80% viewport or jump to top to trigger lazy-load batches
+          var ch = Math.max(240, Number(container.clientHeight || (win && win.innerHeight) || 700));
+          var curTop = Number(container.scrollTop || 0);
+          if (curTop > 12) {
+            scrollToPos(container, Math.max(0, curTop - Math.floor(ch * 0.85)), win);
+          } else {
+            // Bounce slightly when already at top so IntersectionObserver lazy-loaders trigger
+            scrollToPos(container, 48, win);
+            await sleep(55);
+            scrollToPos(container, 0, win);
+          }
+          var loading = isHistoryLoading(doc, container);
+          await waitForSettle(container, win, loading ? 320 : 160, loading ? 2200 : 1100);
+          step++;
+          syncVisibleTurns('up');
+
+          var newH = Number(container.scrollHeight || 0);
+          var atZero = Number(container.scrollTop || 0) <= 6;
+          var newTopKey = turns.length ? turns[0].key : '';
+          var stillLoading = isHistoryLoading(doc, container);
+          if (!stillLoading && atZero && Math.abs(newH - prevH) <= 24 && turns.length === prevLen && newTopKey === prevTopKey) {
+            stableTop++;
+            if (stableTop >= 3) {
+              reachedThreadTop = true;
+              break;
+            }
+          } else {
+            stableTop = 0;
+          }
+          prevH = newH;
+          prevLen = turns.length;
+          prevTopKey = newTopKey;
+        }
+        // Restore near bottom/original scroll position if user asked for Last N so latest turns remain visible
+        try {
+          if (targetCount < Infinity) {
+            scrollToPos(container, Math.max(0, Number(container.scrollHeight || 0) - Number(container.clientHeight || 700)), win);
+            await sleep(120);
+            syncVisibleTurns('down');
+          } else {
+            scrollToPos(container, origTop, win);
+          }
+        } catch (eR) {}
+      } finally {
+        restoreUnvirtualizedCapture(unvirt);
+        isClimbing = false;
+        if (dockLoadOlderBtn) dockLoadOlderBtn.disabled = false;
+        if (dockStopLoadBtn) dockStopLoadBtn.style.display = 'none';
+        if (reachedThreadTop) {
+          setDockStatus('Reached top of thread · ' + turns.length + ' turns loaded & cached.');
+        } else if (cancelClimb) {
+          setDockStatus('Stopped loading · ' + turns.length + ' turns ready.');
+        } else {
+          setDockStatus(turns.length + ' turns loaded & cached (scroll or click ↑ Load older for more).');
+        }
+        refreshUi();
+      }
+      return turns.length;
+    }
+
+    async function selectLastN(n) {
+      var want = Math.max(1, parseInt(n, 10) || 10);
+      if (turns.length < want && !reachedThreadTop) {
+        await loadOlderTurnsUntil(want);
+      }
+      selectedKeys = Object.create(null);
+      var start = Math.max(0, turns.length - want);
+      for (var m = start; m < turns.length; m++) selectedKeys[turns[m].key] = true;
+      refreshUi();
+      setDockStatus('Selected last ' + Math.min(want, turns.length) + ' of ' + turns.length + ' loaded turns.');
+    }
+
+    async function selectRange(fromNum, toNum) {
+      var a = Math.max(1, parseInt(fromNum, 10) || 1);
+      var b = Math.max(a, parseInt(toNum, 10) || turns.length || a);
+      if (turns.length < b && !reachedThreadTop) {
+        await loadOlderTurnsUntil(b);
+      }
+      selectedKeys = Object.create(null);
+      var lo = Math.max(0, a - 1);
+      var hi = Math.min(turns.length - 1, b - 1);
+      for (var m = lo; m <= hi; m++) selectedKeys[turns[m].key] = true;
+      refreshUi();
+      setDockStatus('Selected turns #' + (lo + 1) + '–#' + (hi + 1) + ' (' + Math.max(0, hi - lo + 1) + ' turns).');
+    }
+
+    // Build floating on-page dock with full presets + arbitrary Last N + Range + Load Older
     var dock = doc.createElement('div');
     dock.id = 'seedreflections-picker-dock';
-    dock.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483647;background:#0e141b;color:#f0f6fc;border:1.5px solid #22995a;border-radius:12px;padding:12px 14px;box-shadow:0 14px 36px rgba(0,0,0,.5);font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Inter,sans-serif;font-size:12.5px;min-width:290px';
+    dock.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483647;background:#0e141b;color:#f0f6fc;border:1.5px solid #22995a;border-radius:12px;padding:12px 14px;box-shadow:0 14px 36px rgba(0,0,0,.55);font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Inter,sans-serif;font-size:12px;width:348px;max-width:calc(100vw - 24px)';
 
     var dHead = doc.createElement('div');
-    dHead.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px';
+    dHead.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px';
     var dTitle = doc.createElement('strong');
     dTitle.style.color = '#3fb950';
     dTitle.textContent = 'SeedReflections · Pick Messages';
     dockCountEl = doc.createElement('span');
-    dockCountEl.style.cssText = 'font-size:11.5px;color:#9aa7b8';
+    dockCountEl.style.cssText = 'font-size:11px;color:#9aa7b8;text-align:right';
     dHead.appendChild(dTitle);
     dHead.appendChild(dockCountEl);
     dock.appendChild(dHead);
 
-    var dHint = doc.createElement('div');
-    dHint.style.cssText = 'font-size:11.5px;color:#c9d1d9;margin-bottom:8px';
-    dHint.textContent = 'Check specific turns or click "From here ↓" on any turn to isolate a section.';
-    dock.appendChild(dHint);
+    dockStatusEl = doc.createElement('div');
+    dockStatusEl.style.cssText = 'font-size:11px;color:#8b949e;margin-bottom:8px;line-height:1.35';
+    dockStatusEl.textContent = 'Pick any Last N (e.g. 60, 80, 100), range, or click "From here ↓". Lazy-loaded turns auto-load & cache.';
+    dock.appendChild(dockStatusEl);
 
+    // Row 1: Quick presets (Last 10 / 25 / 50 / 80 / All / AI only)
+    var presetRow = doc.createElement('div');
+    presetRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:5px;margin-bottom:7px';
+    [10, 25, 50, 80].forEach(function (cnt) {
+      var b = doc.createElement('button');
+      b.type = 'button';
+      b.className = 'sr-pbtn';
+      b.textContent = 'Last ' + cnt;
+      b.onclick = function () { return selectLastN(cnt); };
+      presetRow.appendChild(b);
+    });
+    var btnAll = doc.createElement('button');
+    btnAll.type = 'button';
+    btnAll.className = 'sr-pbtn';
+    btnAll.textContent = 'All';
+    btnAll.onclick = async function () {
+      if (!reachedThreadTop) await loadOlderTurnsUntil(Infinity);
+      selectedKeys = Object.create(null);
+      for (var m = 0; m < turns.length; m++) selectedKeys[turns[m].key] = true;
+      refreshUi();
+    };
+    var btnAiOnly = doc.createElement('button');
+    btnAiOnly.type = 'button';
+    btnAiOnly.className = 'sr-pbtn';
+    btnAiOnly.textContent = 'AI only';
+    btnAiOnly.title = 'Keep only AI replies among currently selected (or all loaded if none selected)';
+    btnAiOnly.onclick = function () {
+      var hasSel = Object.keys(selectedKeys).length > 0;
+      var next = Object.create(null);
+      for (var m = 0; m < turns.length; m++) {
+        var t = turns[m];
+        if (t.role !== 'user' && (!hasSel || selectedKeys[t.key])) next[t.key] = true;
+      }
+      selectedKeys = next;
+      refreshUi();
+    };
+    presetRow.appendChild(btnAll);
+    presetRow.appendChild(btnAiOnly);
+    dock.appendChild(presetRow);
+
+    // Row 2: Custom Last [ N ] + Custom Range # [from] - [to]
+    var customRow = doc.createElement('div');
+    customRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px;padding:6px 8px;border-radius:8px;background:#131b24;border:1px solid #26303d';
+
+    var lastLbl = doc.createElement('span');
+    lastLbl.style.cssText = 'font-size:11px;color:#c9d1d9;font-weight:600';
+    lastLbl.textContent = 'Last';
+    customLastInput = doc.createElement('input');
+    customLastInput.type = 'number';
+    customLastInput.min = '1';
+    customLastInput.max = '5000';
+    customLastInput.value = '80';
+    customLastInput.setAttribute('aria-label', 'Custom last N messages');
+    var btnLastGo = doc.createElement('button');
+    btnLastGo.type = 'button';
+    btnLastGo.className = 'sr-pbtn';
+    btnLastGo.textContent = 'Go';
+    btnLastGo.onclick = function () { return selectLastN(customLastInput.value); };
+
+    var rangeLbl = doc.createElement('span');
+    rangeLbl.style.cssText = 'font-size:11px;color:#c9d1d9;font-weight:600;margin-left:4px';
+    rangeLbl.textContent = '#';
+    rangeFromInput = doc.createElement('input');
+    rangeFromInput.type = 'number';
+    rangeFromInput.min = '1';
+    rangeFromInput.placeholder = '1';
+    rangeFromInput.style.width = '48px';
+    rangeFromInput.setAttribute('aria-label', 'Range start turn');
+    var dash = doc.createElement('span');
+    dash.textContent = '–';
+    dash.style.color = '#8b949e';
+    rangeToInput = doc.createElement('input');
+    rangeToInput.type = 'number';
+    rangeToInput.min = '1';
+    rangeToInput.placeholder = '80';
+    rangeToInput.style.width = '48px';
+    rangeToInput.setAttribute('aria-label', 'Range end turn');
+    var btnRangeGo = doc.createElement('button');
+    btnRangeGo.type = 'button';
+    btnRangeGo.className = 'sr-pbtn';
+    btnRangeGo.textContent = 'Pick';
+    btnRangeGo.onclick = function () { return selectRange(rangeFromInput.value || 1, rangeToInput.value || turns.length); };
+
+    customRow.appendChild(lastLbl);
+    customRow.appendChild(customLastInput);
+    customRow.appendChild(btnLastGo);
+    customRow.appendChild(rangeLbl);
+    customRow.appendChild(rangeFromInput);
+    customRow.appendChild(dash);
+    customRow.appendChild(rangeToInput);
+    customRow.appendChild(btnRangeGo);
+    dock.appendChild(customRow);
+
+    // Row 3: Lazy-load controls (Load older + Stop)
+    var loadRow = doc.createElement('div');
+    loadRow.style.cssText = 'display:flex;gap:6px;align-items:center;margin-bottom:8px';
+    dockLoadOlderBtn = doc.createElement('button');
+    dockLoadOlderBtn.type = 'button';
+    dockLoadOlderBtn.className = 'sr-pbtn';
+    dockLoadOlderBtn.style.flex = '1 1 auto';
+    dockLoadOlderBtn.textContent = '↑ Load +40 older lazy turns';
+    dockLoadOlderBtn.onclick = function () { return loadOlderTurnsUntil(turns.length + 40); };
+
+    dockStopLoadBtn = doc.createElement('button');
+    dockStopLoadBtn.type = 'button';
+    dockStopLoadBtn.className = 'sr-pbtn';
+    dockStopLoadBtn.style.display = 'none';
+    dockStopLoadBtn.style.borderColor = '#d29922';
+    dockStopLoadBtn.style.color = '#fbbf24';
+    dockStopLoadBtn.textContent = 'Stop';
+    dockStopLoadBtn.onclick = function () { cancelClimb = true; };
+
+    loadRow.appendChild(dockLoadOlderBtn);
+    loadRow.appendChild(dockStopLoadBtn);
+    dock.appendChild(loadRow);
+
+    // Row 4: Primary actions (Capture / Clear / Cancel)
     var dBtns = doc.createElement('div');
     dBtns.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center';
 
@@ -2615,57 +2995,57 @@
     dockCaptureBtn.style.cssText = 'background:#22995a;color:#fff;border:0;border-radius:8px;padding:7px 12px;font-size:12px;font-weight:700;cursor:pointer;flex:1 1 auto';
     dockCaptureBtn.disabled = true;
 
-    var btnLast10 = doc.createElement('button');
-    btnLast10.type = 'button';
-    btnLast10.textContent = 'Last 10';
-    btnLast10.style.cssText = 'background:#1c2530;color:#e6edf3;border:1px solid #30363d;border-radius:8px;padding:6px 9px;font-size:11.5px;font-weight:600;cursor:pointer';
-    btnLast10.onclick = function () {
-      selected = {};
-      for (var m = Math.max(0, turns.length - 10); m < turns.length; m++) selected[m] = true;
-      refreshUi();
-    };
-
     var btnClear = doc.createElement('button');
     btnClear.type = 'button';
+    btnClear.className = 'sr-pbtn';
     btnClear.textContent = 'Clear';
-    btnClear.style.cssText = 'background:#1c2530;color:#e6edf3;border:1px solid #30363d;border-radius:8px;padding:6px 9px;font-size:11.5px;font-weight:600;cursor:pointer';
-    btnClear.onclick = function () { selected = {}; refreshUi(); };
+    btnClear.onclick = function () { selectedKeys = Object.create(null); refreshUi(); };
 
     var btnCancel = doc.createElement('button');
     btnCancel.type = 'button';
-    btnCancel.textContent = 'Cancel';
     btnCancel.style.cssText = 'background:transparent;color:#9aa7b8;border:1px solid #30363d;border-radius:8px;padding:6px 9px;font-size:11.5px;cursor:pointer';
+    btnCancel.textContent = 'Cancel';
     btnCancel.onclick = function () { stopInteractiveMessagePicker(doc, win); };
 
     dockCaptureBtn.onclick = async function () {
-      var pickedIndices = [];
-      for (var k = 0; k < turns.length; k++) if (selected[k]) pickedIndices.push(k);
-      if (!pickedIndices.length) return;
+      var picked = [];
+      for (var k = 0; k < turns.length; k++) {
+        if (selectedKeys[turns[k].key]) picked.push(turns[k]);
+      }
+      if (!picked.length) return;
       dockCaptureBtn.disabled = true;
-      dockCaptureBtn.textContent = 'Hydrating & capturing…';
+      dockCaptureBtn.textContent = 'Hydrating & capturing ' + picked.length + '…';
 
-      var unvirt = beginUnvirtualizedCapture(doc, win);
+      var unvirt = prepareUnvirtualizedCapture(doc, win);
       var collected = [];
       var skippedHollow = 0;
       try {
-        for (var p = 0; p < pickedIndices.length; p++) {
-          var tObj = turns[pickedIndices[p]];
+        for (var p = 0; p < picked.length; p++) {
+          var tObj = picked[p];
+          // 1) Prefer already-cached hydrated text (survives virtualizer unmount on long lazy threads!)
+          var textNow = hydratedByKey[tObj.key] || tObj.text || '';
           var el = tObj._el;
-          if (el && typeof el.scrollIntoView === 'function') {
-            try { el.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (e) {
-              try { el.scrollIntoView(); } catch (e2) {}
+          if ((!textNow || isHollowTurnPlaceholder(textNow)) && el && el.isConnected !== false) {
+            if (typeof el.scrollIntoView === 'function') {
+              try { el.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (e) {
+                try { el.scrollIntoView(); } catch (e2) {}
+              }
+            }
+            // Poll up to 1,200ms (10 x 120ms) for lazy-loaded / virtualized turns to hydrate
+            for (var attempt = 0; attempt < 10; attempt++) {
+              textNow = clean(site.platform === 'chatgpt' ? extractChatGptTurnBody(el) : markdownOf(el));
+              if (textNow && !isHollowTurnPlaceholder(textNow)) break;
+              await sleep(120);
             }
           }
-          // Give virtualized turns (e.g. ChatGPT max-length threads) a brief beat to hydrate in-viewport
-          var textNow = site.platform === 'chatgpt' ? extractChatGptTurnBody(el) : markdownOf(el);
-          if (!textNow || isHollowTurnPlaceholder(textNow)) {
-            await sleep(220);
-            textNow = site.platform === 'chatgpt' ? extractChatGptTurnBody(el) : markdownOf(el);
-          }
           if (textNow && !isHollowTurnPlaceholder(textNow)) {
+            hydratedByKey[tObj.key] = textNow;
             collected.push({ role: tObj.role, text: textNow, domId: tObj.domId || null });
           } else {
             skippedHollow++;
+          }
+          if (p % 5 === 0) {
+            dockCaptureBtn.textContent = 'Capturing ' + (p + 1) + ' / ' + picked.length + '…';
           }
         }
         // Also capture any open ChatGPT Canvas document pane if visible and not already in collected
@@ -2687,7 +3067,7 @@
       var curUrl = (loc && loc.origin ? loc.origin : '') + (loc && loc.pathname ? loc.pathname : '');
       var notice = 'Isolated ' + collected.length + ' selected message' + (collected.length === 1 ? '' : 's');
       if (skippedHollow > 0) {
-        notice += ' · ' + skippedHollow + ' empty/unloaded ChatGPT shell' + (skippedHollow === 1 ? '' : 's') + ' skipped (use ChatGPT Data Export if ChatGPT unloaded them)';
+        notice += ' · ' + skippedHollow + ' empty/unloaded shell' + (skippedHollow === 1 ? '' : 's') + ' skipped (use ↑ Load older or ChatGPT Data Export if unloaded)';
       }
       var res = collected.length
         ? buildResult(site, doc, loc, collected, {
@@ -2698,7 +3078,7 @@
             skippedHollow: skippedHollow,
             notice: notice
           })
-        : { ok: false, platform: site.platform, message: 'All ' + skippedHollow + ' selected turn(s) were empty/unloaded shells on ChatGPT. Use ChatGPT Data Export to recover unloaded max-length turns.' };
+        : { ok: false, platform: site.platform, message: 'All ' + skippedHollow + ' selected turn(s) were empty/unloaded shells. Click "↑ Load older" first or use ChatGPT Data Export.' };
 
       var job = {
         status: 'done',
@@ -2720,12 +3100,45 @@
     };
 
     dBtns.appendChild(dockCaptureBtn);
-    dBtns.appendChild(btnLast10);
     dBtns.appendChild(btnClear);
     dBtns.appendChild(btnCancel);
     dock.appendChild(dBtns);
     doc.body.appendChild(dock);
-    refreshUi();
+
+    // Initial scan & live MutationObserver + scroll listener so manually scrolled lazy-loaded turns auto-join the picker!
+    syncVisibleTurns('down');
+
+    function scheduleRescan() {
+      if (isClimbing) return;
+      if (rescanTimer) clearTimeout(rescanTimer);
+      rescanTimer = setTimeout(function () {
+        rescanTimer = null;
+        if (win && win.__seedPickerActive) syncVisibleTurns('down');
+      }, 250);
+    }
+
+    scrollContainer = getActiveScrollContainer();
+    if (scrollContainer && typeof scrollContainer.addEventListener === 'function') {
+      scrollContainer.addEventListener('scroll', scheduleRescan, { passive: true });
+    }
+    if (win && typeof win.MutationObserver === 'function' && doc.body) {
+      try {
+        observer = new win.MutationObserver(scheduleRescan);
+        observer.observe(doc.body, { childList: true, subtree: true });
+      } catch (eObs) {}
+    }
+
+    if (win) {
+      win.__seedPickerCleanup = function () {
+        cancelClimb = true;
+        if (rescanTimer) { clearTimeout(rescanTimer); rescanTimer = null; }
+        if (observer) { try { observer.disconnect(); } catch (e) {} observer = null; }
+        if (scrollContainer && typeof scrollContainer.removeEventListener === 'function') {
+          try { scrollContainer.removeEventListener('scroll', scheduleRescan); } catch (e) {}
+        }
+      };
+    }
+
     return { ok: true, selectableCount: turns.length };
   }
 

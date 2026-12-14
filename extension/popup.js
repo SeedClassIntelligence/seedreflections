@@ -114,19 +114,36 @@
     updateSelectionSummaryUi();
   }
 
-  function applySelectionPreset(mode) {
+  function applySelectionPreset(mode, argA, argB) {
     var listEl = $('msg-select-list');
     if (!listEl || !captured || !captured.messages) return;
     var total = captured.messages.length;
     var cbs = listEl.querySelectorAll('input[type="checkbox"]');
     var next = [];
+    var lastN = 0;
+    if (mode === 'last10') lastN = 10;
+    else if (mode === 'last20') lastN = 20;
+    else if (mode === 'last25') lastN = 25;
+    else if (mode === 'last50') lastN = 50;
+    else if (mode === 'last80') lastN = 80;
+    else if (mode === 'last100') lastN = 100;
+    else if (mode === 'lastN') lastN = Math.max(1, parseInt(argA, 10) || 10);
+
+    var rangeLo = -1, rangeHi = -1;
+    if (mode === 'range') {
+      var a = Math.max(1, parseInt(argA, 10) || 1);
+      var b = Math.max(a, parseInt(argB, 10) || total);
+      rangeLo = Math.max(0, a - 1);
+      rangeHi = Math.min(total - 1, b - 1);
+    }
+
     for (var i = 0; i < cbs.length; i++) {
       var idx = parseInt(cbs[i].dataset.msgIdx, 10);
       var msg = captured.messages[idx];
       var on = false;
       if (mode === 'all') on = true;
-      else if (mode === 'last10') on = idx >= Math.max(0, total - 10);
-      else if (mode === 'last20') on = idx >= Math.max(0, total - 20);
+      else if (lastN > 0) on = idx >= Math.max(0, total - lastN);
+      else if (mode === 'range') on = idx >= rangeLo && idx <= rangeHi;
       else if (mode === 'ai') on = !!(msg && msg.role !== 'user');
       else if (mode === 'none') on = false;
       cbs[i].checked = on;
@@ -134,6 +151,20 @@
     }
     selectedIndices = next;
     updateSelectionSummaryUi();
+  }
+
+  function filterMessageSelectorRows(query) {
+    var listEl = $('msg-select-list');
+    if (!listEl || !captured || !captured.messages) return;
+    var q = String(query || '').trim().toLowerCase();
+    var rows = listEl.querySelectorAll('.msg-select-row');
+    for (var i = 0; i < rows.length; i++) {
+      var cb = rows[i].querySelector('input[type="checkbox"]');
+      var idx = cb ? parseInt(cb.dataset.msgIdx, 10) : i;
+      var msg = captured.messages[idx];
+      var hay = ('#' + (idx + 1) + ' ' + String((msg && msg.text) || '')).toLowerCase();
+      rows[i].style.display = (!q || hay.indexOf(q) !== -1) ? '' : 'none';
+    }
   }
 
   function renderCaptured(result, extraNotice) {
@@ -552,9 +583,21 @@
   if ($('pick-local')) $('pick-local').addEventListener('click', launchOnPageMessagePicker);
   if ($('sel-all')) $('sel-all').addEventListener('click', function () { applySelectionPreset('all'); });
   if ($('sel-last10')) $('sel-last10').addEventListener('click', function () { applySelectionPreset('last10'); });
-  if ($('sel-last20')) $('sel-last20').addEventListener('click', function () { applySelectionPreset('last20'); });
+  if ($('sel-last25')) $('sel-last25').addEventListener('click', function () { applySelectionPreset('last25'); });
+  if ($('sel-last50')) $('sel-last50').addEventListener('click', function () { applySelectionPreset('last50'); });
+  if ($('sel-last80')) $('sel-last80').addEventListener('click', function () { applySelectionPreset('last80'); });
+  if ($('sel-last100')) $('sel-last100').addEventListener('click', function () { applySelectionPreset('last100'); });
   if ($('sel-ai')) $('sel-ai').addEventListener('click', function () { applySelectionPreset('ai'); });
   if ($('sel-none')) $('sel-none').addEventListener('click', function () { applySelectionPreset('none'); });
+  if ($('sel-custom-n-go')) $('sel-custom-n-go').addEventListener('click', function () {
+    applySelectionPreset('lastN', $('sel-custom-n') ? $('sel-custom-n').value : 80);
+  });
+  if ($('sel-range-go')) $('sel-range-go').addEventListener('click', function () {
+    applySelectionPreset('range', $('sel-range-from') ? $('sel-range-from').value : 1, $('sel-range-to') ? $('sel-range-to').value : 80);
+  });
+  if ($('sel-filter-q')) $('sel-filter-q').addEventListener('input', function () {
+    filterMessageSelectorRows(this.value);
+  });
 
   async function printCurrentTabPage() {
     setError('');
