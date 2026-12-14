@@ -19,8 +19,8 @@ class ArtifactCreateBody(BaseModel):
     kind: str | None = Field(default=None)
     type: str | None = Field(default=None)
     title: str = Field(..., min_length=1, max_length=200)
-    content_md: str | None = Field(default=None, max_length=200000)
-    content: str | None = Field(default=None, max_length=200000)
+    content_md: str | None = Field(default=None, max_length=5_000_000)
+    content: str | None = Field(default=None, max_length=5_000_000)
     status: str | None = Field(default="draft", max_length=40)
     project_id: str | None = None
     seed_id: str | None = None
@@ -31,10 +31,15 @@ class ArtifactCreateBody(BaseModel):
 
 class ArtifactUpdateBody(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
-    content_md: str | None = Field(default=None, max_length=200000)
-    content: str | None = Field(default=None, max_length=200000)
+    content_md: str | None = Field(default=None, max_length=5_000_000)
+    content: str | None = Field(default=None, max_length=5_000_000)
     status: str | None = Field(default=None, max_length=40)
+    project_id: str | None = Field(default=None, max_length=120)
     evidence_manifest: list[dict[str, Any]] | None = Field(default=None)
+
+
+class ArtifactProjectBody(BaseModel):
+    project_id: str | None = Field(default=None, max_length=120)
 
 
 class ArtifactSignatureBody(BaseModel):
@@ -187,6 +192,34 @@ def update_artifact_post(
 ):
     """Legacy consumer-dashboard compatibility alias for artifact updates."""
     return _update_artifact_impl(artifact_id, body, session, runtime)
+
+
+@router.patch("/artifacts/{artifact_id}/project")
+def assign_artifact_project(
+    artifact_id: str,
+    body: ArtifactProjectBody,
+    session: SessionContext = Depends(require_editor),
+    runtime: AppRuntime = Depends(get_runtime),
+):
+    """Assign (or unassign) a saved artifact to a workspace Project."""
+    proj_name = None
+    if body.project_id:
+        from scia_api.routers.projects import find_project_meta
+
+        meta = find_project_meta(session.workspace_id, body.project_id)
+        if meta:
+            proj_name = meta.get("name")
+    updated = runtime.repo.assign_artifact_project(
+        session.workspace_id,
+        artifact_id,
+        body.project_id,
+        project_name=proj_name,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Artifact not found")
+    norm = archive_bridge.normalize_artifact(updated)
+    archive_bridge.sync_artifact_to_legacy(runtime, session.workspace_id, norm)
+    return {"artifact": norm}
 
 
 @router.post("/artifacts/{artifact_id}/signature")

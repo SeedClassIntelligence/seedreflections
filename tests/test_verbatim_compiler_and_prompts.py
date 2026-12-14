@@ -153,6 +153,16 @@ class VerbatimCompilerAndPromptsTests(unittest.TestCase):
         self.assertIn("VERBATIM_MARKER_01", stored["content_md"])
         self.assertIn("VERBATIM_MARKER_43", stored["content_md"])
 
+        # 2b) Assign compiled artifact to a Project via PATCH /api/v2/artifacts/{id}/project
+        proj_resp = client.patch(
+            f"/api/v2/artifacts/{data['artifact_id']}/project",
+            json={"project_id": "proj_seedflow_43"},
+        )
+        self.assertEqual(proj_resp.status_code, 200, proj_resp.text)
+        self.assertEqual(proj_resp.json()["artifact"].get("project_id"), "proj_seedflow_43")
+        reloaded = rt.repo.get_artifact("local", data["artifact_id"])
+        self.assertEqual(reloaded.get("project_id"), "proj_seedflow_43")
+
         # 3) HTTP POST compile-artifact (direct Markdown download)
         dl = client.post(
             f"/api/v2/conversations/{mikh_id}/compile-artifact",

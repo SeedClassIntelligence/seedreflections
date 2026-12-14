@@ -715,10 +715,17 @@ class UnifiedArchiveRepository:
             else:
                 aid = uuid.uuid4().hex
                 next_version = 1
+                pid = str(project_id).strip() if project_id else None
+                if pid:
+                    conn.execute(
+                        """INSERT OR IGNORE INTO projects(id, workspace_id, name, status, goal_summary, created_at, updated_at)
+                           VALUES(?, ?, ?, 'active', '', ?, ?)""",
+                        (pid, ws, pid, now, now),
+                    )
                 conn.execute(
                     """INSERT INTO artifacts(id, workspace_id, project_id, seed_id, kind, title, state, current_version, created_by, created_at, updated_at)
                        VALUES(?, ?, ?, ?, ?, ?, 'draft', 1, ?, ?, ?)""",
-                    (aid, ws, project_id, seed_id, kind, title.strip(), created_by, now, now),
+                    (aid, ws, pid, seed_id, kind, title.strip(), created_by, now, now),
                 )
                 conn.execute(
                     """INSERT INTO artifact_versions(
@@ -728,6 +735,36 @@ class UnifiedArchiveRepository:
                     (uuid.uuid4().hex, ws, aid, content_md, digest, manifest_json, now),
                 )
         return self.get_artifact(ws, aid)
+
+    def assign_artifact_project(
+        self,
+        workspace_id: str,
+        artifact_id: str,
+        project_id: str | None,
+        *,
+        project_name: str | None = None,
+    ) -> dict[str, Any] | None:
+        ws = _require_workspace(workspace_id)
+        now = _now()
+        pid = str(project_id).strip() if project_id else None
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT id FROM artifacts WHERE workspace_id = ? AND id = ?",
+                (ws, artifact_id),
+            ).fetchone()
+            if not row:
+                return None
+            if pid:
+                conn.execute(
+                    """INSERT OR IGNORE INTO projects(id, workspace_id, name, status, goal_summary, created_at, updated_at)
+                       VALUES(?, ?, ?, 'active', '', ?, ?)""",
+                    (pid, ws, str(project_name or pid), now, now),
+                )
+            conn.execute(
+                "UPDATE artifacts SET project_id = ?, updated_at = ? WHERE workspace_id = ? AND id = ?",
+                (pid, now, ws, artifact_id),
+            )
+        return self.get_artifact(ws, artifact_id)
 
     def record_artifact_signature(self, workspace_id: str, artifact_id: str, signature_id: str, certificate_url: str) -> dict[str, Any] | None:
         ws = _require_workspace(workspace_id)

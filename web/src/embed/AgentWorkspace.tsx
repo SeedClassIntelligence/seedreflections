@@ -209,6 +209,7 @@ interface ArtifactRecord {
   content?: string;
   status?: string;
   state?: string;
+  project_id?: string | null;
   current_version?: number;
   signature_state?: string;
   certificate_url?: string | null;
@@ -3156,16 +3157,101 @@ export const AgentWorkspace: React.FC<{
     }
   };
 
-  const exportCanvasMarkdown = () => {
-    if (!canvasArtifact) return;
-    const md = `# ${canvasArtifact.title}\n\n${canvasArtifact.content_md || canvasArtifact.content || ""}\n`;
-    const blob = new Blob([md], { type: "text/markdown" });
+  const resolveArtifactFullContent = async (art: ArtifactRecord): Promise<{ title: string; md: string; full: ArtifactRecord }> => {
+    const existing = art.content_md || art.content || "";
+    const aid = art.artifact_id || art.id || "";
+    if (existing.trim() || !aid) {
+      return { title: art.title || "artifact", md: existing, full: art };
+    }
+    try {
+      const resp = await apiJson<{ artifact: ArtifactRecord }>(`/api/v2/artifacts/${encodeURIComponent(aid)}`);
+      const loaded = resp.artifact || art;
+      return { title: loaded.title || art.title || "artifact", md: loaded.content_md || loaded.content || "", full: loaded };
+    } catch {
+      return { title: art.title || "artifact", md: existing, full: art };
+    }
+  };
+
+  const downloadArtifactMarkdown = async (art: ArtifactRecord) => {
+    const { title, md } = await resolveArtifactFullContent(art);
+    const hasHeading = md.trimStart().startsWith("# ");
+    const body = hasHeading ? `${md}\n` : `# ${title}\n\n${md}\n`;
+    const blob = new Blob([body], { type: "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${canvasArtifact.title.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "artifact"}.md`;
+    a.download = `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "artifact"}.md`;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
+  const copyArtifactMarkdown = async (art: ArtifactRecord) => {
+    const { title, md } = await resolveArtifactFullContent(art);
+    const body = md.trimStart().startsWith("# ") ? md : `# ${title}\n\n${md}`;
+    try {
+      await navigator.clipboard.writeText(body);
+      setCanvasNotice(`Copied "${title}" to clipboard.`);
+    } catch {
+      setCanvasNotice("Could not access clipboard — use Export MD instead.");
+    }
+  };
+
+  const attachArtifactToThread = async (art: ArtifactRecord) => {
+    const { title, md } = await resolveArtifactFullContent(art);
+    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "artifact";
+    const fname = `${slug}.md`;
+    setAttachedFiles((prev) => {
+      if (prev.some((f) => f.filename === fname)) return prev;
+      return [
+        ...prev,
+        {
+          filename: fname,
+          kind: "markdown",
+          mime_type: "text/markdown",
+          bytes: md.length,
+          preview: md.slice(0, 220),
+          text: md,
+          total_chars: md.length,
+          truncated: false,
+        },
+      ];
+    });
+    setCanvasNotice(`Attached "${title}" to the current chat composer.`);
+  };
+
+  const assignArtifactToProject = async (art: ArtifactRecord, projectId: string) => {
+    const aid = art.artifact_id || art.id || "";
+    if (!aid) return;
+    const pid = projectId.trim() || null;
+    try {
+      const resp = await apiJson<{ artifact: ArtifactRecord }>(`/api/v2/artifacts/${encodeURIComponent(aid)}/project`, {
+        method: "PATCH",
+        body: JSON.stringify({ project_id: pid }),
+      });
+      const updated = resp.artifact || { ...art, project_id: pid };
+      if (canvasArtifact && (canvasArtifact.artifact_id || canvasArtifact.id) === aid) {
+        setCanvasArtifact(updated);
+      }
+      setTurns((prev) =>
+        prev.map((t) => ({
+          ...t,
+          drafts: t.drafts?.map((d) => ((d.artifact_id || d.id) === aid ? { ...d, project_id: pid } : d)),
+        }))
+      );
+      const pName = pid ? projectsList.find((p) => (p.project_id || p.id) === pid)?.name || "project" : "";
+      setCanvasNotice(pid ? `Added "${updated.title}" to project "${pName}".` : `Removed "${updated.title}" from project.`);
+      void loadSourcesAndArtifacts();
+      callbacks?.onArtifactSaved?.();
+    } catch (err) {
+      setCanvasNotice((err as Error).message || "Could not assign artifact to project.");
+    }
+  };
+
+  const exportCanvasMarkdown = () => {
+    if (!canvasArtifact) return;
+    void downloadArtifactMarkdown(canvasArtifact);
   };
 
   const signCanvasArtifact = async () => {
@@ -5693,7 +5779,31 @@ export const AgentWorkspace: React.FC<{
                                 </span>
                                 <span className="aw-deliverable-title">{art.title}</span>
                               </div>
-                              <div className="aw-deliverable-actions">
+                              <div className="aw-deliverable-actions" style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                                <button
+                                  type="button"
+                                  className="aw-btn-ghost"
+                                  title="Download Markdown directly without opening Canvas"
+                                  onClick={() => void downloadArtifactMarkdown(art)}
+                                >
+                                  ↓ .md
+                                </button>
+                                <button
+                                  type="button"
+                                  className="aw-btn-ghost"
+                                  title="Copy full Markdown to clipboard"
+                                  onClick={() => void copyArtifactMarkdown(art)}
+                                >
+                                  Copy
+                                </button>
+                                <button
+                                  type="button"
+                                  className="aw-btn-ghost"
+                                  title="Attach this artifact to the active chat composer"
+                                  onClick={() => void attachArtifactToThread(art)}
+                                >
+                                  ＋ Thread
+                                </button>
                                 <button
                                   type="button"
                                   className="aw-btn-primary"
@@ -6330,15 +6440,56 @@ export const AgentWorkspace: React.FC<{
                     </div>
                   </>
                 ) : canvasArtifact ? (
-                  <>
-                    <span style={{ fontSize: 12, color: "var(--aw-text-muted)" }}>
-                      {canvasArtifact.signature_state === "signed_valid"
-                        ? "✓ Signed"
-                        : canvasArtifact.signature_state === "signed_then_edited"
-                          ? "Edited since signing"
-                          : "Unsigned draft"}
-                    </span>
-                    <div className="aw-deliverable-actions">
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8, width: "100%" }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                      <span style={{ fontSize: 12, color: "var(--aw-text-muted)" }}>
+                        {canvasArtifact.signature_state === "signed_valid"
+                          ? "✓ Signed"
+                          : canvasArtifact.signature_state === "signed_then_edited"
+                            ? "Edited since signing"
+                            : "Unsigned draft"}
+                      </span>
+                      <select
+                        aria-label="Assign artifact to project"
+                        value={canvasArtifact.project_id || ""}
+                        onChange={(e) => void assignArtifactToProject(canvasArtifact, e.target.value)}
+                        style={{
+                          fontSize: 12,
+                          padding: "4px 8px",
+                          borderRadius: 8,
+                          border: "1px solid var(--aw-border)",
+                          background: "var(--aw-surface)",
+                          color: "var(--aw-text)",
+                          maxWidth: 190,
+                        }}
+                      >
+                        <option value="">＋ Add to Project…</option>
+                        {projectsList.map((p) => {
+                          const pidVal = p.project_id || p.id || "";
+                          return (
+                            <option key={pidVal} value={pidVal}>
+                              Project: {p.name}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                    <div className="aw-deliverable-actions" style={{ display: "flex", flexWrap: "wrap", gap: 6, justifyContent: "flex-end" }}>
+                      <button
+                        type="button"
+                        className="aw-btn-ghost"
+                        title="Attach this artifact to the current chat composer"
+                        onClick={() => void attachArtifactToThread(canvasArtifact)}
+                      >
+                        ＋ Thread
+                      </button>
+                      <button
+                        type="button"
+                        className="aw-btn-ghost"
+                        onClick={() => void copyArtifactMarkdown(canvasArtifact)}
+                      >
+                        Copy
+                      </button>
                       <button type="button" className="aw-btn-ghost" onClick={exportCanvasMarkdown}>
                         Export MD
                       </button>
@@ -6346,7 +6497,7 @@ export const AgentWorkspace: React.FC<{
                         Sign
                       </button>
                     </div>
-                  </>
+                  </div>
                 ) : null}
               </div>
             )}
