@@ -1244,7 +1244,12 @@
   };
 
   function stripInternal(messages) {
-    return messages.map(function (m) { return { role: m.role, text: m.text }; });
+    return messages.map(function (m) {
+      var out = { role: m.role, text: m.text };
+      if (m.turnId || m.domId) out.turnId = String(m.turnId || m.domId);
+      if (Array.isArray(m.turnIds) && m.turnIds.length) out.turnIds = m.turnIds.slice();
+      return out;
+    });
   }
 
   var FILE_EXT_RE = /\b([A-Za-z0-9][A-Za-z0-9 _.\-()]{0,120}\.(?:pdf|docx?|xlsx?|pptx?|csv|tsv|zip|tar|gz|md|markdown|txt|json|jsonl|ya?ml|xml|html?|py|js|ts|tsx|jsx|sql|rtf|png|jpe?g|webp|gif|svg|mp3|wav|mp4))\b/i;
@@ -1424,6 +1429,396 @@
       };
     } catch (e) {
       return { ok: false, reason: String((e && e.message) || e || 'Fetch blocked') };
+    }
+  }
+
+  var UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+
+  function extractChatGptConversationId(loc) {
+    if (!loc || !loc.pathname) return '';
+    var m = String(loc.pathname).match(/\/c\/([0-9a-f-]{16,64})/i);
+    return m ? m[1] : '';
+  }
+
+  function extractTextFromChatGptMessageObj(msg) {
+    if (!msg || !msg.content) return '';
+    var c = msg.content;
+    var ctype = String(c.content_type || '').toLowerCase();
+    // Skip internal reasoning/thought blocks or hidden system scaffolding
+    if (ctype === 'thoughts' || ctype === 'reasoning_recap' || ctype === 'system_error') return '';
+    if (msg.metadata && msg.metadata.is_visually_hidden_from_conversation) return '';
+    var chunks = [];
+    if (Array.isArray(c.parts)) {
+      for (var i = 0; i < c.parts.length; i++) {
+        var part = c.parts[i];
+        if (typeof part === 'string') {
+          var s = clean(part);
+          if (s) chunks.push(s);
+        } else if (part && typeof part === 'object') {
+          if (typeof part.text === 'string' && clean(part.text)) chunks.push(clean(part.text));
+          else if (typeof part.content === 'string' && clean(part.content)) chunks.push(clean(part.content));
+        }
+      }
+    }
+    if (!chunks.length && typeof c.text === 'string' && clean(c.text)) {
+      if (ctype === 'code') {
+        var lang = String(c.language || '').trim();
+        chunks.push('```' + lang + '\n' + c.text.trim() + '\n```');
+      } else {
+        chunks.push(clean(c.text));
+      }
+    }
+    if (!chunks.length && typeof c.result === 'string' && clean(c.result)) {
+      chunks.push(clean(c.result));
+    }
+    return clean(chunks.join('\n\n'));
+  }
+
+  // Walk the active branch (current_node -> root, reversed) of a ChatGPT conversation JSON payload.
+  // Eliminates DOM lazy-loading and virtualization loss completely while preserving exact live turn UUIDs.
+  function parseChatGptConversationMapping(convJson) {
+    if (!convJson || !convJson.mapping || typeof convJson.mapping !== 'object') return null;
+    var mapping = convJson.mapping;
+    var curId = convJson.current_node;
+    if (!curId || !mapping[curId]) {
+      // Fallback: pick leaf node with highest create_time
+      var bestId = '';
+      var bestTime = -1;
+      var keys = Object.keys(mapping);
+      for (var ki = 0; ki < keys.length; ki++) {
+        var kn = mapping[keys[ki]];
+        if (!kn || (Array.isArray(kn.children) && kn.children.length > 0)) continue;
+        var ct = Number((kn.message && kn.message.create_time) || 0);
+        if (ct >= bestTime) { bestTime = ct; bestId = keys[ki]; }
+      }
+      curId = bestId;
+    }
+    if (!curId || !mapping[curId]) return null;
+
+    var chain = [];
+    var visited = Object.create(null);
+    var guard = 0;
+    while (curId && mapping[curId] && !visited[curId] && guard < 20000) {
+      visited[curId] = true;
+      chain.push(mapping[curId]);
+      curId = mapping[curId].parent;
+      guard++;
+    }
+    chain.reverse();
+
+    var messages = [];
+    var attachments = [];
+    var seenAtt = Object.create(null);
+
+    for (var i = 0; i < chain.length; i++) {
+      var node = chain[i];
+      var msg = node && node.message;
+      if (!msg || !msg.author) continue;
+      var authorRole = String(msg.author.role || '').toLowerCase();
+      if (authorRole !== 'user' && authorRole !== 'assistant') continue;
+      if (msg.recipient && msg.recipient !== 'all' && authorRole === 'assistant') continue;
+      var body = extractTextFromChatGptMessageObj(msg);
+      var ids = [];
+      if (node.id) ids.push(String(node.id));
+      if (msg.id && ids.indexOf(String(msg.id)) === -1) ids.push(String(msg.id));
+      var primaryId = ids[0] || ('node-' + i);
+
+      if (msg.metadata && Array.isArray(msg.metadata.attachments)) {
+        for (var ai = 0; ai < msg.metadata.attachments.length; ai++) {
+          var aObj = msg.metadata.attachments[ai];
+          if (!aObj || !aObj.name) continue;
+          var aKey = String(aObj.id || aObj.name);
+          if (seenAtt[aKey]) continue;
+          seenAtt[aKey] = true;
+          attachments.push({
+            filename: String(aObj.name),
+            direction: authorRole === 'user' ? 'uploaded' : 'generated',
+            kind: 'file',
+            providerFileId: String(aObj.id || ''),
+            downloadUrl: '',
+            accessible: false,
+            messageOrdinal: messages.length,
+            mimeType: String(aObj.mimeType || aObj.mime_type || '')
+          });
+        }
+      }
+
+      if (!body || CHROME_LABELS.test(body) || isIconOrChromeOnlyText(body)) continue;
+      messages.push({
+        role: authorRole === 'user' ? 'user' : 'assistant',
+        text: body,
+        domId: primaryId,
+        turnId: primaryId,
+        turnIds: ids
+      });
+    }
+
+    if (!messages.length) return null;
+    return {
+      title: clean(convJson.title || ''),
+      messages: messages,
+      attachments: attachments,
+      totalNodes: chain.length
+    };
+  }
+
+  async function fetchChatGptActiveConversation(doc, loc, win) {
+    try {
+      var site = siteFor(loc && loc.hostname);
+      if (!site || site.platform !== 'chatgpt') return null;
+      var convId = extractChatGptConversationId(loc);
+      if (!convId) return null;
+      var fetchFn = (win && typeof win.fetch === 'function') ? win.fetch.bind(win) : null;
+      if (!fetchFn) return null;
+
+      var origin = (loc && loc.origin) ? loc.origin : '';
+      var sessResp = await fetchFn(origin + '/api/auth/session', { credentials: 'include' });
+      if (!sessResp || !sessResp.ok) return null;
+      var sessJson = await sessResp.json();
+      var token = sessJson && sessJson.accessToken ? String(sessJson.accessToken) : '';
+      if (!token) return null;
+
+      var convResp = await fetchFn(origin + '/backend-api/conversation/' + encodeURIComponent(convId), {
+        credentials: 'include',
+        headers: { Authorization: 'Bearer ' + token }
+      });
+      if (!convResp || !convResp.ok) return null;
+      var convJson = await convResp.json();
+      var parsed = parseChatGptConversationMapping(convJson);
+      if (!parsed || !parsed.messages.length) return null;
+
+      var title = parsed.title || clean((doc && doc.title) || '').replace(site.titleSuffix, '');
+      var domAtts = doc ? inventoryThreadAttachments(doc, loc) : [];
+      var mergedAtts = domAtts.slice();
+      var seenNames = Object.create(null);
+      for (var da = 0; da < domAtts.length; da++) seenNames[(domAtts[da].providerFileId || domAtts[da].filename || '').toLowerCase()] = true;
+      for (var pa = 0; pa < parsed.attachments.length; pa++) {
+        var pk = (parsed.attachments[pa].providerFileId || parsed.attachments[pa].filename || '').toLowerCase();
+        if (!seenNames[pk]) { seenNames[pk] = true; mergedAtts.push(parsed.attachments[pa]); }
+      }
+
+      return buildResult(site, doc || { title: title }, loc, parsed.messages, {
+        title: title || parsed.messages[0].text.slice(0, 80),
+        attachments: mergedAtts,
+        fileCount: mergedAtts.length,
+        accessibleFileCount: mergedAtts.filter(function (a) { return !!a.accessible; }).length,
+        captureMode: 'full_thread',
+        captureSource: 'active_session_tree',
+        reachedTop: true,
+        reachedBottom: true,
+        completeCoverage: true,
+        underCaptured: false,
+        coverageRatio: 1,
+        extraLoaded: parsed.messages.length,
+        notice: 'Captured 100% of active ChatGPT thread directly (' + parsed.messages.length + ' messages · zero lazy-load loss).'
+      });
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function extractTurnUuidsFromText(rawText, excludeConversationId) {
+    if (!rawText) return [];
+    // Strip conversation URLs like chatgpt.com/c/<uuid> so pasting Codex's full index doesn't match the conv ID
+    var cleaned = String(rawText).replace(/https?:\/\/[^\s)]+\/c\/[0-9a-f-]{16,64}/gi, ' ');
+    var matches = cleaned.match(UUID_RE) || [];
+    var ex = String(excludeConversationId || '').toLowerCase();
+    var seen = Object.create(null);
+    var out = [];
+    for (var i = 0; i < matches.length; i++) {
+      var id = matches[i].toLowerCase();
+      if (id === ex || seen[id]) continue;
+      seen[id] = true;
+      out.push(id);
+    }
+    return out;
+  }
+
+  function findIndicesByTurnIdsOrHeadings(messages, opts) {
+    if (!Array.isArray(messages) || !messages.length) return { indices: [], mode: 'none', matchedIds: 0, missingIds: [] };
+    var o = opts || {};
+    var uuids = extractTurnUuidsFromText(o.turnIdsText || '', o.conversationId || '');
+    if (uuids.length > 0) {
+      var wantSet = Object.create(null);
+      for (var u = 0; u < uuids.length; u++) wantSet[uuids[u]] = true;
+      var matchedSet = Object.create(null);
+      var idIndices = [];
+      for (var i = 0; i < messages.length; i++) {
+        var m = messages[i];
+        var candIds = [];
+        if (m.turnId) candIds.push(String(m.turnId).toLowerCase());
+        if (m.domId) candIds.push(String(m.domId).toLowerCase());
+        if (Array.isArray(m.turnIds)) {
+          for (var j = 0; j < m.turnIds.length; j++) candIds.push(String(m.turnIds[j]).toLowerCase());
+        }
+        var hit = false;
+        for (var k = 0; k < candIds.length; k++) {
+          if (wantSet[candIds[k]]) {
+            matchedSet[candIds[k]] = true;
+            hit = true;
+          }
+        }
+        if (hit) idIndices.push(i);
+      }
+      var missing = uuids.filter(function (id) { return !matchedSet[id]; });
+      return { indices: idIndices, mode: 'turn_ids', matchedIds: Object.keys(matchedSet).length, missingIds: missing };
+    }
+
+    var startQ = clean(o.startHeading || '').toLowerCase();
+    var endQ = clean(o.endHeading || '').toLowerCase();
+    if (!startQ && !endQ) return { indices: [], mode: 'none', matchedIds: 0, missingIds: [] };
+
+    var startIdx = 0;
+    if (startQ) {
+      startIdx = -1;
+      for (var s = 0; s < messages.length; s++) {
+        if (String(messages[s].text || '').toLowerCase().indexOf(startQ) !== -1) {
+          startIdx = s;
+          break;
+        }
+      }
+      if (startIdx < 0) return { indices: [], mode: 'heading_not_found', matchedIds: 0, missingIds: [] };
+    }
+    var endIdx = messages.length - 1;
+    if (endQ) {
+      endIdx = -1;
+      for (var e = startIdx; e < messages.length; e++) {
+        if (String(messages[e].text || '').toLowerCase().indexOf(endQ) !== -1) {
+          endIdx = e;
+          break;
+        }
+      }
+      if (endIdx < 0) endIdx = messages.length - 1;
+    }
+    var outIdx = [];
+    for (var p = startIdx; p <= endIdx; p++) outIdx.push(p);
+    return { indices: outIdx, mode: 'heading_range', matchedIds: outIdx.length, missingIds: [] };
+  }
+
+  function getSelectedAnchorFromPage(doc, win) {
+    var selText = '';
+    var turnId = '';
+    try {
+      var sel = win && typeof win.getSelection === 'function' ? win.getSelection() : null;
+      if (sel) {
+        selText = clean(String(sel.toString() || ''));
+        var node = sel.anchorNode;
+        if (node && node.nodeType === 3) node = node.parentElement || node.parentNode;
+        if (node && typeof node.closest === 'function') {
+          var wrap = node.closest('[data-turn-id], [data-message-id], [data-testid^="conversation-turn-"], article');
+          if (wrap) turnId = readDomId(wrap) || '';
+        }
+      }
+    } catch (e) {}
+    return { text: selText, turnId: turnId };
+  }
+
+  // Capture strictly FROM the user's currently highlighted text/heading (or turn anchor) DOWNWARD —
+  // never climbs up 500 pages of earlier history! Uses ChatGPT active-session tree when available.
+  async function captureFromSelectionOrAnchor(doc, loc, win, opts) {
+    var o = opts || {};
+    var site = siteFor(loc && loc.hostname);
+    if (!site) return { ok: false, message: 'Open a supported AI chat tab first.' };
+
+    var anchor = getSelectedAnchorFromPage(doc, win);
+    var startText = clean(o.startHeading || anchor.text || '');
+    var endText = clean(o.endHeading || '');
+    var turnIdsText = String(o.turnIdsText || '');
+    var convId = extractChatGptConversationId(loc);
+
+    if (!startText && !anchor.turnId && !turnIdsText) {
+      return {
+        ok: false,
+        message: 'Highlight a title or phrase on the page first (e.g. "SF-01 Deep Intent Mapping"), or paste Turn IDs / headings.'
+      };
+    }
+
+    // Fast Path 1: ChatGPT zero-lazy-load active conversation tree (<1s, 100% verbatim!)
+    if (site.platform === 'chatgpt') {
+      var fullTree = await fetchChatGptActiveConversation(doc, loc, win);
+      if (fullTree && fullTree.ok && fullTree.messages && fullTree.messages.length) {
+        var match = findIndicesByTurnIdsOrHeadings(fullTree.messages, {
+          turnIdsText: turnIdsText || anchor.turnId,
+          startHeading: startText,
+          endHeading: endText,
+          conversationId: convId
+        });
+        if (!match.indices.length && anchor.turnId && startText) {
+          match = findIndicesByTurnIdsOrHeadings(fullTree.messages, {
+            startHeading: startText,
+            endHeading: endText,
+            conversationId: convId
+          });
+        }
+        if (match.indices.length) {
+          var filtered = filterCapturedByIndices(fullTree, match.indices);
+          if (filtered) {
+            if (o.aiOnly) {
+              var aiIdx = [];
+              for (var ai = 0; ai < filtered.messages.length; ai++) {
+                if (filtered.messages[ai].role !== 'user') aiIdx.push(ai);
+              }
+              if (aiIdx.length) filtered = filterCapturedByIndices(filtered, aiIdx);
+            }
+            if (match.missingIds && match.missingIds.length) {
+              filtered.notice += ' · ' + match.missingIds.length + ' turn ID(s) not on active branch';
+            }
+            return filtered;
+          }
+        }
+        return {
+          ok: false,
+          platform: site.platform,
+          message: 'Could not locate that highlighted text or Turn ID in this active ChatGPT thread (' + fullTree.messages.length + ' turns scanned).'
+        };
+      }
+    }
+
+    // Fallback Path 2: Downward-only DOM sweep starting right at current scroll position (NO Phase 1 climb!)
+    var unvirt = prepareUnvirtualizedCapture(doc, win);
+    try {
+      var initial = snapshotItems(site, doc);
+      var firstEl = initial.length && initial[0]._el ? initial[0]._el : null;
+      var pool = listScrollContainers(doc, win, firstEl);
+      var container = pool[0] || doc.scrollingElement || doc.documentElement || doc.body;
+      var ordered = initial.slice();
+      var clientH = Math.max(240, Number(container.clientHeight || (win && win.innerHeight) || 700));
+      var pos = Number(container.scrollTop || 0);
+      var stepPx = Math.max(240, Math.floor(clientH * 0.8));
+      var stableBottom = 0;
+
+      for (var step = 0; step < 600; step++) {
+        var maxScroll = Math.max(0, Number(container.scrollHeight || 0) - clientH);
+        if (pos >= maxScroll - 12) {
+          stableBottom++;
+          if (stableBottom >= 2) break;
+        } else {
+          stableBottom = 0;
+        }
+        pos = Math.min(maxScroll, pos + stepPx);
+        scrollToPos(container, pos, win);
+        await waitForSettle(container, win, 140, 900);
+        var snap = snapshotItems(site, doc);
+        if (snap.length) ordered = mergeOrderedSnapshots(ordered, snap, 'down');
+        if (endText && ordered.some(function (m) { return String(m.text || '').toLowerCase().indexOf(endText.toLowerCase()) !== -1; })) {
+          break;
+        }
+      }
+
+      var baseRes = buildResult(site, doc, loc, ordered, { captureMode: 'selected_messages', completeCoverage: true });
+      if (!baseRes.ok) return baseRes;
+      var domMatch = findIndicesByTurnIdsOrHeadings(baseRes.messages, {
+        turnIdsText: turnIdsText || anchor.turnId,
+        startHeading: startText,
+        endHeading: endText,
+        conversationId: convId
+      });
+      if (!domMatch.indices.length) {
+        return { ok: false, platform: site.platform, message: 'Highlighted text not found from this scroll position downward.' };
+      }
+      return filterCapturedByIndices(baseRes, domMatch.indices) || baseRes;
+    } finally {
+      restoreUnvirtualizedCapture(unvirt);
     }
   }
 
@@ -1760,6 +2155,22 @@
     var options = opts || {};
     var site = siteFor(loc.hostname);
     if (!site) return { ok: false, reason: 'unsupported_site', message: 'This page is not a supported conversation page. Open a ChatGPT, Claude, Gemini, Google AI Studio, DeepSeek, Perplexity, or Grok thread and try again.' };
+
+    // Fast Path: On ChatGPT active conversation tabs, read the full active branch directly from the tab's
+    // own authenticated session (0% lazy-load loss, 0% virtualizer recycling, <1s even for 500-page threads).
+    // Falls through transparently to DOM sweep if fetch is unavailable or returns non-200.
+    if (site.platform === 'chatgpt' && !options.domOnly) {
+      if (typeof options.onProgress === 'function') {
+        options.onProgress({ phase: 'reading_session', count: 0, words: 0, step: 0, percent: 15 });
+      }
+      var directRes = await fetchChatGptActiveConversation(doc, loc, win);
+      if (directRes && directRes.ok && directRes.messages && directRes.messages.length) {
+        if (typeof options.onProgress === 'function') {
+          options.onProgress({ phase: 'done', count: directRes.messages.length, words: directRes.wordCount || 0, step: 1, percent: 100 });
+        }
+        return directRes;
+      }
+    }
 
     var startedAt = Date.now();
     var explicitQuiet = options.quietMs != null;
@@ -2622,8 +3033,8 @@
 
       var fromHere = doc.createElement('button');
       fromHere.type = 'button';
-      fromHere.textContent = 'From here ↓';
-      fromHere.title = 'Select this message and every message below it';
+      fromHere.textContent = '▶ Start here';
+      fromHere.title = 'Start selection at this message and select everything below it';
       fromHere.addEventListener('click', function (ev) {
         ev.preventDefault();
         ev.stopPropagation();
@@ -2635,8 +3046,33 @@
         selectedKeys = Object.create(null);
         for (var m = curIdx; m < turns.length; m++) selectedKeys[turns[m].key] = true;
         refreshUi();
+        setDockStatus('Started at #' + (curIdx + 1) + ' — click "■ End here" on a later turn to cap the slice, or Capture now.');
       });
       bar.appendChild(fromHere);
+
+      var endHere = doc.createElement('button');
+      endHere.type = 'button';
+      endHere.textContent = '■ End here';
+      endHere.title = 'End selection at this message (keeps from first selected turn through this turn)';
+      endHere.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        var curIdx = -1;
+        for (var fi = 0; fi < turns.length; fi++) {
+          if (turns[fi].key === entry.key) { curIdx = fi; break; }
+        }
+        if (curIdx < 0) return;
+        var firstSel = 0;
+        for (var s = 0; s < turns.length; s++) {
+          if (selectedKeys[turns[s].key]) { firstSel = s; break; }
+        }
+        if (firstSel > curIdx) firstSel = 0;
+        selectedKeys = Object.create(null);
+        for (var m = firstSel; m <= curIdx; m++) selectedKeys[turns[m].key] = true;
+        refreshUi();
+        setDockStatus('Selected exact slice #' + (firstSel + 1) + '–#' + (curIdx + 1) + ' (' + (curIdx - firstSel + 1) + ' turns).');
+      });
+      bar.appendChild(endHere);
 
       el.insertBefore(bar, el.firstChild);
       barsByKey[entry.key] = bar;
@@ -3153,6 +3589,11 @@
     startInteractiveMessagePicker: startInteractiveMessagePicker,
     stopInteractiveMessagePicker: stopInteractiveMessagePicker,
     filterCapturedByIndices: filterCapturedByIndices,
+    extractTurnUuidsFromText: extractTurnUuidsFromText,
+    findIndicesByTurnIdsOrHeadings: findIndicesByTurnIdsOrHeadings,
+    parseChatGptConversationMapping: parseChatGptConversationMapping,
+    fetchChatGptActiveConversation: fetchChatGptActiveConversation,
+    captureFromSelectionOrAnchor: captureFromSelectionOrAnchor,
     isHollowTurnPlaceholder: isHollowTurnPlaceholder,
     removeTabBanner: removeTabBanner,
     mergeOrderedSnapshots: mergeOrderedSnapshots,

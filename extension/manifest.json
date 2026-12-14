@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "SeedReflections Capture",
   "short_name": "SeedCapture",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "Save your open AI chat thread and accessible files as clean Markdown or straight into your SeedReflections work package.",
   "homepage_url": "https://seedreflections.com",
   "action": {

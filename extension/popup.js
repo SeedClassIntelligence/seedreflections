@@ -418,10 +418,44 @@
   }
 
   function setReadingBusy(busy) {
-    ['read', 'read-quick', 'read-local', 'pick-page', 'pick-local'].forEach(function (id) {
+    ['read', 'read-quick', 'read-local', 'pick-page', 'pick-local', 'capture-from-sel', 'capture-from-sel-local', 'loc-extract-btn'].forEach(function (id) {
       var btn = $(id);
       if (btn) btn.disabled = !!busy;
     });
+  }
+
+  async function runAnchoredCapture(opts) {
+    setError('');
+    setStatus(opts && (opts.turnIdsText || opts.startHeading)
+      ? 'Locating and extracting matching turns…'
+      : 'Capturing from your highlighted text downward…');
+    setReadingBusy(true);
+    try {
+      var tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+      var tab = tabs && tabs[0];
+      if (!tab || !tab.id) throw new Error('No active tab.');
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['lib/extract.js'] });
+      var run = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        args: [opts || {}],
+        func: function (o) {
+          return globalThis.__seedExtract.captureFromSelectionOrAnchor(document, location, window, o);
+        }
+      });
+      var res = run && run[0] && run[0].result;
+      if (!res || !res.ok) {
+        setStatus('');
+        setError((res && res.message) || 'Could not locate matching messages on this tab.');
+        setReadingBusy(false);
+        return;
+      }
+      await saveLastCapture(res);
+      renderCaptured(res);
+    } catch (e) {
+      setStatus('');
+      setError((e && e.message) || 'Open a supported AI chat tab first.');
+      setReadingBusy(false);
+    }
   }
 
   async function launchOnPageMessagePicker() {
@@ -579,6 +613,16 @@
   $('read').addEventListener('click', function () { readCurrentTab(true); });
   $('read-local').addEventListener('click', function () { readCurrentTab(true); });
   $('read-quick').addEventListener('click', function () { readCurrentTab(false); });
+  if ($('capture-from-sel')) $('capture-from-sel').addEventListener('click', function () { runAnchoredCapture({}); });
+  if ($('capture-from-sel-local')) $('capture-from-sel-local').addEventListener('click', function () { runAnchoredCapture({}); });
+  if ($('loc-extract-btn')) $('loc-extract-btn').addEventListener('click', function () {
+    runAnchoredCapture({
+      startHeading: $('loc-start-heading') ? $('loc-start-heading').value : '',
+      endHeading: $('loc-end-heading') ? $('loc-end-heading').value : '',
+      turnIdsText: $('loc-turn-ids') ? $('loc-turn-ids').value : '',
+      aiOnly: !!($('loc-ai-only') && $('loc-ai-only').checked)
+    });
+  });
   if ($('pick-page')) $('pick-page').addEventListener('click', launchOnPageMessagePicker);
   if ($('pick-local')) $('pick-local').addEventListener('click', launchOnPageMessagePicker);
   if ($('sel-all')) $('sel-all').addEventListener('click', function () { applySelectionPreset('all'); });

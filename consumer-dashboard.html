@@ -8756,15 +8756,15 @@ async function loadWorkspaceTools() {
     var clipperHtml = ''
       + '<div class="mcp-cli-box">'
       + '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">'
-      + '<div><strong style="font-size:14px">1-Click Browser Clipper v0.7.1 (Lazy-Load Picker + Custom Last N + Direct Save)</strong>'
-      + '<div class="mcp-hint">Capture 100% of any open <code>ChatGPT</code>, <code>Claude</code>, <code>Gemini</code>, <code>Google AI Studio</code>, <code>DeepSeek</code>, <code>Perplexity</code>, or <code>Grok</code> thread — including lazy-loaded &amp; virtualized long threads, custom Last N / Range isolation, and accessible thread files. <strong>Save to SeedReflections</strong>, <strong>Copy Markdown</strong>, or <strong>Download .md</strong>. Runs only when you click (zero background tracking, MIT-licensed).</div></div>'
+      + '<div><strong style="font-size:14px">1-Click Browser Clipper v0.8.0 (Zero-Lazy-Load ChatGPT Tree + Highlighted Text + Turn-ID Isolation)</strong>'
+      + '<div class="mcp-hint">Capture 100% of any open <code>ChatGPT</code>, <code>Claude</code>, <code>Gemini</code>, <code>Google AI Studio</code>, <code>DeepSeek</code>, <code>Perplexity</code>, or <code>Grok</code> thread — reads full ChatGPT active branches directly with zero lazy-load loss, or isolates from highlighted text / heading / pasted Turn IDs. <strong>Save to SeedReflections</strong>, <strong>Copy Markdown</strong>, or <strong>Download .md</strong>.</div></div>'
       + '<div style="display:flex;gap:8px;flex-wrap:wrap">'
-      + '<a href="/api/v2/extension/download" download="seedreflections-browser-clipper-v0.7.1.zip" class="tool-action" style="text-decoration:none;display:inline-flex;align-items:center">↓ Download Extension v0.7.1 (.zip)</a>'
+      + '<a href="/api/v2/extension/download" download="seedreflections-browser-clipper-v0.8.0.zip" class="tool-action" style="text-decoration:none;display:inline-flex;align-items:center">↓ Download Extension v0.8.0 (.zip)</a>'
       + '<button type="button" class="btn btn-primary btn-sm" id="clipper-token-btn" onclick="createClipperTokenFromTools()">Create Clipper Token</button>'
       + '</div></div>'
       + '<div id="clipper-token-result" style="display:none;margin-top:10px"></div>'
       + '<ol class="mcp-hint" style="margin:10px 0 0 18px;padding:0;line-height:1.6">'
-      + '<li>Download and unzip <code>seedreflections-browser-clipper-v0.7.1.zip</code> (remove any older unpacked version first, or reload the updated folder).</li>'
+      + '<li>Download and unzip <code>seedreflections-browser-clipper-v0.8.0.zip</code> (remove any older unpacked version first, or reload the updated folder).</li>'
       + '<li>In Chrome, Edge, or Brave, open <code>chrome://extensions</code>, turn on <strong>Developer mode</strong>, and click <strong>Load unpacked</strong> → select the unzipped folder.</li>'
       + '<li>Click <strong>Create Clipper Token</strong> above, paste it into the extension (Server: <code>' + escHtml(location.origin || 'https://seedreflections.com') + '</code>), then click the extension icon on any ChatGPT, Claude, or Gemini chat.</li>'
       + '</ol>'
@@ -10063,13 +10063,13 @@ async function mountAgentWorkspaceIfAvailable() {
       var link = document.createElement('link');
       link.id = 'seed-agent-workspace-css';
       link.rel = 'stylesheet';
-      link.href = '/assets/agent-workspace.css?v=20261213-02';
+      link.href = '/assets/agent-workspace.css?v=20261214-01';
       document.head.appendChild(link);
     }
     await new Promise(function(resolve, reject) {
       if (window.SeedAgentWorkspace) { resolve(); return; }
       var script = document.createElement('script');
-      script.src = '/assets/agent-workspace.js?v=20261213-02';
+      script.src = '/assets/agent-workspace.js?v=20261214-01';
       script.onload = resolve;
       script.onerror = reject;
       document.body.appendChild(script);

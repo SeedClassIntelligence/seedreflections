@@ -66,7 +66,7 @@ def _make_text_pdf_bytes(pages: list[str]) -> bytes:
 class ClipperV2AndLongDocsTests(unittest.TestCase):
     def test_clipper_v2_markdown_serializer_and_manifest(self):
         manifest = json.loads((ROOT / "extension/manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.7.1")
+        self.assertEqual(manifest["version"], "0.8.0")
         self.assertEqual(sorted(manifest["permissions"]), ["activeTab", "scripting", "storage"])
         self.assertNotIn("host_permissions", manifest)
         self.assertNotIn("content_scripts", manifest)
@@ -1161,7 +1161,7 @@ const partialDoc = {
         node = shutil.which("node")
         self.assertIsNotNone(node, "Node.js is required to test extension/lib/extract.js")
         manifest = json.loads((ROOT / "extension/manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.7.1")
+        self.assertEqual(manifest["version"], "0.8.0")
         js_code = r"""
 const ext = require('./extension/lib/extract.js');
 const hollowA = ext.isHollowTurnPlaceholder('ChatGPT said:ChatGPT');
@@ -1435,6 +1435,134 @@ const win = {
         self.assertIn("Methodology 86 ", res["lastCaptured"])
         self.assertEqual(res["skippedHollow"], 0)
         self.assertTrue(res["completeCoverage"])
+
+    def test_clipper_v080_chatgpt_active_session_tree_turn_id_and_highlight_capture(self):
+        popup_html = (ROOT / "extension/popup.html").read_text(encoding="utf-8")
+        for token in (
+            'id="capture-from-sel"',
+            'id="loc-start-heading"',
+            'id="loc-end-heading"',
+            'id="loc-turn-ids"',
+            'id="loc-extract-btn"',
+        ):
+            self.assertIn(token, popup_html)
+
+        node = shutil.which("node")
+        self.assertIsNotNone(node)
+        js_code = r"""
+const ext = require('./extension/lib/extract.js');
+// Build a realistic 120-turn ChatGPT active conversation mapping containing 43 numbered SF-01..SF-43 methodology turns
+// buried after 20 older turns and before 14 later turns, with real UUIDs (exact format of Codex's table).
+const mapping = {};
+let prev = 'root-node';
+mapping[prev] = { id: prev, parent: null, children: [] };
+
+function addTurn(id, role, text) {
+  mapping[id] = {
+    id,
+    parent: prev,
+    children: [],
+    message: {
+      id,
+      author: { role },
+      create_time: 1765000000,
+      content: { content_type: 'text', parts: [text] }
+    }
+  };
+  mapping[prev].children.push(id);
+  prev = id;
+}
+
+for (let i = 1; i <= 20; i++) {
+  addTurn(`11111111-0000-4000-8000-${String(i).padStart(12, '0')}`, i % 2 ? 'user' : 'assistant', `Earlier archived turn ${i}`);
+}
+const sfIds = [];
+for (let m = 1; m <= 43; m++) {
+  const num = String(m).padStart(2, '0');
+  const uId = `22222222-0000-4000-8000-${String(m).padStart(12, '0')}`;
+  const aId = `35db62fe-433b-42f9-9473-${String(m).padStart(12, '0')}`;
+  sfIds.push(aId);
+  addTurn(uId, 'user', `Build SF-${num}`);
+  addTurn(aId, 'assistant', `## SF-${num} Methodology ${m}\nComplete verbatim specification for methodology ${num}.`);
+}
+for (let k = 1; k <= 6; k++) {
+  addTurn(`99999999-0000-4000-8000-${String(k).padStart(12, '0')}`, k % 2 ? 'user' : 'assistant', `Later project move note ${k}`);
+}
+
+const fakeConvJson = {
+  title: 'MIKH 43 SeedFlow Methodologies',
+  current_node: prev,
+  mapping
+};
+
+const loc = {
+  hostname: 'chatgpt.com',
+  origin: 'https://chatgpt.com',
+  pathname: '/c/6aaf4c35-9348-83e8-ad82-5c1c5b7265fe'
+};
+const doc = {
+  title: 'MIKH | ChatGPT',
+  querySelectorAll: () => [],
+  body: { textContent: '' }
+};
+const win = {
+  getSelection: () => ({ toString: () => 'SF-01 Methodology 1', anchorNode: null }),
+  fetch: async (url) => {
+    if (String(url).indexOf('/api/auth/session') !== -1) {
+      return { ok: true, json: async () => ({ accessToken: 'tok-session-ok' }) };
+    }
+    if (String(url).indexOf('/backend-api/conversation/6aaf4c35-9348-83e8-ad82-5c1c5b7265fe') !== -1) {
+      return { ok: true, json: async () => fakeConvJson };
+    }
+    return { ok: false, status: 404 };
+  }
+};
+
+(async () => {
+  // 1) Full-thread zero-lazy-load capture returns ALL 112 turns in 1 call
+  const full = await ext.collectFullThread(doc, loc, win);
+  // 2) Paste Codex's markdown table (including the conversation URL UUID!) -> isolates EXACTLY the 43 methodologies
+  const codexTable = [
+    'Source conversation: https://chatgpt.com/c/6aaf4c35-9348-83e8-ad82-5c1c5b7265fe',
+    ...sfIds.map((id, idx) => `| SF-${String(idx + 1).padStart(2, '0')} | Phase | Meth ${idx + 1} | \`${id}\` |`)
+  ].join('\n');
+  const byIds = await ext.captureFromSelectionOrAnchor(doc, loc, win, { turnIdsText: codexTable });
+  // 3) Highlighted text "SF-01 Methodology 1" -> captures strictly from SF-01 down to bottom (skipping 20 earlier turns!)
+  const byHighlight = await ext.captureFromSelectionOrAnchor(doc, loc, win, {});
+  // 4) Heading range SF-01 -> SF-43 with aiOnly -> isolates EXACTLY 43 AI responses!
+  const byHeadingAi = await ext.captureFromSelectionOrAnchor(doc, loc, win, {
+    startHeading: 'SF-01 Methodology 1',
+    endHeading: 'SF-43 Methodology 43',
+    aiOnly: true
+  });
+
+  console.log(JSON.stringify({
+    fullCount: full.messages.length,
+    fullSource: full.captureSource,
+    byIdsCount: byIds.messages.length,
+    byIdsFirst: byIds.messages[0].text.split('\n')[0],
+    byIdsLast: byIds.messages[byIds.messages.length - 1].text.split('\n')[0],
+    byHighlightCount: byHighlight.messages.length,
+    byHighlightFirst: byHighlight.messages[0].text.split('\n')[0],
+    byHeadingAiCount: byHeadingAi.messages.length,
+    byHeadingAiFirst: byHeadingAi.messages[0].text.split('\n')[0],
+    byHeadingAiLast: byHeadingAi.messages[byHeadingAi.messages.length - 1].text.split('\n')[0]
+  }));
+})().catch(err => { console.error(err); process.exit(1); });
+"""
+        done = subprocess.run([node, "-e", js_code], cwd=str(ROOT), capture_output=True, text=True, timeout=20)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        res = json.loads(done.stdout.strip())
+        self.assertEqual(res["fullCount"], 112)
+        self.assertEqual(res["fullSource"], "active_session_tree")
+        self.assertEqual(res["byIdsCount"], 43)
+        self.assertEqual(res["byIdsFirst"], "## SF-01 Methodology 1")
+        self.assertEqual(res["byIdsLast"], "## SF-43 Methodology 43")
+        self.assertEqual(res["byHighlightCount"], 91)  # SF-01 assistant + 42*(user+assistant) + 6 later turns = 91
+        self.assertEqual(res["byHighlightFirst"], "## SF-01 Methodology 1")
+        self.assertEqual(res["byHeadingAiCount"], 43)
+        self.assertEqual(res["byHeadingAiFirst"], "## SF-01 Methodology 1")
+        self.assertEqual(res["byHeadingAiLast"], "## SF-43 Methodology 43")
 
 
 if __name__ == "__main__":

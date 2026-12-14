@@ -14,7 +14,8 @@
       <div class="local-box" style="margin-top:0;margin-bottom:14px;padding-top:0;border-top:none">
         <p class="local-label">Capture this AI chat as clean Markdown or PDF right now (no account needed)</p>
         <button id="read-local" class="primary" type="button">Capture thread as Markdown</button>
-        <button id="pick-local" class="secondary" type="button" style="margin-top:8px">Select specific messages on page</button>
+        <button id="capture-from-sel-local" class="secondary" type="button" style="margin-top:8px">Capture from highlighted text ↓</button>
+        <button id="pick-local" class="secondary" type="button" style="margin-top:6px">Select specific messages on page</button>
         <button id="print-page-local" class="link" type="button">Print / Save this page as PDF</button>
       </div>
       <div style="margin-bottom:10px">
@@ -42,7 +43,18 @@
     <section id="capture" hidden>
       <p class="lead" id="paired-to"></p>
       <button id="read" class="primary" type="button">Capture full thread (100%)</button>
-      <button id="pick-page" class="secondary" type="button" style="margin-top:8px">Select specific messages on page</button>
+      <button id="capture-from-sel" class="secondary" type="button" style="margin-top:8px">Capture from highlighted text ↓</button>
+      <button id="pick-page" class="secondary" type="button" style="margin-top:6px">Select specific messages on page</button>
+      <details id="smart-locate-box" class="msg-select-box" style="margin-top:8px">
+        <summary>Isolate by Heading or Turn IDs (paste index)</summary>
+        <div class="smart-locate-body">
+          <input type="text" id="loc-start-heading" placeholder="Start heading/phrase (e.g. SF-01 Deep Intent Mapping)">
+          <input type="text" id="loc-end-heading" placeholder="End heading/phrase (optional, e.g. SF-43 Failure Mode)">
+          <textarea id="loc-turn-ids" rows="3" placeholder="Or paste Turn IDs / Codex table directly (UUIDs auto-detected)…"></textarea>
+          <label class="smart-locate-chk"><input type="checkbox" id="loc-ai-only"> AI replies only</label>
+          <button type="button" id="loc-extract-btn" class="primary" style="min-height:32px;font-size:12.5px">Extract Matching Turns</button>
+        </div>
+      </details>
       <button id="read-quick" class="link" type="button">Quick snapshot (skip auto-scroll)</button>
       <button id="print-page" class="link" type="button">Print / Save this page as PDF</button>
       <button id="disconnect" class="link" type="button">Disconnect this browser</button>
