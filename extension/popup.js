@@ -424,6 +424,123 @@
     });
   }
 
+  async function prefetchChatGptConversationInMainWorld(tabId, tabUrl) {
+    try {
+      if (!tabId || !tabUrl) return null;
+      var u;
+      try { u = new URL(tabUrl); } catch (e) { return null; }
+      var host = String(u.hostname || '').toLowerCase();
+      if (host !== 'chatgpt.com' && host !== 'chat.openai.com' && !host.endsWith('.chatgpt.com')) return null;
+      var m = String(u.pathname || '').match(/\/c\/([0-9a-f-]{16,64})/i);
+      if (!m || !m[1]) return null;
+      var convId = m[1];
+
+      var run = await chrome.scripting.executeScript({
+        target: { tabId: tabId },
+        world: 'MAIN',
+        args: [convId],
+        func: async function (cid) {
+          function readCookie(name) {
+            try {
+              var raw = String(document.cookie || '');
+              var parts = raw.split(';');
+              var prefix = name + '=';
+              for (var i = 0; i < parts.length; i++) {
+                var p = parts[i].trim();
+                if (p.indexOf(prefix) === 0) return decodeURIComponent(p.slice(prefix.length));
+              }
+            } catch (e) {}
+            return '';
+          }
+          var tried = [];
+          try {
+            var sessResp = await window.fetch('/api/auth/session', { credentials: 'include' });
+            if (!sessResp || !sessResp.ok) {
+              return { ok: false, diag: { step: 'main_auth_session', status: sessResp ? sessResp.status : 0 } };
+            }
+            var sessJson = await sessResp.json();
+            var token = sessJson && sessJson.accessToken ? String(sessJson.accessToken) : '';
+            if (!token) {
+              return { ok: false, diag: { step: 'main_no_token' } };
+            }
+
+            var deviceId = readCookie('oai-device-id');
+            var acctCookie = readCookie('_account');
+            var candidates = [];
+            function addCand(v) {
+              var s = v ? String(v).trim() : '';
+              if (s === 'personal') s = '';
+              if (candidates.indexOf(s) === -1) candidates.push(s);
+            }
+            if (acctCookie) addCand(acctCookie);
+            if (sessJson && sessJson.account && sessJson.account.id) addCand(sessJson.account.id);
+            try {
+              var lsAcct = window.localStorage && (window.localStorage.getItem('chatgpt-account-id') || window.localStorage.getItem('_account'));
+              if (lsAcct) addCand(lsAcct);
+            } catch (eLs) {}
+            addCand('');
+
+            async function tryAcct(acctId) {
+              var headers = {
+                Authorization: 'Bearer ' + token,
+                Accept: 'application/json',
+                'oai-language': (navigator && navigator.language) || 'en-US'
+              };
+              if (deviceId) headers['oai-device-id'] = deviceId;
+              if (acctId) headers['ChatGPT-Account-Id'] = acctId;
+              var resp = await window.fetch('/backend-api/conversation/' + encodeURIComponent(cid), {
+                credentials: 'include',
+                headers: headers
+              });
+              tried.push({ accountId: acctId || 'personal', status: resp ? resp.status : 0 });
+              if (resp && resp.ok) {
+                var data = await resp.json();
+                if (data && data.mapping) {
+                  return { ok: true, data: data, accountId: acctId || 'personal', diag: { step: 'main_ok', tried: tried } };
+                }
+              }
+              return null;
+            }
+
+            for (var i = 0; i < candidates.length; i++) {
+              var hit = await tryAcct(candidates[i]);
+              if (hit) return hit;
+            }
+
+            // Discover Team/Business/Enterprise workspaces if personal/cookie attempt returned 403/404
+            try {
+              var ah = { Authorization: 'Bearer ' + token, Accept: 'application/json' };
+              if (deviceId) ah['oai-device-id'] = deviceId;
+              var aResp = await window.fetch('/backend-api/accounts/check/v4-2023-04-27', {
+                credentials: 'include',
+                headers: ah
+              });
+              if (aResp && aResp.ok) {
+                var aJson = await aResp.json();
+                var map = (aJson && aJson.accounts) || {};
+                var keys = Object.keys(map);
+                for (var k = 0; k < keys.length; k++) {
+                  var aid = keys[k];
+                  if (!aid || aid === 'default' || candidates.indexOf(aid) !== -1) continue;
+                  candidates.push(aid);
+                  var hit2 = await tryAcct(aid);
+                  if (hit2) return hit2;
+                }
+              }
+            } catch (eAcct) {}
+
+            return { ok: false, diag: { step: 'main_conv_fetch', status: tried.length ? tried[tried.length - 1].status : 0, tried: tried } };
+          } catch (e) {
+            return { ok: false, diag: { step: 'main_exception', error: String((e && e.message) || e), tried: tried } };
+          }
+        }
+      });
+      return (run && run[0] && run[0].result) || null;
+    } catch (e) {
+      return { ok: false, diag: { step: 'main_world_exec_err', error: String((e && e.message) || e) } };
+    }
+  }
+
   async function runAnchoredCapture(opts) {
     setError('');
     setStatus(opts && (opts.turnIdsText || opts.startHeading)
@@ -434,10 +551,12 @@
       var tabs = await chrome.tabs.query({ active: true, currentWindow: true });
       var tab = tabs && tabs[0];
       if (!tab || !tab.id) throw new Error('No active tab.');
+      var prefetched = await prefetchChatGptConversationInMainWorld(tab.id, tab.url);
       await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['lib/extract.js'] });
+      var callOpts = Object.assign({}, opts || {}, { prefetchedChatGpt: prefetched });
       var run = await chrome.scripting.executeScript({
         target: { tabId: tab.id },
-        args: [opts || {}],
+        args: [callOpts],
         func: function (o) {
           return globalThis.__seedExtract.captureFromSelectionOrAnchor(document, location, window, o);
         }
@@ -465,10 +584,12 @@
       var tabs = await chrome.tabs.query({ active: true, currentWindow: true });
       var tab = tabs && tabs[0];
       if (!tab || !tab.id) throw new Error('No active tab.');
+      var prefetched = await prefetchChatGptConversationInMainWorld(tab.id, tab.url);
       await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['lib/extract.js'] });
       var run = await chrome.scripting.executeScript({
         target: { tabId: tab.id },
-        func: function () { return globalThis.__seedExtract.startInteractiveMessagePicker(document, location, window); }
+        args: [prefetched],
+        func: function (pre) { return globalThis.__seedExtract.startInteractiveMessagePicker(document, location, window, pre); }
       });
       var res = run && run[0] && run[0].result;
       if (!res || !res.ok) {
@@ -485,7 +606,7 @@
 
   async function readCurrentTab(fullSweep) {
     setError('');
-    setStatus(fullSweep ? 'Walking full thread top-to-bottom… Stay on this tab until capture completes.' : 'Reading loaded messages…');
+    setStatus(fullSweep ? 'Reading full thread… Stay on this tab until capture completes.' : 'Reading thread…');
     show('preview', false);
     show('diag-box', false);
     captured = null;
@@ -494,23 +615,30 @@
       var tabs = await chrome.tabs.query({ active: true, currentWindow: true });
       var tab = tabs[0]; if (!tab) throw new Error('No active tab.');
       activeCaptureTabId = tab.id;
+      var prefetched = await prefetchChatGptConversationInMainWorld(tab.id, tab.url);
       await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['lib/extract.js'] });
       if (fullSweep) {
         var started = await chrome.scripting.executeScript({
           target: { tabId: tab.id },
-          func: function () { return globalThis.__seedExtract.startTabCapture(document, location, window, true); }
+          args: [prefetched],
+          func: function (pre) { return globalThis.__seedExtract.startTabCapture(document, location, window, true, pre); }
         });
         var job = started && started[0] && started[0].result;
         if (!job) throw new Error('Could not start capture on this tab.');
         show('sweep-banner', true);
-        $('sweep-title').textContent = 'Sweeping full thread… (' + (job.count || 0) + ' messages)';
+        $('sweep-title').textContent = 'Reading full thread… (' + (job.count || 0) + ' messages)';
         $('sweep-detail').textContent = 'Stay on this tab until capture completes. Progress keeps running even if this popup closes.';
         startCapturePolling(tab.id);
         return;
       }
       var run = await chrome.scripting.executeScript({
         target: { tabId: tab.id },
-        func: function () {
+        args: [prefetched],
+        func: async function (pre) {
+          if (pre && pre.ok && globalThis.__seedExtract && globalThis.__seedExtract.fetchChatGptActiveConversation) {
+            var direct = await globalThis.__seedExtract.fetchChatGptActiveConversation(document, location, window, pre);
+            if (direct && direct.ok) return direct;
+          }
           if (globalThis.__seedExtract && globalThis.__seedExtract.extractWithUnvirtualize) {
             return globalThis.__seedExtract.extractWithUnvirtualize(document, location, window);
           }
@@ -873,6 +1001,13 @@
     try { if (saved.server) await chrome.permissions.remove({ origins: [originPattern(saved.server)] }); } catch (e) {}
     captured = null; show('preview', false); setStatus('Disconnected.'); await load();
   });
+
+  try {
+    if ($('ext-ver') && typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.getManifest) {
+      var mf = chrome.runtime.getManifest();
+      if (mf && mf.version) $('ext-ver').textContent = 'v' + mf.version;
+    }
+  } catch (eVer) {}
 
   load();
 })();

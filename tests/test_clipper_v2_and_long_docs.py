@@ -66,7 +66,7 @@ def _make_text_pdf_bytes(pages: list[str]) -> bytes:
 class ClipperV2AndLongDocsTests(unittest.TestCase):
     def test_clipper_v2_markdown_serializer_and_manifest(self):
         manifest = json.loads((ROOT / "extension/manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.8.0")
+        self.assertEqual(manifest["version"], "0.8.1")
         self.assertEqual(sorted(manifest["permissions"]), ["activeTab", "scripting", "storage"])
         self.assertNotIn("host_permissions", manifest)
         self.assertNotIn("content_scripts", manifest)
@@ -1161,7 +1161,7 @@ const partialDoc = {
         node = shutil.which("node")
         self.assertIsNotNone(node, "Node.js is required to test extension/lib/extract.js")
         manifest = json.loads((ROOT / "extension/manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.8.0")
+        self.assertEqual(manifest["version"], "0.8.1")
         js_code = r"""
 const ext = require('./extension/lib/extract.js');
 const hollowA = ext.isHollowTurnPlaceholder('ChatGPT said:ChatGPT');
@@ -1563,6 +1563,76 @@ const win = {
         self.assertEqual(res["byHeadingAiCount"], 43)
         self.assertEqual(res["byHeadingAiFirst"], "## SF-01 Methodology 1")
         self.assertEqual(res["byHeadingAiLast"], "## SF-43 Methodology 43")
+
+    def test_clipper_v081_multi_workspace_headers_canvas_and_prefetched_main_world(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "Node.js is required to test extension/lib/extract.js")
+        js_code = r"""
+const ext = require('./extension/lib/extract.js');
+(async () => {
+  const mapping = {
+    root: { id: 'root', parent: null, children: ['u1'], message: null },
+    u1: { id: 'u1', parent: 'root', children: ['a_think'], message: { id: 'u1', author: { role: 'user' }, create_time: 10, content: { content_type: 'text', parts: ['Build SF-01'] } } },
+    a_think: { id: 'a_think', parent: 'u1', children: ['a_final'], message: { id: 'a_think', author: { role: 'assistant' }, create_time: 11, content: { content_type: 'thoughts', parts: ['internal thinking'] } } },
+    a_final: { id: 'a_final', parent: 'a_think', children: ['u2'], message: { id: 'a_final', author: { role: 'assistant' }, recipient: 'final', create_time: 12, content: { content_type: 'text', parts: ['## SF-01 Deep Intent Mapping\nFull verbatim reply.'] } } },
+    u2: { id: 'u2', parent: 'a_final', children: ['a_canvas'], message: { id: 'u2', author: { role: 'user' }, create_time: 13, content: { content_type: 'text', parts: ['Build SF-02 in canvas'] } } },
+    a_canvas: { id: 'a_canvas', parent: 'u2', children: [], message: { id: 'a_canvas', author: { role: 'assistant' }, recipient: 'canmore.create_textdoc', create_time: 14, content: { content_type: 'code', text: JSON.stringify({ name: 'SF-02 Contextual Analysis', content: 'Canvas methodology spec body.' }) } } }
+  };
+  const convPayload = { title: 'MIKH Workspace Thread', current_node: 'a_canvas', mapping };
+
+  // 1) Multi-workspace retry: personal returns 404, Team account from /backend-api/accounts/check returns 200
+  const calls = [];
+  const doc = { title: 'MIKH - ChatGPT', cookie: 'oai-device-id=dev-abc-123', querySelectorAll: () => [], body: null };
+  const loc = { hostname: 'chatgpt.com', origin: 'https://chatgpt.com', pathname: '/g/g-p-proj/c/6aaf4c35-9348-83e8-ad82-5c1c5b7265fe' };
+  const win = {
+    fetch: async (url, init) => {
+      const h = (init && init.headers) || {};
+      calls.push({ url, acct: h['ChatGPT-Account-Id'] || 'personal', dev: h['oai-device-id'] || '' });
+      if (url.endsWith('/api/auth/session')) {
+        return { ok: true, status: 200, json: async () => ({ accessToken: 'tok_ws' }) };
+      }
+      if (url.includes('/backend-api/accounts/check/')) {
+        return { ok: true, status: 200, json: async () => ({ accounts: { 'ws-team-999': { account: { id: 'ws-team-999' } } } }) };
+      }
+      if (url.includes('/backend-api/conversation/')) {
+        if (h['ChatGPT-Account-Id'] === 'ws-team-999') {
+          return { ok: true, status: 200, json: async () => convPayload };
+        }
+        return { ok: false, status: 404, json: async () => ({ detail: 'Not found' }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    }
+  };
+  const wsRes = await ext.collectFullThread(doc, loc, win, {});
+
+  // 2) Prefetched MAIN-world payload bypasses isolated fetch completely
+  const preRes = await ext.collectFullThread(doc, loc, {}, { prefetchedChatGpt: { ok: true, data: convPayload, accountId: 'ws-team-999' } });
+
+  console.log(JSON.stringify({
+    wsCount: wsRes.messages.length,
+    wsAssist: wsRes.assistantCount,
+    wsUser: wsRes.userCount,
+    wsMsg1: wsRes.messages[1].text.split('\n')[0],
+    wsMsg3: wsRes.messages[3].text.split('\n')[0],
+    usedDevHeader: calls.some(c => c.dev === 'dev-abc-123'),
+    usedTeamAcct: calls.some(c => c.acct === 'ws-team-999'),
+    preCount: preRes.messages.length,
+    preSource: preRes.captureSource
+  }));
+})().catch(err => { console.error(err); process.exit(1); });
+"""
+        done = subprocess.run([node, "-e", js_code], cwd=str(ROOT), capture_output=True, text=True, timeout=20)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        res = json.loads(done.stdout.strip())
+        self.assertEqual(res["wsCount"], 4)
+        self.assertEqual(res["wsUser"], 2)
+        self.assertEqual(res["wsAssist"], 2)
+        self.assertEqual(res["wsMsg1"], "## SF-01 Deep Intent Mapping")
+        self.assertEqual(res["wsMsg3"], "## SF-02 Contextual Analysis")
+        self.assertTrue(res["usedDevHeader"])
+        self.assertTrue(res["usedTeamAcct"])
+        self.assertEqual(res["preCount"], 4)
+        self.assertEqual(res["preSource"], "main_world_session_tree")
 
 
 if __name__ == "__main__":

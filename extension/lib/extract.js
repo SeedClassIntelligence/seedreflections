@@ -1433,6 +1433,7 @@
   }
 
   var UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+  var _lastChatGptDirectDiag = null;
 
   function extractChatGptConversationId(loc) {
     if (!loc || !loc.pathname) return '';
@@ -1440,13 +1441,35 @@
     return m ? m[1] : '';
   }
 
+  function readCookieValue(doc, name) {
+    try {
+      var raw = (doc && typeof doc.cookie === 'string') ? doc.cookie : '';
+      if (!raw) return '';
+      var parts = raw.split(';');
+      var target = String(name || '') + '=';
+      for (var i = 0; i < parts.length; i++) {
+        var p = parts[i].trim();
+        if (p.indexOf(target) === 0) return decodeURIComponent(p.slice(target.length));
+      }
+    } catch (e) {}
+    return '';
+  }
+
+  function isSkippedChatGptRecipient(recipient) {
+    var r = String(recipient || '').trim().toLowerCase();
+    if (!r || r === 'all' || r === 'final' || r === 'user' || r === 'commentary') return false;
+    if (r.indexOf('canmore.') === 0) return false;
+    return /^(?:web|browser|python|dalle|bio|file_search|search|myfiles_browser|guardian_tool|t2uay3k\.sj1i4kz)\b/.test(r);
+  }
+
   function extractTextFromChatGptMessageObj(msg) {
     if (!msg || !msg.content) return '';
     var c = msg.content;
     var ctype = String(c.content_type || '').toLowerCase();
     // Skip internal reasoning/thought blocks or hidden system scaffolding
-    if (ctype === 'thoughts' || ctype === 'reasoning_recap' || ctype === 'system_error') return '';
+    if (ctype === 'thoughts' || ctype === 'reasoning_recap' || ctype === 'system_error' || ctype === 'model_editable_context') return '';
     if (msg.metadata && msg.metadata.is_visually_hidden_from_conversation) return '';
+    var recipient = String(msg.recipient || '').trim().toLowerCase();
     var chunks = [];
     if (Array.isArray(c.parts)) {
       for (var i = 0; i < c.parts.length; i++) {
@@ -1455,17 +1478,28 @@
           var s = clean(part);
           if (s) chunks.push(s);
         } else if (part && typeof part === 'object') {
-          if (typeof part.text === 'string' && clean(part.text)) chunks.push(clean(part.text));
-          else if (typeof part.content === 'string' && clean(part.content)) chunks.push(clean(part.content));
+          var pt = part.text || part.content || part.value || part.markdown || '';
+          if (typeof pt === 'string' && clean(pt)) chunks.push(clean(pt));
         }
       }
     }
     if (!chunks.length && typeof c.text === 'string' && clean(c.text)) {
-      if (ctype === 'code') {
-        var lang = String(c.language || '').trim();
-        chunks.push('```' + lang + '\n' + c.text.trim() + '\n```');
-      } else {
-        chunks.push(clean(c.text));
+      if (recipient.indexOf('canmore.') === 0) {
+        try {
+          var canvasObj = JSON.parse(c.text);
+          if (canvasObj && typeof canvasObj.content === 'string' && clean(canvasObj.content)) {
+            var heading = canvasObj.name ? ('## ' + clean(canvasObj.name) + '\n\n') : '';
+            chunks.push(heading + clean(canvasObj.content));
+          }
+        } catch (eCanvas) {}
+      }
+      if (!chunks.length) {
+        if (ctype === 'code') {
+          var lang = String(c.language || '').trim();
+          chunks.push('```' + lang + '\n' + c.text.trim() + '\n```');
+        } else {
+          chunks.push(clean(c.text));
+        }
       }
     }
     if (!chunks.length && typeof c.result === 'string' && clean(c.result)) {
@@ -1474,31 +1508,12 @@
     return clean(chunks.join('\n\n'));
   }
 
-  // Walk the active branch (current_node -> root, reversed) of a ChatGPT conversation JSON payload.
-  // Eliminates DOM lazy-loading and virtualization loss completely while preserving exact live turn UUIDs.
-  function parseChatGptConversationMapping(convJson) {
-    if (!convJson || !convJson.mapping || typeof convJson.mapping !== 'object') return null;
-    var mapping = convJson.mapping;
-    var curId = convJson.current_node;
-    if (!curId || !mapping[curId]) {
-      // Fallback: pick leaf node with highest create_time
-      var bestId = '';
-      var bestTime = -1;
-      var keys = Object.keys(mapping);
-      for (var ki = 0; ki < keys.length; ki++) {
-        var kn = mapping[keys[ki]];
-        if (!kn || (Array.isArray(kn.children) && kn.children.length > 0)) continue;
-        var ct = Number((kn.message && kn.message.create_time) || 0);
-        if (ct >= bestTime) { bestTime = ct; bestId = keys[ki]; }
-      }
-      curId = bestId;
-    }
-    if (!curId || !mapping[curId]) return null;
-
+  function walkChatGptBranch(mapping, startNodeId) {
     var chain = [];
     var visited = Object.create(null);
+    var curId = startNodeId;
     var guard = 0;
-    while (curId && mapping[curId] && !visited[curId] && guard < 20000) {
+    while (curId && mapping[curId] && !visited[curId] && guard < 25000) {
       visited[curId] = true;
       chain.push(mapping[curId]);
       curId = mapping[curId].parent;
@@ -1509,6 +1524,8 @@
     var messages = [];
     var attachments = [];
     var seenAtt = Object.create(null);
+    var userCount = 0;
+    var assistantCount = 0;
 
     for (var i = 0; i < chain.length; i++) {
       var node = chain[i];
@@ -1516,7 +1533,7 @@
       if (!msg || !msg.author) continue;
       var authorRole = String(msg.author.role || '').toLowerCase();
       if (authorRole !== 'user' && authorRole !== 'assistant') continue;
-      if (msg.recipient && msg.recipient !== 'all' && authorRole === 'assistant') continue;
+      if (authorRole === 'assistant' && isSkippedChatGptRecipient(msg.recipient)) continue;
       var body = extractTextFromChatGptMessageObj(msg);
       var ids = [];
       if (node.id) ids.push(String(node.id));
@@ -1544,75 +1561,223 @@
       }
 
       if (!body || CHROME_LABELS.test(body) || isIconOrChromeOnlyText(body)) continue;
+      var normRole = authorRole === 'user' ? 'user' : 'assistant';
+      if (normRole === 'user') userCount++; else assistantCount++;
       messages.push({
-        role: authorRole === 'user' ? 'user' : 'assistant',
+        role: normRole,
         text: body,
         domId: primaryId,
         turnId: primaryId,
         turnIds: ids
       });
     }
-
-    if (!messages.length) return null;
     return {
-      title: clean(convJson.title || ''),
       messages: messages,
       attachments: attachments,
-      totalNodes: chain.length
+      totalNodes: chain.length,
+      userCount: userCount,
+      assistantCount: assistantCount
     };
   }
 
-  async function fetchChatGptActiveConversation(doc, loc, win) {
+  // Walk the active branch (current_node -> root, reversed) of a ChatGPT conversation JSON payload.
+  // Eliminates DOM lazy-loading and virtualization loss completely while preserving exact live turn UUIDs.
+  function parseChatGptConversationMapping(convJson) {
+    if (!convJson || !convJson.mapping || typeof convJson.mapping !== 'object') return null;
+    var mapping = convJson.mapping;
+    var curId = convJson.current_node;
+    var keys = Object.keys(mapping);
+    if (!curId || !mapping[curId]) {
+      var bestId = '';
+      var bestTime = -1;
+      for (var ki = 0; ki < keys.length; ki++) {
+        var kn = mapping[keys[ki]];
+        if (!kn || (Array.isArray(kn.children) && kn.children.length > 0)) continue;
+        var ct = Number((kn.message && kn.message.create_time) || 0);
+        if (ct >= bestTime) { bestTime = ct; bestId = keys[ki]; }
+      }
+      curId = bestId;
+    }
+    if (!curId || !mapping[curId]) return null;
+
+    var walked = walkChatGptBranch(mapping, curId);
+    // Branch-healing safety net: if current_node landed on a branch with 0 assistant replies
+    // while mapping contains real assistant turns, walk the latest assistant leaf instead.
+    if (walked.assistantCount === 0 && keys.length > 0) {
+      var bestAssistId = '';
+      var bestAssistTime = -1;
+      for (var ak = 0; ak < keys.length; ak++) {
+        var an = mapping[keys[ak]];
+        var am = an && an.message;
+        if (!am || !am.author || String(am.author.role || '').toLowerCase() !== 'assistant') continue;
+        if (isSkippedChatGptRecipient(am.recipient)) continue;
+        if (!extractTextFromChatGptMessageObj(am)) continue;
+        var at = Number(am.create_time || 0);
+        if (at >= bestAssistTime) { bestAssistTime = at; bestAssistId = keys[ak]; }
+      }
+      if (bestAssistId && bestAssistId !== curId) {
+        var healed = walkChatGptBranch(mapping, bestAssistId);
+        if (healed.assistantCount > 0 && healed.messages.length >= walked.messages.length) {
+          walked = healed;
+        }
+      }
+    }
+
+    if (!walked.messages.length) return null;
+    return {
+      title: clean(convJson.title || ''),
+      messages: walked.messages,
+      attachments: walked.attachments,
+      totalNodes: walked.totalNodes,
+      userCount: walked.userCount,
+      assistantCount: walked.assistantCount
+    };
+  }
+
+  function buildChatGptResultFromJson(site, doc, loc, convJson, sourceTag) {
+    var parsed = parseChatGptConversationMapping(convJson);
+    if (!parsed || !parsed.messages.length) return null;
+
+    var title = parsed.title || clean((doc && doc.title) || '').replace(site.titleSuffix, '');
+    var domAtts = doc ? inventoryThreadAttachments(doc, loc) : [];
+    var mergedAtts = domAtts.slice();
+    var seenNames = Object.create(null);
+    for (var da = 0; da < domAtts.length; da++) seenNames[(domAtts[da].providerFileId || domAtts[da].filename || '').toLowerCase()] = true;
+    for (var pa = 0; pa < parsed.attachments.length; pa++) {
+      var pk = (parsed.attachments[pa].providerFileId || parsed.attachments[pa].filename || '').toLowerCase();
+      if (!seenNames[pk]) { seenNames[pk] = true; mergedAtts.push(parsed.attachments[pa]); }
+    }
+
+    return buildResult(site, doc || { title: title }, loc, parsed.messages, {
+      title: title || parsed.messages[0].text.slice(0, 80),
+      attachments: mergedAtts,
+      fileCount: mergedAtts.length,
+      accessibleFileCount: mergedAtts.filter(function (a) { return !!a.accessible; }).length,
+      captureMode: 'full_thread',
+      captureSource: sourceTag || 'active_session_tree',
+      reachedTop: true,
+      reachedBottom: true,
+      completeCoverage: true,
+      underCaptured: false,
+      coverageRatio: 1,
+      extraLoaded: parsed.messages.length,
+      notice: 'Captured 100% of active ChatGPT thread directly (' + parsed.messages.length + ' messages: ' + parsed.userCount + ' you · ' + parsed.assistantCount + ' ChatGPT · zero lazy-load loss).'
+    });
+  }
+
+  async function fetchChatGptActiveConversation(doc, loc, win, prefetched) {
+    _lastChatGptDirectDiag = null;
     try {
       var site = siteFor(loc && loc.hostname);
       if (!site || site.platform !== 'chatgpt') return null;
+      if (prefetched && prefetched.ok && prefetched.data) {
+        var preRes = buildChatGptResultFromJson(site, doc, loc, prefetched.data, 'main_world_session_tree');
+        if (preRes) {
+          _lastChatGptDirectDiag = { ok: true, source: 'main_world', accountId: prefetched.accountId || null, messages: preRes.messages.length };
+          return preRes;
+        }
+        _lastChatGptDirectDiag = { ok: false, step: 'parse_prefetched_empty', diag: prefetched.diag || null };
+      } else if (prefetched && prefetched.diag) {
+        _lastChatGptDirectDiag = { ok: false, source: 'main_world', diag: prefetched.diag };
+      }
+
       var convId = extractChatGptConversationId(loc);
-      if (!convId) return null;
+      if (!convId) {
+        _lastChatGptDirectDiag = { ok: false, step: 'no_conv_id', pathname: loc && loc.pathname };
+        return null;
+      }
       var fetchFn = (win && typeof win.fetch === 'function') ? win.fetch.bind(win) : null;
-      if (!fetchFn) return null;
+      if (!fetchFn) {
+        _lastChatGptDirectDiag = { ok: false, step: 'no_win_fetch' };
+        return null;
+      }
 
       var origin = (loc && loc.origin) ? loc.origin : '';
       var sessResp = await fetchFn(origin + '/api/auth/session', { credentials: 'include' });
-      if (!sessResp || !sessResp.ok) return null;
+      if (!sessResp || !sessResp.ok) {
+        _lastChatGptDirectDiag = { ok: false, step: 'auth_session', status: sessResp ? sessResp.status : 0 };
+        return null;
+      }
       var sessJson = await sessResp.json();
       var token = sessJson && sessJson.accessToken ? String(sessJson.accessToken) : '';
-      if (!token) return null;
-
-      var convResp = await fetchFn(origin + '/backend-api/conversation/' + encodeURIComponent(convId), {
-        credentials: 'include',
-        headers: { Authorization: 'Bearer ' + token }
-      });
-      if (!convResp || !convResp.ok) return null;
-      var convJson = await convResp.json();
-      var parsed = parseChatGptConversationMapping(convJson);
-      if (!parsed || !parsed.messages.length) return null;
-
-      var title = parsed.title || clean((doc && doc.title) || '').replace(site.titleSuffix, '');
-      var domAtts = doc ? inventoryThreadAttachments(doc, loc) : [];
-      var mergedAtts = domAtts.slice();
-      var seenNames = Object.create(null);
-      for (var da = 0; da < domAtts.length; da++) seenNames[(domAtts[da].providerFileId || domAtts[da].filename || '').toLowerCase()] = true;
-      for (var pa = 0; pa < parsed.attachments.length; pa++) {
-        var pk = (parsed.attachments[pa].providerFileId || parsed.attachments[pa].filename || '').toLowerCase();
-        if (!seenNames[pk]) { seenNames[pk] = true; mergedAtts.push(parsed.attachments[pa]); }
+      if (!token) {
+        _lastChatGptDirectDiag = { ok: false, step: 'no_access_token' };
+        return null;
       }
 
-      return buildResult(site, doc || { title: title }, loc, parsed.messages, {
-        title: title || parsed.messages[0].text.slice(0, 80),
-        attachments: mergedAtts,
-        fileCount: mergedAtts.length,
-        accessibleFileCount: mergedAtts.filter(function (a) { return !!a.accessible; }).length,
-        captureMode: 'full_thread',
-        captureSource: 'active_session_tree',
-        reachedTop: true,
-        reachedBottom: true,
-        completeCoverage: true,
-        underCaptured: false,
-        coverageRatio: 1,
-        extraLoaded: parsed.messages.length,
-        notice: 'Captured 100% of active ChatGPT thread directly (' + parsed.messages.length + ' messages · zero lazy-load loss).'
-      });
+      var deviceId = readCookieValue(doc, 'oai-device-id');
+      var acctCookie = readCookieValue(doc, '_account');
+      var candidates = [];
+      function addCandidate(val) {
+        var v = val ? String(val).trim() : '';
+        if (v === 'personal') v = '';
+        if (candidates.indexOf(v) === -1) candidates.push(v);
+      }
+      if (acctCookie) addCandidate(acctCookie);
+      if (sessJson && sessJson.account && sessJson.account.id) addCandidate(sessJson.account.id);
+      addCandidate('');
+
+      var tried = [];
+      async function tryFetchWithAccount(acctId) {
+        var headers = {
+          Authorization: 'Bearer ' + token,
+          Accept: 'application/json'
+        };
+        if (deviceId) headers['oai-device-id'] = deviceId;
+        if (acctId) headers['ChatGPT-Account-Id'] = acctId;
+        var resp = await fetchFn(origin + '/backend-api/conversation/' + encodeURIComponent(convId), {
+          credentials: 'include',
+          headers: headers
+        });
+        tried.push({ accountId: acctId || 'personal', status: resp ? resp.status : 0 });
+        if (resp && resp.ok) {
+          return await resp.json();
+        }
+        return null;
+      }
+
+      var convJson = null;
+      for (var ci = 0; ci < candidates.length && !convJson; ci++) {
+        convJson = await tryFetchWithAccount(candidates[ci]);
+      }
+
+      // Multi-workspace fallback: query user's ChatGPT workspace accounts (Team / Business / Enterprise)
+      if (!convJson) {
+        try {
+          var acctHeaders = { Authorization: 'Bearer ' + token, Accept: 'application/json' };
+          if (deviceId) acctHeaders['oai-device-id'] = deviceId;
+          var acctResp = await fetchFn(origin + '/backend-api/accounts/check/v4-2023-04-27', {
+            credentials: 'include',
+            headers: acctHeaders
+          });
+          if (acctResp && acctResp.ok) {
+            var acctData = await acctResp.json();
+            var acctMap = (acctData && acctData.accounts) || {};
+            var acctKeys = Object.keys(acctMap);
+            for (var ak = 0; ak < acctKeys.length && !convJson; ak++) {
+              var akId = acctKeys[ak];
+              if (!akId || akId === 'default' || candidates.indexOf(akId) !== -1) continue;
+              candidates.push(akId);
+              convJson = await tryFetchWithAccount(akId);
+            }
+          }
+        } catch (eAcct) {}
+      }
+
+      if (!convJson) {
+        _lastChatGptDirectDiag = { ok: false, step: 'conversation_fetch', convId: convId, tried: tried };
+        return null;
+      }
+
+      var built = buildChatGptResultFromJson(site, doc, loc, convJson, 'active_session_tree');
+      if (!built) {
+        _lastChatGptDirectDiag = { ok: false, step: 'parse_empty', convId: convId, nodeKeys: Object.keys(convJson.mapping || {}).length };
+        return null;
+      }
+      _lastChatGptDirectDiag = { ok: true, source: 'isolated_fetch', messages: built.messages.length, tried: tried };
+      return built;
     } catch (e) {
+      _lastChatGptDirectDiag = { ok: false, step: 'exception', error: String((e && e.message) || e) };
       return null;
     }
   }
@@ -1735,7 +1900,7 @@
 
     // Fast Path 1: ChatGPT zero-lazy-load active conversation tree (<1s, 100% verbatim!)
     if (site.platform === 'chatgpt') {
-      var fullTree = await fetchChatGptActiveConversation(doc, loc, win);
+      var fullTree = await fetchChatGptActiveConversation(doc, loc, win, o.prefetchedChatGpt || null);
       if (fullTree && fullTree.ok && fullTree.messages && fullTree.messages.length) {
         var match = findIndicesByTurnIdsOrHeadings(fullTree.messages, {
           turnIdsText: turnIdsText || anchor.turnId,
@@ -2163,7 +2328,7 @@
       if (typeof options.onProgress === 'function') {
         options.onProgress({ phase: 'reading_session', count: 0, words: 0, step: 0, percent: 15 });
       }
-      var directRes = await fetchChatGptActiveConversation(doc, loc, win);
+      var directRes = await fetchChatGptActiveConversation(doc, loc, win, options.prefetchedChatGpt || null);
       if (directRes && directRes.ok && directRes.messages && directRes.messages.length) {
         if (typeof options.onProgress === 'function') {
           options.onProgress({ phase: 'done', count: directRes.messages.length, words: directRes.wordCount || 0, step: 1, percent: 100 });
@@ -2320,6 +2485,27 @@
           loadingBefore ? Math.max(stepMaxWaitMs, 2200) : stepMaxWaitMs
         );
         downSteps++;
+        // On ChatGPT DOM fallback, if an assistant turn container is currently mounted as a hollow/empty shell,
+        // wait briefly (up to ~1.2s) for ChatGPT's lazy hydrator to paint its markdown before advancing!
+        if (site.platform === 'chatgpt' && !explicitQuiet) {
+          var assistShells = queryAllDeep(doc, 'article[data-turn="assistant"], [data-testid^="conversation-turn-"][data-turn="assistant"], [data-message-author-role="assistant"]');
+          var hasHollowAssist = false;
+          for (var hs = 0; hs < assistShells.length; hs++) {
+            var hsTxt = clean(extractChatGptTurnBody(assistShells[hs]));
+            if (!hsTxt || isHollowTurnPlaceholder(hsTxt)) { hasHollowAssist = true; break; }
+          }
+          if (hasHollowAssist) {
+            for (var hw = 0; hw < 8; hw++) {
+              await sleep(150);
+              var stillHollow = false;
+              for (var hs2 = 0; hs2 < assistShells.length; hs2++) {
+                var hsTxt2 = clean(extractChatGptTurnBody(assistShells[hs2]));
+                if (!hsTxt2 || isHollowTurnPlaceholder(hsTxt2)) { stillHollow = true; break; }
+              }
+              if (!stillHollow) break;
+            }
+          }
+        }
         var snapDown = snapshotItems(site, doc);
         var beforeLen = ordered.length;
         if (snapDown.length) ordered = mergeOrderedSnapshots(ordered, snapDown, 'down');
@@ -2344,8 +2530,11 @@
           continue;
         }
 
-        // Track clean non-virtualized quiet steps so already-mounted 500+ page threads sweep in seconds
-        if (!(settle && settle.mutated) && !loadingDown && !maxGrew && !gotNewContent) {
+        // Track clean non-virtualized quiet steps so already-mounted 500+ page threads sweep in seconds.
+        // Never accelerate on ChatGPT if assistant replies are lagging behind user prompts (prevents jumping past lazy assistant hydration).
+        var orderedRoles = roleStatsOf(ordered);
+        var chatGptAssistLagging = site.platform === 'chatgpt' && orderedRoles.user >= 2 && orderedRoles.assistant < Math.floor(orderedRoles.user * 0.75);
+        if (!(settle && settle.mutated) && !loadingDown && !maxGrew && !gotNewContent && !chatGptAssistLagging) {
           quietNoGrowthSteps++;
           if (quietNoGrowthSteps >= 3 && updatedMax >= clientH * 12) {
             var curChars = charCountOf(ordered);
@@ -2494,6 +2683,11 @@
       if (extraLoaded > 0 && !oneSided) {
         coverageLabel += ' · +' + extraLoaded + ' lazy/virtualized message' + (extraLoaded === 1 ? '' : 's') + ' recovered';
       }
+      if (site.platform === 'chatgpt' && _lastChatGptDirectDiag && !_lastChatGptDirectDiag.ok) {
+        var dStep = _lastChatGptDirectDiag.step || (_lastChatGptDirectDiag.diag && _lastChatGptDirectDiag.diag.step) || 'fallback';
+        var dStatus = _lastChatGptDirectDiag.status || (_lastChatGptDirectDiag.diag && _lastChatGptDirectDiag.diag.status) || '';
+        coverageLabel += ' · (Direct session read unavailable: ' + dStep + (dStatus ? ' HTTP ' + dStatus : '') + '; used DOM sweep)';
+      }
 
       return buildResult(site, doc, loc, ordered, {
         captureMode: 'full_thread',
@@ -2632,10 +2826,11 @@
       } catch (e) {}
     }
     var report = {
-      version: '0.6.0',
+      version: '0.8.1',
       host: loc.hostname,
       pathShape: pathShape,
       supported: !!site,
+      chatGptDirectDiag: _lastChatGptDirectDiag,
       totalElements: all.length,
       printableMainChars: estimatePrintableMainChars(doc),
       shadowHosts: shadowHosts,
@@ -2758,7 +2953,7 @@
     };
   }
 
-  function startTabCapture(doc, loc, win, fullSweep) {
+  function startTabCapture(doc, loc, win, fullSweep, prefetchedChatGpt) {
     var curUrl = (loc && loc.origin ? loc.origin : '') + (loc && loc.pathname ? loc.pathname : '');
     if (win && win.__seedCaptureJob && win.__seedCaptureJob.status === 'running' && win.__seedCaptureJob.url === curUrl) {
       return snapshotJob(win.__seedCaptureJob);
@@ -2783,6 +2978,7 @@
 
     var runner = fullSweep
       ? collectFullThread(doc, loc, win, {
+          prefetchedChatGpt: prefetchedChatGpt || null,
           shouldCancel: function () { return !!job.cancelled; },
           onProgress: function (p) {
             job.phase = p.phase || job.phase;
@@ -2793,7 +2989,11 @@
             renderTabBanner(doc, win, job);
           }
         })
-      : extractWithUnvirtualize(doc, loc, win);
+      : (prefetchedChatGpt && prefetchedChatGpt.ok
+          ? fetchChatGptActiveConversation(doc, loc, win, prefetchedChatGpt).then(function (r) {
+              return (r && r.ok) ? r : extractWithUnvirtualize(doc, loc, win);
+            })
+          : extractWithUnvirtualize(doc, loc, win));
 
     runner.then(function (res) {
       job.result = res;
@@ -2929,10 +3129,24 @@
     return 'idx:' + String(fallbackIndex);
   }
 
-  function startInteractiveMessagePicker(doc, loc, win) {
+  function startInteractiveMessagePicker(doc, loc, win, prefetchedChatGpt) {
     var site = siteFor(loc.hostname);
     if (!site) return { ok: false, message: 'Open a supported AI chat tab first.' };
     stopInteractiveMessagePicker(doc, win);
+
+    var treeTextById = Object.create(null);
+    if (site.platform === 'chatgpt' && prefetchedChatGpt && prefetchedChatGpt.ok && prefetchedChatGpt.data) {
+      var parsedPre = parseChatGptConversationMapping(prefetchedChatGpt.data);
+      if (parsedPre && parsedPre.messages) {
+        for (var pm = 0; pm < parsedPre.messages.length; pm++) {
+          var pMsg = parsedPre.messages[pm];
+          var pIds = pMsg.turnIds || (pMsg.turnId ? [pMsg.turnId] : []);
+          for (var pi = 0; pi < pIds.length; pi++) {
+            treeTextById[String(pIds[pi]).toLowerCase()] = pMsg.text;
+          }
+        }
+      }
+    }
 
     var initialRaw = findSelectableTurnNodes(site, doc);
     if (!initialRaw.length) {
@@ -3458,8 +3672,9 @@
       try {
         for (var p = 0; p < picked.length; p++) {
           var tObj = picked[p];
-          // 1) Prefer already-cached hydrated text (survives virtualizer unmount on long lazy threads!)
-          var textNow = hydratedByKey[tObj.key] || tObj.text || '';
+          // 1) Prefer prefetched ChatGPT session tree text (100% verbatim even for unloaded virtualized turns!)
+          var domKeyLower = tObj.domId ? String(tObj.domId).toLowerCase() : '';
+          var textNow = (domKeyLower && treeTextById[domKeyLower]) || hydratedByKey[tObj.key] || tObj.text || '';
           var el = tObj._el;
           if ((!textNow || isHollowTurnPlaceholder(textNow)) && el && el.isConnected !== false) {
             if (typeof el.scrollIntoView === 'function') {
