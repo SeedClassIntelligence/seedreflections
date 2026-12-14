@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 from collections import Counter
 import io
+import json
 import os
 import re
 import tempfile
@@ -649,12 +650,17 @@ def download_browser_clipper_extension():
             if rel.lower() == "readme.md":
                 continue
             zf.write(path, arcname=rel)
+    version = "0.7.1"
+    try:
+        version = str(json.loads((_EXTENSION_DIR / "manifest.json").read_text(encoding="utf-8")).get("version") or version).strip()
+    except Exception:
+        pass
     return Response(
         content=buf.getvalue(),
         media_type="application/zip",
         headers={
-            "Content-Disposition": 'attachment; filename="seedreflections-browser-clipper.zip"',
-            "Cache-Control": "no-cache",
+            "Content-Disposition": f'attachment; filename="seedreflections-browser-clipper-v{version}.zip"',
+            "Cache-Control": "no-store, no-cache, must-revalidate",
         },
     )
 

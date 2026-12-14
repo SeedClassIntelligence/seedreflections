@@ -6407,7 +6407,7 @@ export const AgentWorkspace: React.FC<{
         <div className="aw-modal-backdrop" onClick={() => !clipperBusy && setClipperModalOpen(false)}>
           <div className="aw-modal" onClick={(e) => e.stopPropagation()}>
             <div className="aw-modal-head">
-              <h3>Browser Clipper v0.3 (100% Full Thread)</h3>
+              <h3>Browser Clipper v0.7.1 (Lazy-Load &amp; Custom Range)</h3>
               <button type="button" className="aw-icon-btn" onClick={() => setClipperModalOpen(false)}>
                 ×
               </button>
@@ -6420,11 +6420,11 @@ export const AgentWorkspace: React.FC<{
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
               <a
                 href="/api/v2/extension/download"
-                download="seedreflections-browser-clipper.zip"
+                download="seedreflections-browser-clipper-v0.7.1.zip"
                 className="aw-btn-primary"
                 style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }}
               >
-                ↓ Download Extension (.zip)
+                ↓ Download Extension v0.7.1 (.zip)
               </a>
               <button
                 type="button"
@@ -6486,7 +6486,7 @@ export const AgentWorkspace: React.FC<{
               }}
             >
               <li>
-                Download &amp; unzip <code>seedreflections-browser-clipper.zip</code>.
+                Download &amp; unzip <code>seedreflections-browser-clipper-v0.7.1.zip</code>.
               </li>
               <li>
                 In Chrome or Edge open <code>chrome://extensions</code> → enable <strong>Developer mode</strong> →{" "}
