@@ -32,7 +32,7 @@ def sources(runtime, ws):
         if ws == 'local':
             yield archive_store._connect, "", False
         else:
-            yield tenant_archive_store._connect, "tenant_", True
+            yield getattr(runtime, "tenant_archive_connect", tenant_archive_store._connect), "tenant_", True
 
 
 def tables(db):

@@ -99,6 +99,36 @@ def test_read_only_proof(tmp_path,sample):
     assert before==hashlib.sha256(source.read_bytes()).digest()
 
 
+def test_operator_index_is_scoped_persistent_and_read_only(sample, tmp_path):
+    from scripts.index_workspace import build
+    import hashlib
+    src=tmp_path/'archive.db'
+    with closing(sqlite3.connect(src)) as db:
+        db.executescript("""
+        CREATE TABLE tenant_conversations(id,title,platform,workspace_id);
+        CREATE TABLE tenant_messages(conversation_id,id,ordinal,role,created_at,content,workspace_id);
+        INSERT INTO tenant_conversations VALUES ('z','Z','browser','w');
+        INSERT INTO tenant_messages VALUES ('z','m6',0,'user','2025-03-01','Find the archived proposal','w');
+        """)
+    import shutil
+    dst=tmp_path/'unified.db'
+    shutil.copyfile(sample.repo.db.db_path, dst)
+    def hashes():
+        return [hashlib.sha256(p.read_bytes()).digest() for p in (src,dst)]
+    before=hashes()
+    def run():
+        return build(tmp_path,tmp_path/'index',None,'recover deleted files',1)
+    first=run()
+    assert first['encoded']==4 and first['threads']==4
+    warm=run()
+    assert warm['encoded']==0 and warm['reused']==4 and hashes()==before
+    with closing(sqlite3.connect(src)) as db:
+        db.execute("INSERT INTO tenant_conversations VALUES ('y','Y','browser','private')")
+        db.commit()
+    with pytest.raises(ValueError):
+        run()
+
+
 def test_broader_recall_does_not_promote_weak_hits(sample):
     from scia_api.routers import knowledge as api
     with sample.repo.db.connect() as db:
