@@ -1,0 +1,50 @@
+"""Exercise the shipped embed and Library against a disposable local server."""
+import json
+from pathlib import Path
+
+import pytest
+
+from scripts.archive_baseline import fixture
+from tests.test_unified_runtime import UnifiedRuntime
+
+
+def test_selection_and_original_path(tmp_path):
+    api = pytest.importorskip("playwright.sync_api")
+    if not (Path(__file__).resolve().parents[1] / "web/dist-embed/agent-workspace.js").is_file():
+        pytest.skip("Build web before running the embedded composer test")
+    runtime = UnifiedRuntime("local", {"SEED_REFLECTIONS_HOST":"127.0.0.1"}, fastapi=True)
+    try:
+        with api.sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.set_default_timeout(25000)
+            page.goto(f"http://127.0.0.1:{runtime.port}/consumer", wait_until="domcontentloaded")
+            path = tmp_path / "history.zip"
+            fixture(path)
+            field = page.locator('#workspace-agent-root input[type=file][multiple]').first
+            field.set_input_files(str(path))
+            api.expect(page.locator(".aw-import-receipts")).to_contain_text("Partial", timeout=25000)
+            response = page.request.get(f"http://127.0.0.1:{runtime.port}/api/v2/conversations").json()
+            thread = next(c for c in response["conversations"] if c.get("source_id") == "fork" or "amberquartz" in str(c))
+            page.evaluate("id => openIdeaSource(id)", thread["id"])
+            panel = page.locator("#archive-map-detail")
+            panel.locator("#archive-branch-choice").wait_for(state="attached")
+            assert "Approved draft" in panel.inner_text() and "Discarded draft" not in panel.inner_text()
+            panel.locator("select#archive-branch-choice").select_option("old")
+            panel.get_by_text("Discarded draft", exact=True).wait_for()
+            assert "Approved draft" not in panel.inner_text()
+            page.evaluate("switchDashTab('workspace')")
+            batch = [{"name": f"conversations-{i:03}.json", "mimeType": "application/json",
+                      "buffer": json.dumps([{"id": f"item-{i}", "title": f"Item {i}",
+                                            "messages": [{"role": "user", "content": f"test {i}"}]}]).encode()}
+                     for i in range(14)]
+            batch[6]["buffer"] = b""
+            field.set_input_files(batch)
+            api.expect(page.locator(".aw-import-receipts summary")).to_contain_text("13 processed", timeout=90000)
+            items = page.locator(".aw-import-receipts li")
+            assert items.count() == 14
+            assert "Failed" in items.nth(6).text_content()
+            assert "Processed" in items.last.text_content()
+            browser.close()
+    finally:
+        runtime.close()

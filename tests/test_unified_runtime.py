@@ -19,7 +19,7 @@ def wait_for_server(process,port,read_log,seconds=40):
     raise RuntimeError(f"The server was not ready after {seconds} seconds. Server log:\n"+read_log())
 
 class UnifiedRuntime:
-    def __init__(self,mode,extra_env=None):
+    def __init__(self,mode,extra_env=None,*,fastapi=False):
         self.temp=tempfile.TemporaryDirectory(); self.port=free_port(); env=os.environ.copy()
         env.update({"SEED_REFLECTIONS_DATA_DIR":self.temp.name,"SEED_REFLECTIONS_PORT":str(self.port),
                     "SEED_REFLECTIONS_MODE":mode,"SEED_REFLECTIONS_PUBLIC_ORIGIN":"http://127.0.0.1:3000",
@@ -28,7 +28,8 @@ class UnifiedRuntime:
         # The server writes a log line to stderr for every request. A pipe that nobody reads fills up (about 64 KB) and then the
         # server blocks mid-request, which looks like a random timeout in long browser tests. Write it to a file instead.
         self._log=tempfile.TemporaryFile()
-        self.process=subprocess.Popen([sys.executable,str(ROOT/"server.py")],cwd=ROOT,env=env,
+        entry = ["-m", "scia_api"] if fastapi else [str(ROOT/"server.py")]
+        self.process=subprocess.Popen([sys.executable,*entry],cwd=ROOT,env=env,
                                       stdout=subprocess.DEVNULL,stderr=self._log)
         try: wait_for_server(self.process,self.port,self.server_log)
         except Exception:

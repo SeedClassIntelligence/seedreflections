@@ -710,6 +710,7 @@ export const AgentWorkspace: React.FC<{
   const [attachedConvs, setAttachedConvs] = useState<AttachedConversation[]>([]);
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
   const [attachedOnlyScope, setAttachedOnlyScope] = useState<boolean>(true);
+  const [fileReceipts, setFileReceipts] = useState<{ name: string; status: string }[]>([]);
   const [uploadingFile, setUploadingFile] = useState(false);
   const [draggingOver, setDraggingOver] = useState(false);
 
@@ -2018,56 +2019,52 @@ export const AgentWorkspace: React.FC<{
   }, [onRegisterBridge, openArtifactInCanvas, startNewSession, loadSourcesAndArtifacts, loadProjects, enterProject, libraryQuery, libraryPage, librarySort, activeProject?.project_id]);
 
   const handleFilesSelected = async (files: FileList | File[]) => {
-    const arr = Array.from(files).slice(0, 6);
+    const arr = Array.from(files);
     if (!arr.length) return;
+    if (uploadingFile) {
+      setImportBanner({state:"error", title:"Upload already in progress", detail:"Wait for the current selection to finish, then add these files."});
+      return;
+    }
     setUploadingFile(true);
+    setFileReceipts(arr.map(file => ({name: file.name, status: "Queued"})));
     try {
-      for (const file of arr) {
-        const lowerName = file.name.toLowerCase();
-        const isLargeDocument =
-          /\.(pdf|docx|xlsx|xlsm|md|txt|html?|rtf)$/i.test(lowerName) && file.size > 5 * 1024 * 1024;
-        const isArchiveExport =
-          lowerName === "conversations.json" ||
-          lowerName === "chat.json" ||
-          lowerName.endsWith(".jsonl") ||
-          isLargeDocument ||
-          ((lowerName.endsWith(".json") || lowerName.endsWith(".zip")) && file.size > 5 * 1024 * 1024);
-        if (isArchiveExport) {
-          const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
-          setImportBanner({
-            state: "working",
-            title: `Uploading ${file.name} (${sizeMb} MB)…`,
-            detail: "Streaming into your searchable Library without interrupting your Workspace.",
-          });
-          const fdImport = new FormData();
-          fdImport.append("file", file);
-          const accepted = await apiJson<{ job_id?: string; status?: string }>("/api/v2/imports/upload", {
-            method: "POST",
-            body: fdImport,
-          });
-          if (!accepted.job_id) {
-            throw new Error("Archive import job could not be created.");
-          }
-          setImportBanner({
-            state: "working",
-            title: `Indexing ${file.name} (${sizeMb} MB)…`,
-            detail: "Extracting conversations and surfacing suggested seeds directly below.",
-          });
-          let finalJob: {
-            status?: string;
-            stage?: string;
-            progress?: number;
-            error?: string;
-            result?: {
-              conversations?: Array<{ id?: string; title?: string; platform?: string }> | number;
-              items?: Array<{ id?: string; title?: string; platform?: string }>;
-              messages?: number;
-              message_count?: number;
-              duplicate?: boolean;
-            };
-          } | null = null;
-          for (let attempt = 0; attempt < 600; attempt += 1) {
-            const job = await apiJson<{
+      for (const [index, file] of arr.entries()) {
+        const receipt = (status: string) => setFileReceipts(previous =>
+          previous.map((item, i) => i === index ? { ...item, status } : item));
+        receipt("Uploading");
+        try {
+          const lowerName = file.name.toLowerCase();
+          const isLargeDocument =
+            /\.(pdf|docx|xlsx|xlsm|md|txt|html?|rtf)$/i.test(lowerName) && file.size > 5 * 1024 * 1024;
+          const isArchiveExport =
+            /^conversations(?:-\d+)?\.json$/i.test(lowerName) || lowerName.endsWith(".zip") ||
+            lowerName === "chat.json" ||
+            lowerName.endsWith(".jsonl") ||
+            isLargeDocument ||
+            ((lowerName.endsWith(".json") || lowerName.endsWith(".zip")) && file.size > 5 * 1024 * 1024);
+          if (isArchiveExport) {
+            const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+            setImportBanner({
+              state: "working",
+              title: `Uploading ${file.name} (${sizeMb} MB)…`,
+              detail: "Streaming into your searchable Library without interrupting your Workspace.",
+            });
+            const fdImport = new FormData();
+            fdImport.append("file", file);
+            const accepted = await apiJson<{ job_id?: string; status?: string }>("/api/v2/imports/upload", {
+              method: "POST",
+              body: fdImport,
+            });
+            if (!accepted.job_id) {
+              throw new Error("Archive import job could not be created.");
+            }
+            setImportBanner({
+              state: "working",
+              title: `Indexing ${file.name} (${sizeMb} MB)…`,
+              detail: "Extracting conversations and surfacing suggested seeds directly below.",
+            });
+            receipt("Processing");
+            let finalJob: {
               status?: string;
               stage?: string;
               progress?: number;
@@ -2077,81 +2074,111 @@ export const AgentWorkspace: React.FC<{
                 items?: Array<{ id?: string; title?: string; platform?: string }>;
                 messages?: number;
                 message_count?: number;
+                coverage?: { status?: string; summary?: string; files_missing?: number; unassigned_files_count?: number };
                 duplicate?: boolean;
               };
-            }>(`/api/v2/imports/jobs/${encodeURIComponent(accepted.job_id)}`);
-            if (job.status === "complete") {
-              finalJob = job;
-              break;
+            } | null = null;
+            for (let attempt = 0; attempt < 600; attempt += 1) {
+              const job = await apiJson<{
+                status?: string;
+                stage?: string;
+                progress?: number;
+                error?: string;
+                result?: {
+                  conversations?: Array<{ id?: string; title?: string; platform?: string }> | number;
+                  items?: Array<{ id?: string; title?: string; platform?: string }>;
+                  messages?: number;
+                  message_count?: number;
+                  duplicate?: boolean;
+                };
+              }>(`/api/v2/imports/jobs/${encodeURIComponent(accepted.job_id)}`);
+              if (job.status === "complete") {
+                finalJob = job;
+                break;
+              }
+              if (job.status === "failed") {
+                throw new Error(job.error || "Archive import failed.");
+              }
+              const pctLabel = typeof job.progress === "number" ? ` · ${job.progress}%` : "";
+              const stageLabel = job.stage ? ` (${job.stage}${pctLabel})` : pctLabel;
+              setImportBanner({
+                state: "working",
+                title: `Indexing ${file.name} (${sizeMb} MB)${stageLabel}…`,
+                detail: "Extracting full text and indexing into your Library so the Workspace can search every page.",
+              });
+              await new Promise((r) => window.setTimeout(r, 800));
             }
-            if (job.status === "failed") {
-              throw new Error(job.error || "Archive import failed.");
+            await loadSourcesAndArtifacts(libraryQuery);
+            callbacks?.onSourcesImported?.();
+            if (!finalJob) {
+              receipt("Processing in background");
+              setImportBanner({
+                state: "done",
+                title: `${file.name} is indexing in the background`,
+                detail: "Check Library → Sources or refresh below in a moment.",
+              });
+              continue;
             }
-            const pctLabel = typeof job.progress === "number" ? ` · ${job.progress}%` : "";
-            const stageLabel = job.stage ? ` (${job.stage}${pctLabel})` : pctLabel;
-            setImportBanner({
-              state: "working",
-              title: `Indexing ${file.name} (${sizeMb} MB)${stageLabel}…`,
-              detail: "Extracting full text and indexing into your Library so the Workspace can search every page.",
-            });
-            await new Promise((r) => window.setTimeout(r, 800));
-          }
-          await loadSourcesAndArtifacts(libraryQuery);
-          callbacks?.onSourcesImported?.();
-          if (!finalJob) {
+            const res = finalJob.result;
+            const coverage = res?.coverage;
+            const partial = coverage?.status === "partial" || !!coverage?.files_missing || !!coverage?.unassigned_files_count;
+            receipt(partial ? "Partial - " + (coverage?.summary || "Check Library")
+              : res?.duplicate ? "Already imported" : "Processed");
+            const convItems = Array.isArray(res?.items)
+              ? res.items
+              : Array.isArray(res?.conversations)
+                ? res.conversations
+                : [];
+            if (isLargeDocument && convItems.length === 1 && convItems[0]?.id) {
+              const c = convItems[0];
+              setAttachedConvs((prev) =>
+                prev.some((x) => x.conversation_id === c.id)
+                  ? prev
+                  : [...prev, { conversation_id: String(c.id), title: String(c.title || file.name), platform: String(c.platform || "document_upload") }]
+              );
+            }
+            const convCount = Array.isArray(res?.conversations)
+              ? res.conversations.length
+              : Number(res?.conversations || convItems.length || 0);
+            const msgCount = Number(res?.messages ?? res?.message_count ?? 0);
+            const statsParts: string[] = [];
+            if (convCount > 0) statsParts.push(`${convCount.toLocaleString()} conversation${convCount === 1 ? "" : "s"}`);
+            if (msgCount > 0) statsParts.push(`${msgCount.toLocaleString()} sections/messages`);
+            const statsText = statsParts.length ? statsParts.join(" · ") : "Indexed";
+            const dupNote = res?.duplicate ? " (already in Library — no duplicate created)" : "";
             setImportBanner({
               state: "done",
-              title: `${file.name} is indexing in the background`,
-              detail: "Check Library → Sources or refresh below in a moment.",
+              title: `${partial ? "Partial import" : "Processed"}: ${file.name} — ${statsText}${dupNote}`,
+              detail: partial ? coverage?.summary || "Check missing files in Library." : isLargeDocument
+                ? "Attached to this Workspace and indexed in your Library — ask anything across all pages."
+                : "Search or pick any conversation or suggested seed below to open it or add it straight to your Workspace.",
             });
             continue;
           }
-          const res = finalJob.result;
-          const convItems = Array.isArray(res?.items)
-            ? res.items
-            : Array.isArray(res?.conversations)
-              ? res.conversations
-              : [];
-          if (isLargeDocument && convItems.length === 1 && convItems[0]?.id) {
-            const c = convItems[0];
-            setAttachedConvs((prev) =>
-              prev.some((x) => x.conversation_id === c.id)
-                ? prev
-                : [...prev, { conversation_id: String(c.id), title: String(c.title || file.name), platform: String(c.platform || "document_upload") }]
-            );
+          const fd = new FormData();
+          fd.append("file", file);
+          fd.append("billed", billed);
+          if (provider === "openai" || provider === "gemini") {
+            fd.append("provider", provider);
           }
-          const convCount = Array.isArray(res?.conversations)
-            ? res.conversations.length
-            : Number(res?.conversations || convItems.length || 0);
-          const msgCount = Number(res?.messages ?? res?.message_count ?? 0);
-          const statsParts: string[] = [];
-          if (convCount > 0) statsParts.push(`${convCount.toLocaleString()} conversation${convCount === 1 ? "" : "s"}`);
-          if (msgCount > 0) statsParts.push(`${msgCount.toLocaleString()} sections/messages`);
-          const statsText = statsParts.length ? statsParts.join(" · ") : "Indexed";
-          const dupNote = res?.duplicate ? " (already in Library — no duplicate created)" : "";
-          setImportBanner({
-            state: "done",
-            title: `Ready: ${file.name} — ${statsText}${dupNote}`,
-            detail: isLargeDocument
-              ? "Attached to this Workspace and indexed in your Library — ask anything across all pages."
-              : "Search or pick any conversation or suggested seed below to open it or add it straight to your Workspace.",
+          const extracted = await apiJson<AttachedFile>("/api/v2/work/extract-attachment", {
+            method: "POST",
+            body: fd,
           });
-          continue;
-        }
-        const fd = new FormData();
-        fd.append("file", file);
-        fd.append("billed", billed);
-        if (provider === "openai" || provider === "gemini") {
-          fd.append("provider", provider);
-        }
-        const extracted = await apiJson<AttachedFile>("/api/v2/work/extract-attachment", {
-          method: "POST",
-          body: fd,
-        });
-        setAttachedFiles((prev) => [...prev, extracted]);
-        if (extracted.conversation_id) {
-          void loadSourcesAndArtifacts(libraryQuery, libraryPage);
-          callbacks?.onSourcesImported?.();
+          setAttachedFiles((prev) => [...prev, extracted]);
+          if (extracted.conversation_id) {
+            void loadSourcesAndArtifacts(libraryQuery, libraryPage);
+            callbacks?.onSourcesImported?.();
+          }
+          receipt("Attached");
+        } catch (err) {
+          const reason = (err as Error).message || "Upload failed";
+          receipt("Failed - " + reason);
+          if (/authentication required|unauthorized|401/i.test(reason)) {
+            setFileReceipts(prev => prev.map((item, i) => i > index ? {...item, status: "Paused - sign in and reselect"} : item));
+            throw err;
+          }
+          setImportBanner({state:"error", title:"Could not process " + file.name, detail: reason});
         }
       }
       textareaRef.current?.focus();
@@ -3532,6 +3559,17 @@ export const AgentWorkspace: React.FC<{
   // Reusable clean composer (rendered centered in Hero state, pinned at bottom during active thread)
   const renderComposer = (isHero: boolean) => (
     <div className={`aw-composer ${isHero ? "hero" : ""} ${draggingOver ? "dragging" : ""}`}>
+      {fileReceipts.length > 0 && (
+        <details className="aw-import-receipts" open={uploadingFile || undefined}
+          style={{maxHeight: "25vh", overflowY: "auto", overflowWrap: "anywhere", padding: "8px 12px"}}>
+          <summary style={{cursor: "pointer"}} aria-live="polite">
+            {fileReceipts.length} selected / {fileReceipts.filter(item => /^(Processed|Attached|Already)/.test(item.status)).length} processed
+            {" / "}{fileReceipts.filter(item => /^(Partial|Failed|Paused)/.test(item.status)).length} need attention
+          </summary>
+          <ol>{fileReceipts.map((item, i) => <li key={i}>{item.name} - {item.status}</li>)}</ol>
+          {!uploadingFile && <button type="button" className="aw-lib-action-btn" onClick={() => setFileReceipts([])}>Dismiss list</button>}
+        </details>
+      )}
       {(attachedConvs.length > 0 || attachedFiles.length > 0) && (
         <div className="aw-attached-row">
           {attachedConvs.map((c) => (

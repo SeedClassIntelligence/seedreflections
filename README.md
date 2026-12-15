@@ -8,7 +8,7 @@
 
 See the [SeedReflections archive and workspace build plan](docs/SEEDREFLECTIONS_BUILD_PLAN.md) for proposed changes, release tests and migration safeguards.
 
-This repository's `main` branch is the single source tree for the public site, consumer Workspace, administration, local and hosted server, deployment, tests, and integration experiments. The root `consumer-dashboard.html` is the actual consumer interface; `index.html` is the public site; `admin-dashboard.html` is the admin interface. `server.py` serves all three with one local/hosted backend. `deploy/` contains the persistent-server deployment and recovery scripts. `tests/` holds product and regression checks.
+This repository's `main` branch is the single source tree for the public site, consumer Workspace, administration, local and hosted server, deployment, tests, and integration experiments. The root `consumer-dashboard.html` is the actual consumer interface; `index.html` is the public site; `admin-dashboard.html` is the admin interface. `python -m scia_api` serves all three with the embedded Workspace and the legacy compatibility layer. `deploy/` contains the persistent-server deployment and recovery scripts. `tests/` holds product and regression checks.
 
 `docs/LOCAL_COMPANION.md` explains the optional agent companion and its current limits. Its implementation is in `companion_*.py` and `experiments/openmausbot-spike/`. `experiments/runtime-spike/` preserves the earlier OpenCode transport proof. `experiments/design/workroom-prototype.html` is a historical design reference, **not** another product entry point or an alternative dashboard. Keep new product work in the root app and supporting modules; keep disposable proofs in `experiments/`. Do not treat experimental code as a deployed capability.
 
@@ -43,15 +43,10 @@ seedreflections/
 
 ## Setup & Running Locally
 
-1. **Install document readers**:
-   `python -m pip install -r requirements.txt`
-
-2. **Start the unified server**:
-    *   **Windows**: Double-click `start.bat`
-    *   **Mac/Linux**: Run `python server.py` in your terminal.
-
-3. **Access the dashboard**:
-    Open [http://localhost:8476/consumer](http://localhost:8476/consumer) in your browser.
+1. Install the Python dependencies with `python -m pip install -r requirements.txt`.
+2. In `web/`, run `npm ci` and then `npm run build` to build the dashboard Workspace. Rebuild after frontend changes.
+3. Back at the repository root, run `python -m scia_api` on Windows, macOS or Linux. This is the same entry point as the production container. Running `python server.py` alone omits the embedded Workspace assets.
+4. Open [the local dashboard](http://127.0.0.1:8476/consumer).
 
 ## Container deployment
 

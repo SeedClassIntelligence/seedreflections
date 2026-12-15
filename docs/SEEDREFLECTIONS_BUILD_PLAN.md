@@ -49,6 +49,12 @@ Unverified gates include all expected Google parts together, production hardware
 
 **Owner — Import, storage and Workspace.** Start with a ChatGPT ZIP, two JSON shards, a fork, an empty-text upload, two files with the same name and a missing file. Deliver a readable thread in Library in the first slice.
 
+### First slice implemented on main
+
+The local and tenant JSON importers now keep the original node tree index alongside the messages for new imports. Library can select alternate paths for inspection. Continue and range export use the default path. When no parent structure exists the complete list remains accessible. File-only uploads remain visible and ambiguous provider file IDs stay unresolved. The strict synthetic probe now passes all nine checks. A local Chromium test against the container entry point exercises the fork, partial coverage and fourteen selections with the seventh rejected. Reproduce after building the frontend with `python -m pytest tests/test_phase1_library_browser.py tests/test_thread_paths.py`.
+
+The selection list is session-only. Each accepted archive has a separate server job. Existing archives need a separately verified backfill. Durable batch resumption, cross-part repair, matching older filename-only assets, and production migration remain open. No production deployment is implied.
+
 ### One import path
 
 Route the dashboard, legacy JSON upload, SeedBridge, Seed Clipper and later connectors through one import service. Start at `scia_api/routers/archive.py`, `server.py`, `tenant_archive_store.py`, `archive_store.py` and `work_package_store.py`. Preserve existing public endpoints during conversion.

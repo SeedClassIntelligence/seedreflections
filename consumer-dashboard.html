@@ -10170,7 +10170,7 @@ async function mountAgentWorkspaceIfAvailable() {
     await new Promise(function(resolve, reject) {
       if (window.SeedAgentWorkspace) { resolve(); return; }
       var script = document.createElement('script');
-      script.src = '/assets/agent-workspace.js?v=20261214-05';
+      script.src = '/assets/agent-workspace.js?v=20261215-01';
       script.onload = resolve;
       script.onerror = reject;
       document.body.appendChild(script);
