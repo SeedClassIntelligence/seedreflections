@@ -127,6 +127,8 @@ Match attachments by explicit references and export mappings first. Verify bytes
 
 ## Release 4 — Organize the work across platforms
 
+**Implementation note**  See [Connected work](CONNECTED_WORK.md) for the topic map, evidence brief, local semantic suggestions, reversible member decisions and archive checks. These topic views do not establish project ownership, resolve conflicting intent or assign historical authorship.
+
 **Owner — Knowledge organization and product.** Build on verified passages and existing ideas, decisions and work packages.
 
 - Group related work using explicit links, unique identifiers, referenced files, distinctive phrases, participants and dates. Downweight repeated system prompts, copied instructions and boilerplate. Use semantic similarity for candidate discovery. Keep evidence for why each link was suggested.
