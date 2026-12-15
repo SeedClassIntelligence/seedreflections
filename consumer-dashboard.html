@@ -2639,7 +2639,11 @@ body {
 #knowledge article {border-top:1px solid var(--border);padding:15px 0}
 #knowledge h3 {font-size:16px;margin:6px 0}
 #knowledge blockquote {border-left:2px solid var(--green);padding-left:14px;line-height:1.55;margin:10px 0;white-space:pre-wrap}
-#knowledge .k-list {max-height:58vh;overflow:auto;scrollbar-gutter:stable}
+#knowledge .k-map {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:8px;margin:14px 0}
+#knowledge .k-map button{display:block;text-align:left;background:var(--bg-elevated);color:var(--text);padding:12px;border:1px solid var(--border);border-radius:9px;cursor:pointer}
+#knowledge .k-map button:hover,#knowledge .k-map button[aria-pressed=true]{border-color:var(--green)}
+#knowledge .k-map small {display:block;margin-bottom:5px}
+#knowledge .k-map i {display:block;height:3px;background:var(--green);margin-top:9px;border-radius:4px}
 #knowledge [hidden]{display:none}
 </style>
 <details id="knowledge">
@@ -2661,6 +2665,8 @@ body {
       <button type="button" class="btn btn-ghost" id="k-save">Save topic</button>
     </div>
     <small>Matches show shared wording or identical files. Dates come from messages. A match alone cannot establish authorship or intent. Labels and exclusions are personal.</small>
+    <div class="k-map" id="k-sources" aria-label="Conversations by source"></div>
+    <div class="k-map" id="k-highlights" aria-label="Dated evidence"></div>
     <div class="k-list" id="k-list"></div>
     <div class="kr" id="k-pages"></div>
   </div>
@@ -6952,21 +6958,28 @@ var traceLibrary = (function(){
   function row(parent) {
     const el=node(parent,'div',''); el.className='kr'; return el;
   }
-  async function request(body) {
-    const res=await productFetch('/archive/knowledge',body ? {
+  async function request(body,suffix='') {
+    const res=await productFetch('/archive/knowledge'+suffix,body ? {
       method:'POST', headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
     } : {});
     const data=await res.json();
     if (!res.ok) throw Error(typeof data.detail==='string'?data.detail:'Could not load connected work.');
     return data;
   }
-  async function browse(){
+  async function browse(startAt=0,filter=''){
     hasStarted=true;
     const n=++seq;
     job=''; view.hidden=true; groups.replaceChildren(); status.textContent='Finding connections…';
     try {
-      const data=await request();
+      const data=await request(null,'?start='+startAt+'&search='+encodeURIComponent(filter));
       if(n!==seq)return;
+      const filterBar=row(groups);
+      const field=node(filterBar,'input','');
+      field.type='text';field.placeholder='Filter suggestions by name or filename';field.maxLength=180;
+      field.setAttribute('aria-label',field.placeholder);field.value=filter;
+      field.onkeydown=ev=>{if(ev.key==='Enter')browse(0,field.value);};
+      button(filterBar,'Filter suggestions',()=>browse(0,field.value));
+      if(filter)button(filterBar,'Reset',()=>browse());
       status.textContent='';
       function section(title,items){
         if(!items.length)return;
@@ -6982,12 +6995,26 @@ var traceLibrary = (function(){
       }
       section('Saved topics',data.saved.map(query=>({query,caption:query})));
       const format=g=>({...g, caption:g.label+' · '+g.threads+' threads · '+g.platforms.length+' sources'});
-      section('Recurring names in titles across platforms',data.topics.map(format));
-      section('Same file in different conversations',data.files.map(format));
+      section('Recurring names in titles across platforms ('+data.topic_count+')',data.topics.map(format));
+      section('Same file in different conversations ('+data.file_count+')',data.files.map(format));
+      const pages=row(groups);
+      if(startAt)button(pages,'Previous groups',()=>browse(startAt-24,filter));
+      if(data.more)button(pages,'Next groups',()=>browse(startAt+24,filter));
       node(groups,'small',data.files.length||data.topics.length?
-        'Showing up to 24 suggestions per group. Trace a name to check actual messages.':
+        'Showing up to 24 suggestions per group on this page. Trace a name to check actual messages.':
         'No repeated file or distinctive shared title found. Try a phrase from your messages.');
     } catch(e){ if(n===seq)status.textContent=e.message; }
+  }
+  async function jump(e,card){
+    const back=get('return');
+    back.hidden=false; back.style.display='inline-flex';
+    back.onclick=()=>{
+      panel.open=true;
+      (card.isConnected?card:panel).scrollIntoView({block:'center'});
+    };
+    await openArchiveConversation(e.cid,e.mid||null,undefined,undefined,'Matching passage');
+    const detail=document.getElementById('archive-map-detail');
+    (detail.querySelector('.archive-message-source')||detail).scrollIntoView({block:'center'});
   }
   function options(id,title,values){
     const el=get(id), prev=el.value;
@@ -7028,6 +7055,22 @@ var traceLibrary = (function(){
       get('save').hidden=data.topic.startsWith('sha256:');
       get('save').textContent=data.saved?'Unsave topic':'Save topic';
       get('save').onclick=()=>update(data.saved?'unsave':'saved');
+      const sources=get('sources'),highlights=get('highlights');
+      sources.replaceChildren();highlights.replaceChildren();
+      const max=Math.max(1,...Object.values(data.distribution));
+      Object.entries(data.distribution).sort((a,b)=>b[1]-a[1]).forEach(([name,count])=>{
+        const active=get('platform').value===name;
+        const tile=button(sources,name+' · '+count,()=>{
+          get('platform').value=active?'':name;offset=0;update();
+        });
+        tile.setAttribute('aria-pressed',String(active));
+        node(tile,'i','').style.width=Math.max(1,100*count/max)+'%';
+      });
+      Object.entries(data.highlights).forEach(([label,e])=>{
+        const tile=button(highlights,'',()=>jump(e,tile));
+        node(tile,'small',label+' · '+e.date.slice(0,10)+' · '+e.platform);
+        node(tile,'span',e.snippet.slice(0,160)+(e.snippet.length>160?'...':''));
+      });
       const y=change?list.scrollTop:0;
       list.replaceChildren();
       if(!data.total)node(list,'p','No matches in this view. Try another filter or name.');
@@ -7039,12 +7082,7 @@ var traceLibrary = (function(){
         node(card,'blockquote',e.snippet);
         node(card,'small','Matched '+e.reason+' · '+e.files+' file references'+(e.shared.length?' · Shared files include '+e.shared.join(', '):''));
         const actions=row(card);
-        button(actions,e.mid?'Open original message':'Open conversation',async()=>{
-          get('return').hidden=false; get('return').style.display='inline-flex';
-          await openArchiveConversation(e.cid,e.mid||null,undefined,undefined,'Matching passage');
-          document.getElementById('archive-map-detail').scrollIntoView({block:'start'});
-          get('return').onclick=()=>{panel.open=true;card.scrollIntoView({block:'center'});};
-        });
+        button(actions,e.mid?'Open original message':'Open conversation',()=>jump(e,card));
         const apart=get('mode').value==='separate';
         if(!apart && e.mid){
           const sel=node(actions,'select','');sel.setAttribute('aria-label','Label this passage');
@@ -7055,6 +7093,7 @@ var traceLibrary = (function(){
         button(actions,apart?'Restore thread':'Keep thread separate',()=>update(apart?'restore':'separate',e));
       });
       list.scrollTop=y;
+      if(!change && offset) status.scrollIntoView({block:'start'});
       const pages=get('pages');pages.replaceChildren();
       if(offset)button(pages,'Previous',()=>{offset-=20;update();});
       if(data.total)node(pages,'small',(offset+1)+'–'+(offset+data.items.length)+' of '+data.total);
@@ -7062,7 +7101,7 @@ var traceLibrary = (function(){
     }catch(e){if(n===seq){view.hidden=true;status.textContent=e.message;}}
   }
   get('form').onsubmit=ev=>{ev.preventDefault();start(get('query').value);};
-  get('browse').onclick=browse;
+  get('browse').onclick=()=>browse();
   ['mode','role','platform','hide'].forEach(id=>get(id).onchange=()=>{offset=0;update();});
   panel.ontoggle=()=>{if(panel.open&&!hasStarted)browse();};
   return start;

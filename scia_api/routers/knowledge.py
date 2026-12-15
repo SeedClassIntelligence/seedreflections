@@ -1,5 +1,5 @@
 """Personal Library views. No prompt, external provider or write to original evidence."""
-from collections import Counter
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock, Timer
 from time import monotonic
@@ -54,11 +54,18 @@ class RequestView(BaseModel):
 
 
 @router.get("")
-def suggestions(project: str = '', session=Depends(require_authenticated), runtime=Depends(get_runtime)):
+def suggestions(project: str = '', session=Depends(require_authenticated), runtime=Depends(get_runtime),
+                search: str = '', start: int = 0):
     key, allowed = scope(runtime, session, project)
     groups = knowledge.catalog(runtime, session.workspace_id, allowed)
-    return dict(saved=marks(runtime,key), topics=[g for g in groups if not g['file']][:24],
-                files=[g for g in groups if g['file']][:24])
+    if len(search) > 180 or start < 0:
+        raise HTTPException(422, 'Invalid suggestion filter')
+    if search.strip():
+        groups = [g for g in groups if search.strip().casefold() in str(g['label']).casefold()]
+    topics = [g for g in groups if not g['file']]
+    files = [g for g in groups if g['file']]
+    return dict(saved=marks(runtime,key), topics=topics[start:start+24], files=files[start:start+24],
+                topic_count=len(topics), file_count=len(files), more=max(len(topics),len(files))>start+24)
 
 
 def expire(jid):
@@ -88,6 +95,10 @@ def submit(runtime, key, allowed, topic):
                     return jid
                 else:
                     raise HTTPException(409, "Another trace is running. Wait for it to finish.")
+        if len(_jobs) >= 6:
+            finished = [jid for jid, job in _jobs.items() if job['future'].done()]
+            if finished:
+                del _jobs[min(finished, key=lambda jid: _jobs[jid]['last'])]
         if len(_jobs) >= 6:
             raise HTTPException(429, "Library is busy. Try again in a few minutes.")
         jid = uuid4().hex
@@ -135,6 +146,8 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
     tags = marks(runtime,key,topic,change)
     rows, counts, platforms, roles = [], Counter(), {}, set()
     undated = repeats = 0
+    highlights = {}
+    visible = defaultdict(set)
     hidden = {cid for (cid,mid),label in tags.items() if label=='separate'}
     for e in data['events']:
         cid = e['cid']
@@ -143,19 +156,29 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
         label = tags.get((cid,e['mid']),'')
         if (cid in hidden) != (body.mode == 'separate'):
             continue
-        if body.platform and e['platform'] != body.platform or body.role and e['role'] != body.role:
+        if body.role and e['role'] != body.role:
             continue
         if body.hide_repeats and e['repeat']:
             continue
         if body.mode == 'marked' and label in ('','clear','restore'):
             continue
+        visible[e['platform']].add(cid)
+        if body.platform and e['platform'] != body.platform:
+            continue
+        if e['date']:
+            if e['role'] in ('user','human'):
+                highlights.setdefault('Earliest dated user match', e)
+            highlights['Latest dated match'] = e
+            if label in ('decision','question','revises','contradicts'):
+                title = {'revises':'revision','contradicts':'contradiction'}.get(label,label)
+                highlights['Latest labeled '+title] = e
         undated += int(not e['date'])
         repeats += int(e['repeat'])
         counts[cid] += 1
         if counts[cid]>1 and body.mode in ('threads','separate'):
             continue
         rows.append((e,label))
-    return dict(running=False, topic=topic, scanned=data['scanned'], matches=sum(counts.values()),
+    return dict(running=False, highlights=highlights, distribution={k:len(v) for k,v in visible.items()}, topic=topic, scanned=data['scanned'], matches=sum(counts.values()),
                 threads=len(counts), undated=undated, repeats=repeats, total=len(rows), saved=tags.get(('',''))=='saved',
                 platforms={p:len(ids) for p,ids in platforms.items()}, roles=sorted(roles),
                 items=[dict(e,label=label,occurrences=counts[e['cid']]) for e,label in rows[body.offset:body.offset+20]])

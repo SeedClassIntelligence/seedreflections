@@ -53,8 +53,13 @@ def test_personal_choices_survive_rescan(runtime):
         api._jobs[jid]['future'].result(timeout=5)
         return jid
     job=start()
+    view=trace(job=job)
+    assert view['highlights']['Earliest dated user match']['mid']=='m1'
+    assert view['highlights']['Latest dated match']['mid']=='m2'
+    assert view['distribution']=={'claude':1,'codex':1}
     assert trace(job=job,change='saved')['saved']
     assert trace(job=job,change='decision',cid='a',mid='m2',mode='marked')['items'][0]['mid']=='m2'
+    assert trace(job=job)['highlights']['Latest labeled decision']['mid']=='m2'
     assert trace(job=job,change='separate',cid='b',mid='m3')['threads']==1
     job=start()
     assert trace(job=job)['threads']==1 and trace(job=job,mode='separate')['threads']==1
@@ -64,6 +69,9 @@ def test_personal_choices_survive_rescan(runtime):
     with pytest.raises(HTTPException):
         api.trace(api.RequestView(job=job),other,runtime)
     assert api.suggestions('',other,runtime)['saved']==[]
+    assert api.suggestions('',other,runtime,search='same.pdf')['file_count']==1
+    assert api.suggestions('',other,runtime,search='same.pdf')['topic_count']==0
+    assert api.suggestions('',other,runtime,start=24)['files']==[]
 
 
 def test_paged_evidence(runtime):
