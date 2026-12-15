@@ -3,6 +3,7 @@ import base64, hashlib, hmac, itertools, json, mimetypes, re, shutil, sqlite3, t
 from contextlib import contextmanager
 from pathlib import Path
 import thread_paths
+import archive_revisions
 
 from archive_store import DB_PATH, _messages, _now, _platform, _source_id, _timestamp, iter_json_array
 from scia_store.title_clean import clean_conversation_title
@@ -135,6 +136,9 @@ def import_json(workspace_id, content, filename="export.json", skip_work_package
         raise ValueError("Expected a conversation array or an object containing conversations")
     platform = _platform(data, filename)
     digest = hashlib.sha256(raw_bytes).hexdigest()
+    if not skip_work_package_index:
+        import work_package_store
+        work_package_store.initialize()
     with _connect() as db:
         prior = db.execute("SELECT * FROM tenant_imports WHERE workspace_id=? AND sha256=?", (workspace_id, digest)).fetchone()
         if prior:
@@ -142,7 +146,7 @@ def import_json(workspace_id, content, filename="export.json", skip_work_package
                     "conversations": prior["conversation_count"], "messages": prior["message_count"],
                     "message_count": prior["message_count"], "duplicate": True}
         import_id = uuid.uuid4().hex
-        normalized, message_total, pending_wp = [], 0, []
+        normalized, message_total = [], 0
         db.execute("INSERT INTO tenant_imports VALUES(?,?,?,?,?,?,?,?)",
                    (import_id, workspace_id, Path(filename).name, platform, digest, 0, 0, _now()))
         for index, raw in enumerate(data):
@@ -159,8 +163,8 @@ def import_json(workspace_id, content, filename="export.json", skip_work_package
                                    "snippet": fuller_canon["snippet"], "depth": int(fuller_canon["message_count"] or 0),
                                    "platform": fuller_canon["platform"], "import_id": fuller_canon["import_id"]})
                 continue
-            existing = db.execute("SELECT id FROM tenant_conversations WHERE workspace_id=? AND platform=? AND source_id=?",
-                                  (workspace_id, item_platform, source_id)).fetchone()
+            raw_json = json.dumps(raw, ensure_ascii=False, sort_keys=True)
+            source_id, existing, retained = archive_revisions.target(db, workspace_id, item_platform, source_id, messages, raw_json)
             conversation_id = existing["id"] if existing else uuid.uuid4().hex
             snippet = " ".join(next((m["content"] for m in messages if m["role"].lower() in {"user","human","customer"}), "").split())[:240]
             title = clean_conversation_title(raw_title, messages=messages, snippet=snippet, platform=item_platform, fallback_index=index + 1)
@@ -168,14 +172,12 @@ def import_json(workspace_id, content, filename="export.json", skip_work_package
                       _timestamp(raw.get("update_time") or raw.get("updated_at")), len(messages),
                       json.dumps(raw, ensure_ascii=False, sort_keys=True), conversation_id, workspace_id)
             if existing:
-                db.execute("DELETE FROM tenant_messages WHERE workspace_id=? AND conversation_id=?", (workspace_id, conversation_id))
-                db.execute("DELETE FROM tenant_candidates WHERE workspace_id=? AND conversation_id=?", (workspace_id, conversation_id))
                 db.execute("UPDATE tenant_conversations SET import_id=?,title=?,snippet=?,created_at=?,updated_at=?,message_count=?,raw_json=?,analysis_status='not_analyzed' WHERE id=? AND workspace_id=?", values)
             else:
                 db.execute("INSERT INTO tenant_conversations VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                            (conversation_id, workspace_id, import_id, source_id, item_platform, title, snippet,
                             values[3], values[4], len(messages), values[6], "not_analyzed"))
-            for message in messages:
+            for message in messages[retained:]:
                 db.execute("INSERT INTO tenant_messages VALUES(?,?,?,?,?,?,?,?,?)",
                            (uuid.uuid4().hex, workspace_id, conversation_id, message["source_id"], message["parent_source_id"],
                             message["ordinal"], message["role"], message["content"], message["created_at"]))
@@ -183,20 +185,12 @@ def import_json(workspace_id, content, filename="export.json", skip_work_package
             message_total += len(messages)
             thread_paths.record(db, workspace_id, conversation_id, raw, messages)
             if not skip_work_package_index:
-                pending_wp.append((conversation_id, raw, messages))
+                work_package_store.index_conversation_attachments(
+                    workspace_id, conversation_id, raw, messages, source_origin="export_json", db=db)
             normalized.append({"id": conversation_id, "source_id": source_id, "title": title, "snippet": snippet,
                                "depth": len(messages), "platform": item_platform, "import_id": import_id})
         db.execute("UPDATE tenant_imports SET conversation_count=?,message_count=? WHERE id=? AND workspace_id=?",
                    (len(normalized), message_total, import_id, workspace_id))
-    if pending_wp and not skip_work_package_index:
-        try:
-            import work_package_store
-            work_package_store.initialize()
-            with work_package_store._connect() as wp_db:
-                for wp_cid, wp_raw, wp_msgs in pending_wp:
-                    work_package_store.index_conversation_attachments(workspace_id, wp_cid, wp_raw, wp_msgs, source_origin="export_json", db=wp_db)
-        except Exception:
-            pass
     return {"import_id": import_id, "platform": platform, "conversations": len(normalized),
             "messages": message_total, "message_count": message_total, "items": normalized, "duplicate": False}
 
@@ -891,7 +885,7 @@ def get_source(workspace_id,source_id,include_path=False):
 
 
 _BACKUP_TABLES=("tenant_imports","tenant_conversations","tenant_messages","tenant_candidates",
-                "tenant_import_jobs","tenant_analysis_jobs","tenant_candidate_links")
+                "tenant_import_jobs","tenant_analysis_jobs","tenant_candidate_links","thread_paths")
 
 
 def export_backup(workspace_id):
@@ -1029,6 +1023,9 @@ def import_json_path(workspace_id, path, filename="export.json", skip_work_packa
     with source.open("rb") as stream:
         for chunk in iter(lambda:stream.read(1024*1024),b""): digest_builder.update(chunk)
     digest=digest_builder.hexdigest()
+    if not skip_work_package_index:
+        import work_package_store
+        work_package_store.initialize()
     with _connect() as db:
         prior=db.execute("SELECT * FROM tenant_imports WHERE workspace_id=? AND sha256=?",(workspace_id,digest)).fetchone()
         if prior:
@@ -1036,7 +1033,7 @@ def import_json_path(workspace_id, path, filename="export.json", skip_work_packa
     iterator=iter_json_array(source)
     try: first=next(iterator)
     except StopIteration: raise ValueError("The JSON archive contains no conversations")
-    platform=_platform([first],filename); import_id=uuid.uuid4().hex; normalized=[]; message_total=0; pending_wp=[]
+    platform=_platform([first],filename); import_id=uuid.uuid4().hex; normalized=[]; message_total=0
     with _connect() as db:
         db.execute("INSERT INTO tenant_imports VALUES(?,?,?,?,?,?,?,?)",(import_id,workspace_id,Path(filename).name,platform,digest,0,0,_now()))
         for index,raw in enumerate(itertools.chain([first],iterator)):
@@ -1050,38 +1047,28 @@ def import_json_path(workspace_id, path, filename="export.json", skip_work_packa
                 message_total+=int(fuller_canon["message_count"] or 0)
                 normalized.append({"id":fuller_canon["id"],"source_id":fuller_canon["source_id"],"title":fuller_canon["title"],"snippet":fuller_canon["snippet"],"depth":int(fuller_canon["message_count"] or 0),"platform":fuller_canon["platform"],"import_id":fuller_canon["import_id"]})
                 continue
-            existing=db.execute(
-                "SELECT id FROM tenant_conversations WHERE workspace_id=? AND platform=? AND source_id=?",(workspace_id,item_platform,source_id)).fetchone()
+            raw_json = json.dumps(raw, ensure_ascii=False, sort_keys=True)
+            source_id, existing, retained = archive_revisions.target(db, workspace_id, item_platform, source_id, messages, raw_json)
             conversation_id=existing["id"] if existing else uuid.uuid4().hex
             snippet=" ".join(next((m["content"] for m in messages if m["role"].lower() in {"user","human","customer"}),"").split())[:240]
             title=clean_conversation_title(raw_title, messages=messages, snippet=snippet, platform=item_platform, fallback_index=index + 1)
             created=_timestamp(raw.get("create_time") or raw.get("created_at")); updated=_timestamp(raw.get("update_time") or raw.get("updated_at")); raw_json=json.dumps(raw,ensure_ascii=False,sort_keys=True)
             if existing:
-                db.execute("DELETE FROM tenant_messages WHERE workspace_id=? AND conversation_id=?",(workspace_id,conversation_id))
-                db.execute("DELETE FROM tenant_candidates WHERE workspace_id=? AND conversation_id=?",(workspace_id,conversation_id))
                 db.execute("UPDATE tenant_conversations SET import_id=?,title=?,snippet=?,created_at=?,updated_at=?,message_count=?,raw_json=?,analysis_status='not_analyzed' WHERE id=? AND workspace_id=?",
                            (import_id,title,snippet,created,updated,len(messages),raw_json,conversation_id,workspace_id))
             else:
                 db.execute("INSERT INTO tenant_conversations VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                            (conversation_id,workspace_id,import_id,source_id,item_platform,title,snippet,created,updated,len(messages),raw_json,"not_analyzed"))
-            for message in messages:
+            for message in messages[retained:]:
                 db.execute("INSERT INTO tenant_messages VALUES(?,?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,workspace_id,conversation_id,message["source_id"],message["parent_source_id"],message["ordinal"],message["role"],message["content"],message["created_at"]))
             _cleanup_superseded_clipper_stub(db,workspace_id,item_platform,source_id,len(messages))
             thread_paths.record(db, workspace_id, conversation_id, raw, messages)
             message_total += len(messages)
             if not skip_work_package_index:
-                pending_wp.append((conversation_id, raw, messages))
+                work_package_store.index_conversation_attachments(
+                    workspace_id, conversation_id, raw, messages, source_origin="export_json", db=db)
             normalized.append({"id":conversation_id,"source_id":source_id,"title":title,"snippet":snippet,"depth":len(messages),"platform":item_platform,"import_id":import_id})
         db.execute("UPDATE tenant_imports SET conversation_count=?,message_count=? WHERE id=? AND workspace_id=?",(len(normalized),message_total,import_id,workspace_id))
-    if pending_wp and not skip_work_package_index:
-        try:
-            import work_package_store
-            work_package_store.initialize()
-            with work_package_store._connect() as wp_db:
-                for wp_cid, wp_raw, wp_msgs in pending_wp:
-                    work_package_store.index_conversation_attachments(workspace_id, wp_cid, wp_raw, wp_msgs, source_origin="export_json", db=wp_db)
-        except Exception:
-            pass
     return {"import_id":import_id,"platform":platform,"conversations":len(normalized),"messages":message_total,"items":normalized,"duplicate":False,"streamed":True}
 
 

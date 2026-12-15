@@ -1593,6 +1593,21 @@ def confirm_proposed_attachment_match(
     }
 
 
+def _resolve_imported_revision(db, ws, source_id, raw, items):
+    encoded = json.dumps(raw, ensure_ascii=False, sort_keys=True)
+    key = source_id + "#revision-" + hashlib.sha256(encoded.encode()).hexdigest()
+    if key in items:
+        return items[key]
+    if source_id in items:
+        return items[source_id]
+    # Replaying an already committed shard may return only counts.
+    table = "conversations" if ws == "local" else "tenant_conversations"
+    scope = "" if ws == "local" else " AND workspace_id=?"
+    args = (source_id, key, encoded) + (() if ws == "local" else (ws,))
+    rows = db.execute(f"SELECT id FROM {table} WHERE source_id IN (?,?) AND raw_json=?{scope} LIMIT 2", args).fetchall()
+    return rows[0][0] if len(rows) == 1 else None
+
+
 def resolve_conversation_by_source_id(
     workspace_id: str,
     conversation_source_id: str,
@@ -2035,7 +2050,7 @@ def import_export_zip(
                             if not isinstance(raw_conv, dict):
                                 continue
                             src_id = archive_store._source_id(raw_conv, idx)
-                            cid = conv_id_by_source.get(src_id) or resolve_conversation_by_source_id(workspace_id, src_id, detected_platform)
+                            cid = _resolve_imported_revision(shard_db, workspace_id, src_id, raw_conv, conv_id_by_source)
                             if not cid:
                                 continue
                             msgs = archive_store._messages(raw_conv, src_id)
@@ -2248,7 +2263,7 @@ def import_export_directory(
                     if not isinstance(raw_conv, dict):
                         continue
                     src_id = archive_store._source_id(raw_conv, idx)
-                    cid = conv_id_by_source.get(src_id) or resolve_conversation_by_source_id(workspace_id, src_id, detected_platform)
+                    cid = _resolve_imported_revision(shard_db, workspace_id, src_id, raw_conv, conv_id_by_source)
                     if not cid:
                         continue
                     msgs = archive_store._messages(raw_conv, src_id)
