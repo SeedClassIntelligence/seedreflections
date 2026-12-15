@@ -30,6 +30,11 @@ def target(db, workspace, platform, source_id, messages, raw_json):
     if compatible:
         original = json.loads(existing["raw_json"])
         updated = json.loads(raw_json)
+        if isinstance(original.get("chat_messages"), list):
+            turns = updated.get("chat_messages")
+            existing_turns = original["chat_messages"]
+            compatible = (isinstance(turns, list) and turns[:len(existing_turns)] == existing_turns
+                          and original.get("current_leaf_message_uuid") == updated.get("current_leaf_message_uuid"))
         if isinstance(original.get("mapping"), dict):
             nodes = updated.get("mapping")
             compatible = isinstance(nodes, dict) and all(

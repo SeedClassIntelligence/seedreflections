@@ -8,8 +8,32 @@ def initialize(db):
         graph TEXT NOT NULL, PRIMARY KEY(workspace_id,conversation_id))""")
 
 
+def tree_source(raw):
+    """Preserve Claude UUID edges including empty intervening turns and absent ancestors."""
+    items = raw.get("chat_messages")
+    if isinstance(raw.get("mapping"), dict) or not isinstance(items, list):
+        return raw
+    mapping = {}
+    for item in items:
+        if not isinstance(item, dict):
+            return raw
+        key = item.get("id") or item.get("uuid")
+        parent = item.get("parent_source_id") or item.get("parent_message_uuid")
+        if not isinstance(key, str) or not key or key in mapping or (parent and not isinstance(parent, str)):
+            return raw
+        mapping[key] = {"parent": parent or None, "message": item}
+    if not any(n["parent"] for n in mapping.values()):
+        return raw
+    missing = {n["parent"] for n in mapping.values() if n["parent"]} - mapping.keys()
+    for key in missing:
+        mapping[key] = {"parent": None}
+    return dict(mapping=mapping, current_node=raw.get("current_leaf_message_uuid"),
+                absent_parents=len(missing))
+
+
 def record(db, workspace, cid, raw, messages):
     db.execute("DELETE FROM thread_paths WHERE workspace_id=? AND conversation_id=?", (workspace, cid))
+    raw = tree_source(raw)
     mapping = raw.get("mapping")
     if not isinstance(mapping, dict) or not mapping:
         return
@@ -34,8 +58,8 @@ def record(db, workspace, cid, raw, messages):
             trail.add(key)
             key = parents[key]
         visited.update(trail)
-    ordinals = {m["node_id"]: m["ordinal"] for m in messages}
-    graph = dict(parents=parents, tips=tips, current=current, ordinals=ordinals, bad=bad)
+    ordinals = {m.get("node_id") or m["source_id"]: m["ordinal"] for m in messages}
+    graph = dict(parents=parents, tips=tips, current=current, ordinals=ordinals, bad=bad, absent_parents=raw.get("absent_parents", 0))
     db.execute("INSERT INTO thread_paths VALUES(?,?,?)", (workspace, cid, json.dumps(graph)))
 
 
@@ -71,6 +95,8 @@ def project(db, workspace, cid, branch=None, around=None, hosted=False):
     if not node:
         info["warning"] = "No active branch was recorded. Showing all messages until you choose a branch."
         return info, None
+    if graph.get("absent_parents"):
+        info["warning"] = "Some parent messages are absent from the export. Only recorded turns are shown."
     info["selected"] = node
     if current and current not in tips:
         tips.insert(0, current)

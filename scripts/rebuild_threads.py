@@ -68,7 +68,8 @@ def recover(db):
                 continue
             try:
                 raw = json.loads(data)
-                if not isinstance(raw, dict) or not isinstance(raw.get("mapping"), dict):
+                tree = thread_paths.tree_source(raw) if isinstance(raw, dict) else {}
+                if not isinstance(tree.get("mapping"), dict):
                     stats["no_mapping"] += 1
                     continue
                 messages = archive_store._messages(raw, source_id)
@@ -120,12 +121,12 @@ def recover(db):
                 expected = []
                 node = graph["current"]
                 while node:
-                    message = raw["mapping"][node].get("message")
+                    message = tree["mapping"][node].get("message")
                     if message:
                         key = str(message.get("id") or node)
                         if key in extracted:
                             expected.append(key)
-                    node = raw["mapping"][node].get("parent")
+                    node = tree["mapping"][node].get("parent")
                 target = list(reversed(expected))
                 actual = []
                 for offset in range(0, max(1, len(target)), 250):
