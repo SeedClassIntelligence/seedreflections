@@ -1,4 +1,4 @@
-from pathlib import Path
+from contextlib import closing
 import sqlite3
 from types import SimpleNamespace as NS
 
@@ -78,3 +78,22 @@ def test_confirmation_and_rejection_survive_rescan(sample):
     assert trace(job=job,mode='related',change='restore',cid='b',mid='m2')['total']==1
     with pytest.raises(api.HTTPException):
         trace(job=job,change='link',cid='d',mid='m4')
+
+
+def test_read_only_proof(tmp_path,sample):
+    from scripts.check_knowledge import check
+    import hashlib
+    source=tmp_path/'proof.db'
+    with closing(sqlite3.connect(source)) as c:
+        c.executescript("""
+        CREATE TABLE tenant_conversations(id,title,platform,workspace_id);
+        CREATE TABLE tenant_messages(conversation_id,id,ordinal,role,created_at,content,workspace_id);
+        INSERT INTO tenant_conversations VALUES ('a','Lost','claude','w'),('b','Storage','codex','w');
+        INSERT INTO tenant_messages VALUES
+          ('a','m1',0,'user','2025-03-01','Recover deleted files','w'),
+          ('b','m2',0,'user','2025-03-02','How can I restore my lost documents from a backup?','w');
+        """)
+    before=hashlib.sha256(source.read_bytes()).digest()
+    report=check(source,'recover deleted files',True)
+    assert report['verified_excerpts']==report['verified_suggestions']==1
+    assert before==hashlib.sha256(source.read_bytes()).digest()
