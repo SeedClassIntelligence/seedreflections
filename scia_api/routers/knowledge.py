@@ -68,7 +68,13 @@ def suggestions(project: str = '', session=Depends(require_authenticated), runti
         groups = [g for g in groups if search.strip().casefold() in str(g['label']).casefold()]
     topics = [g for g in groups if not g['file']]
     files = [g for g in groups if g['file']]
-    return dict(saved=marks(runtime,key), topics=topics[start:start+24], files=files[start:start+24],
+    with _lock:
+        recent = next((dict(job=jid, topic=j['topic'], scanned=j['scanned'], done=j['future'].done())
+                       for jid,j in _jobs.items()
+                       if j['key']==key and j['allowed']==allowed and j['semantic']
+                       and not j['cancel'].is_set() and (not j['future'].done() or
+                       (monotonic()-j['last']<=900 and j['future'].exception() is None))), None)
+    return dict(recent=recent, saved=marks(runtime,key), topics=topics[start:start+24], files=files[start:start+24],
                 topic_count=len(topics), file_count=len(files), more=max(len(topics),len(files))>start+24)
 
 
@@ -118,6 +124,10 @@ def submit(runtime, key, allowed, topic, semantic=False):
 
         pool = _semantic_pool if semantic else _pool
         job['future'] = pool.submit(knowledge.scan, runtime, key[1], topic, allowed, progress, semantic, tags)
+        # Allow a reader to return after a long first index, even if the tab closed.
+        def completed(_):
+            job['last'] = monotonic()
+        job['future'].add_done_callback(completed)
         _jobs[jid] = job
     expire(jid)
     return jid
@@ -134,7 +144,7 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
         return dict(job=submit(runtime,key,allowed,topic,body.semantic), running=True, scanned=0)
     with _lock:
         job = _jobs.get(body.job)
-        if not job or job['key'] != key or job['allowed'] != allowed or monotonic()-job['last'] > 900:
+        if not job or job['key'] != key or job['allowed'] != allowed or (job['future'].done() and monotonic()-job['last'] > 900):
             raise HTTPException(404,"This view expired or the project changed. Trace it again.")
         job['last'] = monotonic()
     if body.change=='stop':

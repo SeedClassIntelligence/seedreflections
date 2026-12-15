@@ -175,6 +175,10 @@ def test_slow_semantic_scan_allows_exact_lookup_and_stop(runtime,monkeypatch):
     job=trace(query='MyProject',semantic=True)['job']
     try:
         assert started.wait(2)
+        api._jobs[job]['last'] -= 1200
+        assert api.suggestions('',s,runtime)['recent']['job']==job
+        assert api.suggestions('',NS(workspace_id='w',user_id='other'),runtime)['recent'] is None
+        assert trace(job=job)['running']
         assert trace(query='MyProject',semantic=True)['job']==job
         exact=trace(query='MyProject')['job']
         api._jobs[exact]['future'].result(timeout=3)

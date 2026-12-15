@@ -2672,7 +2672,7 @@ body {
     <button type="submit" class="btn btn-ghost" id="k-discover">Find related ideas</button>
     <button type="button" class="btn btn-ghost" id="k-browse">Browse connections</button>
   </form>
-  <small>Find related ideas compares meaning locally. The first scan can take several minutes. Describe the idea in a sentence for better suggestions.</small>
+  <small>Find related ideas compares meaning locally. Large archives can take over an hour the first time. You can leave and return through Browse connections. Describe the idea in a sentence for better suggestions.</small>
   <div id="k-groups"></div>
   <div role="status" id="k-status"></div>
   <button type="button" class="btn btn-ghost btn-sm" id="k-stop" hidden>Stop scan</button>
@@ -7000,6 +7000,11 @@ var traceLibrary = (function(){
     try {
       const data=await request(null,'?start='+startAt+'&search='+encodeURIComponent(filter));
       if(n!==seq)return;
+      if(data.recent){
+        const r=data.recent;
+        const caption=r.done?'Reopen related ideas':'Resume watching scan ('+r.scanned.toLocaleString()+' read)';
+        button(row(groups),caption+' - '+r.topic,()=>start(r.topic,null,true,r.job));
+      }
       const filterBar=row(groups);
       const field=node(filterBar,'input','');
       field.type='text';field.placeholder='Filter suggestions by name or filename';field.maxLength=180;
@@ -7056,12 +7061,12 @@ var traceLibrary = (function(){
     get('toggle').setAttribute('aria-pressed',String(show));
     get('toggle').textContent=show?'Show list':'Show map';
   };
-  async function start(query,caption,meaning=false){
+  async function start(query,caption,meaning=false,resume=''){
     get('stop').hidden=true; semantic=meaning;
     hasStarted=true;
     get('query').value=query;
     selected=caption||query;
-    offset=0; job=''; groups.replaceChildren(); view.hidden=true;
+    offset=0; job=resume; groups.replaceChildren(); view.hidden=true;
     get('broad').checked=false;get('cue').value='';get('mode').value=semantic?'related':'threads'; get('role').value=''; get('platform').value=''; get('hide').checked=false;
     await update();
   }
