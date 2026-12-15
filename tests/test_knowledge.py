@@ -31,6 +31,18 @@ def runtime(tmp_path):
     return NS(repo=NS(db=db),legacy_data_bridge=False)
 
 
+def test_project_avoids_reading_other_message_bodies_and_branches(runtime):
+    with runtime.repo.db.connect() as db:
+        # Both fail if materialized by a workspace-wide read.
+        db.execute("UPDATE messages SET content=cast(x'ff' as text) WHERE conversation_id='b'")
+        db.execute("CREATE TABLE thread_paths(workspace_id,conversation_id,graph)")
+        db.execute("INSERT INTO thread_paths VALUES('w','b','not json')")
+        db.execute("INSERT INTO thread_paths VALUES('w','a',?)",
+                   ('{"supplemental":[{"id":"ma","ordinal":2,"role":"user","content":"MyProject branch"}]}',))
+    data = knowledge.scan(runtime,'w','MyProject',{'a'})
+    assert {e['mid'] for e in data['events']} == {'m1','m2','ma'}
+
+
 def test_scope_and_sources(runtime):
     events = knowledge.scan(runtime,'w','MyProject | My Project')['events']
     assert [e['mid'] for e in events] == ['m1','m3','m2','m4']

@@ -2,6 +2,7 @@
 from collections import defaultdict
 from datetime import datetime, timezone
 import hashlib
+import json
 import re
 
 import archive_store
@@ -162,13 +163,29 @@ def _scan(runtime, ws, text, allowed, progress, engine, pins):
                 continue
 
             def rows():
+                if not info:
+                    return
+                # Apply project membership before loading message bodies or parsing
+                # supplemental branches. Bind one JSON array even for large scopes.
+                args = [ws] if scoped else []
+                selection = where
+                branch_selection = " WHERE p.workspace_id=?"
+                branch_args = [ws]
+                if allowed is not None:
+                    members = json.dumps(list(info))
+                    predicate = "conversation_id IN (SELECT value FROM json_each(?))"
+                    selection += (" AND " if scoped else " WHERE ") + predicate
+                    args.append(members)
+                    branch_selection += " AND p." + predicate
+                    branch_args.append(members)
                 yield from db.execute(f"""SELECT conversation_id,id,ordinal,role,created_at,content
-                                           FROM {prefix}messages"""+where, [ws] if scoped else [])
+                                           FROM {prefix}messages"""+selection, args)
                 if 'thread_paths' in schema:
                     yield from db.execute("""SELECT conversation_id,json_extract(j.value,'$.id'),
                         json_extract(j.value,'$.ordinal'),json_extract(j.value,'$.role'),
                         json_extract(j.value,'$.created_at'),json_extract(j.value,'$.content')
-                        FROM thread_paths p JOIN json_each(p.graph,'$.supplemental') j WHERE workspace_id=?""", (ws,))
+                        FROM thread_paths p JOIN json_each(p.graph,'$.supplemental') j"""
+                                          + branch_selection, branch_args)
 
             for cid, mid, ordinal, role, when, body in rows():
                 if cid not in info or not body:
