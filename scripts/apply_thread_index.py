@@ -23,7 +23,9 @@ def install(live, rebuilt, workspace=None, apply=False):
             raise ValueError("Hosted archive required")
         args = (workspace,)
         with db:
-            db.execute("BEGIN IMMEDIATE" if apply else "BEGIN")
+            # A large archive can take minutes to compare. Let other writers proceed.
+            # WAL refuses the eventual insert if the read snapshot has become stale.
+            db.execute("BEGIN")
             # Verify the exact inputs that the branch ordinals and recovered variants depend on.
             for table,keys in (("tenant_conversations",["id","source_id","platform","raw_json"]),
                                ("tenant_messages",["id","conversation_id","ordinal","source_id","role","content","parent_source_id"])):

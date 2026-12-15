@@ -12,7 +12,18 @@ from pathlib import Path
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import archive_store as archive
+if __name__ == '__main__':
+    # archive_store initializes on import. Run that side effect away from the live file.
+    import os
+    import tempfile
+    root = Path(os.environ['SEED_REFLECTIONS_DATA_DIR'])
+    with tempfile.TemporaryDirectory() as scratch:
+        os.environ['SEED_REFLECTIONS_DATA_DIR'] = scratch
+        import archive_store as archive
+        os.environ['SEED_REFLECTIONS_DATA_DIR'] = str(root)
+        archive.DB_PATH = root / 'archive.db'
+else:
+    import archive_store as archive
 import work_package_store as wp
 
 
