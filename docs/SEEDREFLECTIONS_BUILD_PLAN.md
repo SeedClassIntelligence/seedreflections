@@ -20,6 +20,16 @@ These observations identify possible causes of bad answers. Reproducing a specif
 
 ## Release 0 — Establish the truth set
 
+### First reproducible baseline
+
+From the repository root run `python scripts/archive_baseline.py`. It uses generated data, a temporary database and the tenant ZIP import and search functions. Add `--strict` to return exit code 1 if any target fails. The JSON report includes expected and observed values, elapsed import and lookup times, final temporary directory size and peak traced Python allocations. Those allocations exclude native memory. This measures a small backend case only.
+
+The first run against 1504129 met seven of nine targets. Two shards, two distinct same-title conversations, an isolated second workspace count, a missing reference, recovered file bytes, a unique passage and the repeat thread count passed. The default fork returned root, old and chosen instead of root and chosen. The upload returned just the reply even though the file was recovered. Keep the old branch accessible separately. Check parent references even if child arrays are absent. Run `python -m pytest tests/test_archive_baseline.py` for regression checks. These permit the two known gaps until fixed. Require strict mode to pass before closing reconstruction.
+
+For a local read-only inventory use `python scripts/archive_inventory.py --expected 14 part1.zip part2.zip` with the actual selected paths. The expected count applies to a single selection. The shortfall measures distinct file digests only. It cannot identify which part is absent. ZIP directory reads do not verify member integrity. DAT signatures are hints. Add `--detail` only for a private report with paths. Add `--records` with optional `ijson` installed for ChatGPT and Claude conversation arrays. Counts include repeated records. A fork means multiple child pointers or multiple nodes referencing one parent and does not establish why the fork occurred. Treat all output as private.
+
+Still open are full manifest reconciliation, Codex event parsing in the benchmark, large-scale interrupted imports, the mixed-source answer key and resource measurements on the target host. No private benchmark results belong in Git.
+
 **Owner — QA with the import and search teams.** Start before changing the parser. Keep a small synthetic corpus in the repository and a separate, owner-authorized local benchmark outside version control. Never send private exports to a model for baseline tests.
 
 1. Independently inventory each selected part by size, digest, member paths, type signatures and manifest entries. Record supplied, expected, duplicate, absent and unknown parts. Distinguish multiple standalone ZIPs from a split archive requiring reassembly. Do not infer a complete set from filenames alone.
