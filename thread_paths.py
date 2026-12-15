@@ -47,6 +47,8 @@ def project(db, workspace, cid, branch=None, around=None, hosted=False):
     graph = json.loads(row[0])
     tips, current = graph["tips"], graph["current"]
     info = dict(options=tips, active=current, selected=None, warning=None)
+    extra = graph.get("supplemental", [])
+    info["_extra"] = extra
     if graph["bad"]:
         info["warning"] = "The export has broken parent links. Showing all recorded messages."
         return info, None
@@ -54,6 +56,8 @@ def project(db, workspace, cid, branch=None, around=None, hosted=False):
         hit = (db.execute("SELECT ordinal FROM tenant_messages WHERE workspace_id=? AND conversation_id=? AND id=?",
                           (workspace, cid, around)) if hosted else
                db.execute("SELECT ordinal FROM messages WHERE conversation_id=? AND id=?", (cid, around))).fetchone()
+        if not hit:
+            hit = next(((m["ordinal"],) for m in extra if m["id"] == around), None)
         if hit:
             target = next((k for k, v in graph["ordinals"].items() if v == hit[0]), None)
             node = current
@@ -87,20 +91,25 @@ def page(db, workspace, cid, conversation, offset, limit, around, branch, hosted
     if not projection:
         return None
     info, order = projection
+    extra = info.pop("_extra")
     table = "tenant_messages" if hosted else "messages"
     where = "conversation_id=?" + (" AND workspace_id=?" if hosted else "")
     args = (cid, workspace) if hosted else (cid,)
     if order is None:
         order = [r[0] for r in db.execute(f"SELECT ordinal FROM {table} WHERE {where} ORDER BY ordinal", args)]
+        order.extend(m["ordinal"] for m in extra)
     off = max(0, int(offset or 0))
     if around:
         hit = db.execute(f"SELECT ordinal FROM {table} WHERE {where} AND id=?", (*args, around)).fetchone()
+        if not hit:
+            hit = next(((m["ordinal"],) for m in extra if m["id"] == around), None)
         if hit and hit[0] in order:
             off = max(0, order.index(hit[0]) - limit // 2)
     selected = order[off:off+limit]
     marks = ",".join("?" for _ in selected)
     rows = {r["ordinal"]: dict(r) for r in db.execute(
         f"SELECT * FROM {table} WHERE {where} AND ordinal IN ({marks})", (*args, *selected))} if selected else {}
+    rows.update({m["ordinal"]: m for m in extra})
     return dict(conversation=dict(conversation), messages=[rows[i] for i in selected],
                 branch=info, total_messages=len(order), offset=off, limit=limit,
                 has_prev=off > 0, has_next=off + len(selected) < len(order))
@@ -112,6 +121,7 @@ def full(db, workspace, cid, conversation, rows):
     projection = project(db, workspace, cid)
     if projection:
         info, order = projection
+        items.extend(info.pop("_extra"))
         result["branch"] = info
         if order is not None:
             indexed = {m["ordinal"]: m for m in items}
