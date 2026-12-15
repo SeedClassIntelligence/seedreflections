@@ -26,6 +26,9 @@ from scia_api.deps import AppRuntime, SessionContext, get_runtime, require_authe
 
 router = APIRouter(prefix="/api/v2", tags=["archive"])
 
+from scia_api.routers.knowledge import router as knowledge_router
+router.include_router(knowledge_router)
+
 MAX_UPLOAD_BYTES = int(os.environ.get("SEED_REFLECTIONS_MAX_UPLOAD_BYTES", str(4 * 1024 * 1024 * 1024)))
 MAX_ATTACHMENT_BYTES = int(os.environ.get("SEED_REFLECTIONS_MAX_ATTACHMENT_BYTES", str(100 * 1024 * 1024)))
 HOSTED_STORAGE_BYTES = int(os.environ.get("SEED_REFLECTIONS_HOSTED_STORAGE_BYTES", str(5 * 1024 * 1024 * 1024)))

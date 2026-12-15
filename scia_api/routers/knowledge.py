@@ -1,0 +1,161 @@
+"""Personal Library views. No prompt, external provider or write to original evidence."""
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock, Timer
+from time import monotonic
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from scia_api import knowledge
+from scia_api.deps import get_runtime, require_authenticated
+from scia_api.routers.projects import get_project_store
+
+router = APIRouter(prefix="/archive/knowledge")
+_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="library")
+_jobs = {}
+_lock = Lock()
+
+
+def scope(runtime, session, project):
+    if not session.user_id or not session.workspace_id:
+        raise HTTPException(403, "A workspace member is required")
+    allowed = get_project_store(runtime).list_conversation_ids(session.workspace_id, project) if project else None
+    return (id(runtime), session.workspace_id, session.user_id, project), allowed
+
+
+def marks(runtime, key, topic=None, change=None):
+    with runtime.repo.db.connect() as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS library_marks(
+            ws TEXT, member TEXT, project TEXT, topic TEXT, cid TEXT, mid TEXT, label TEXT,
+            PRIMARY KEY(ws,member,project,topic,cid,mid))""")
+        if change:
+            db.execute("INSERT OR REPLACE INTO library_marks VALUES(?,?,?,?,?,?,?)", (*key[1:],topic,*change))
+        if topic is None:
+            return [r[0] for r in db.execute("""SELECT topic FROM library_marks
+                WHERE ws=? AND member=? AND project=? AND label='saved' ORDER BY topic""", key[1:])]
+        return {(cid,mid):label for cid,mid,label in db.execute("""SELECT cid,mid,label FROM library_marks
+                WHERE ws=? AND member=? AND project=? AND topic=?""", (*key[1:],topic))}
+
+
+class RequestView(BaseModel):
+    project: str = Field('', max_length=180)
+    query: str = Field('', max_length=610)
+    job: str = Field('', max_length=40)
+    offset: int = Field(0, ge=0)
+    platform: str = Field('', max_length=120)
+    role: str = Field('', max_length=120)
+    mode: str = 'threads'
+    hide_repeats: bool = False
+    change: str = ''
+    cid: str = Field('', max_length=512)
+    mid: str = Field('', max_length=512)
+
+
+@router.get("")
+def suggestions(project: str = '', session=Depends(require_authenticated), runtime=Depends(get_runtime)):
+    key, allowed = scope(runtime, session, project)
+    groups = knowledge.catalog(runtime, session.workspace_id, allowed)
+    return dict(saved=marks(runtime,key), topics=[g for g in groups if not g['file']][:24],
+                files=[g for g in groups if g['file']][:24])
+
+
+def expire(jid):
+    with _lock:
+        job = _jobs.get(jid)
+        if not job:
+            return
+        remaining = 900 - (monotonic() - job['last'])
+        if remaining <= 0 and job['future'].done():
+            del _jobs[jid]
+            return
+        timer = Timer(max(10, remaining), expire, args=(jid,))
+        timer.daemon = True
+        timer.start()
+
+
+def submit(runtime, key, allowed, topic):
+    with _lock:
+        for jid, job in list(_jobs.items()):
+            if job['future'].done() and monotonic()-job['last'] > 900:
+                del _jobs[jid]
+        for jid, job in list(_jobs.items()):
+            if job['key'] == key:
+                if job['future'].done():
+                    del _jobs[jid]
+                elif topic == job['topic'] and allowed == job['allowed']:
+                    return jid
+                else:
+                    raise HTTPException(409, "Another trace is running. Wait for it to finish.")
+        if len(_jobs) >= 6:
+            raise HTTPException(429, "Library is busy. Try again in a few minutes.")
+        jid = uuid4().hex
+        job = dict(key=key, topic=topic, last=monotonic(), allowed=allowed, scanned=0)
+        job['future'] = _pool.submit(knowledge.scan, runtime, key[1], topic, allowed,
+                                     lambda n: job.update(scanned=n))
+        _jobs[jid] = job
+    expire(jid)
+    return jid
+
+
+@router.post("")
+def trace(body: RequestView, session=Depends(require_authenticated), runtime=Depends(get_runtime)):
+    key, allowed = scope(runtime,session,body.project)
+    if not body.job:
+        try:
+            topic = ' | '.join(knowledge.terms_for(body.query))
+        except ValueError as exc:
+            raise HTTPException(422,str(exc)) from None
+        return dict(job=submit(runtime,key,allowed,topic), running=True, scanned=0)
+    with _lock:
+        job = _jobs.get(body.job)
+        if not job or job['key'] != key or job['allowed'] != allowed or monotonic()-job['last'] > 900:
+            raise HTTPException(404,"This view expired or the project changed. Trace it again.")
+        job['last'] = monotonic()
+    if not job['future'].done():
+        return dict(running=True, scanned=job['scanned'])
+    try:
+        data = job['future'].result()
+    except Exception as exc:
+        if isinstance(exc, ValueError) and str(exc).startswith('Over 20,000'):
+            raise HTTPException(422,str(exc)) from None
+        raise HTTPException(503,"Trace failed. No partial results shown. Retry the search.") from None
+    topic = job['topic']
+    change = None
+    if body.change:
+        if body.change in ('saved','unsave'):
+            change = ('','',body.change)
+        elif body.change in ('separate','restore','continues','revises','contradicts','implements',
+                             'quotes','decision','question','clear') and any(
+                e['cid']==body.cid and e['mid']==body.mid for e in data['events']):
+            change = (body.cid,'' if body.change in ('separate','restore') else body.mid,body.change)
+        else:
+            raise HTTPException(422,"Unknown link or action")
+    tags = marks(runtime,key,topic,change)
+    rows, counts, platforms, roles = [], Counter(), {}, set()
+    undated = repeats = 0
+    hidden = {cid for (cid,mid),label in tags.items() if label=='separate'}
+    for e in data['events']:
+        cid = e['cid']
+        platforms.setdefault(e['platform'],set()).add(cid)
+        roles.add(e['role'])
+        label = tags.get((cid,e['mid']),'')
+        if (cid in hidden) != (body.mode == 'separate'):
+            continue
+        if body.platform and e['platform'] != body.platform or body.role and e['role'] != body.role:
+            continue
+        if body.hide_repeats and e['repeat']:
+            continue
+        if body.mode == 'marked' and label in ('','clear','restore'):
+            continue
+        undated += int(not e['date'])
+        repeats += int(e['repeat'])
+        counts[cid] += 1
+        if counts[cid]>1 and body.mode in ('threads','separate'):
+            continue
+        rows.append((e,label))
+    return dict(running=False, topic=topic, scanned=data['scanned'], matches=sum(counts.values()),
+                threads=len(counts), undated=undated, repeats=repeats, total=len(rows), saved=tags.get(('',''))=='saved',
+                platforms={p:len(ids) for p,ids in platforms.items()}, roles=sorted(roles),
+                items=[dict(e,label=label,occurrences=counts[e['cid']]) for e,label in rows[body.offset:body.offset+20]])
