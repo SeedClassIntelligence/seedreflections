@@ -28,7 +28,13 @@ The first run against 1504129 met seven of nine targets. Two shards, two distinc
 
 For a local read-only inventory use `python scripts/archive_inventory.py --expected 14 part1.zip part2.zip` with the actual selected paths. The expected count applies to a single selection. The shortfall measures distinct file digests only. It cannot identify which part is absent. ZIP directory reads do not verify member integrity. DAT signatures are hints. Add `--detail` only for a private report with paths. Add `--records` with optional `ijson` installed for ChatGPT and Claude conversation arrays. Counts include repeated records. A fork means multiple child pointers or multiple nodes referencing one parent and does not establish why the fork occurred. Treat all output as private.
 
-Still open are full manifest reconciliation, Codex event parsing in the benchmark, large-scale interrupted imports, the mixed-source answer key and resource measurements on the target host. No private benchmark results belong in Git.
+### Phase 0 reproduction record
+
+Run `python scripts/archive_audit.py --manifest export.zip --codex sessions --texts export.zip conversations.json` with authorized local paths. Each option is independent. Text counts use whitespace tokens from plain string parts or Claude text. Exact repeated messages are counted separately. Markdown quote estimates overlap those totals. Excludes document extraction, tools, other providers and the production database. Manifest comparisons check path and size, not content identity. Codex events are counted separately using streaming Zstandard on Python 3.14 or zstandard.
+
+On Windows at fd2c8c8, `python scripts/archive_replay.py --per-shard 600 --repeats 20000` interrupted a disposable worker between shards. 600 threads persisted and manual replay produced 1,200. A Claude continuation and the first ChatGPT message matched amberquartz, with zero results for the negative control. Input 239,970,455 bytes, working files after replay excluding ZIP 482,918,400 bytes, sampled combined peak resident memory 309,882,880 bytes, elapsed 32.817 s, one search 857.84 ms. No model calls. This measures replay, not automatic resume. The smaller 3,000-thread case took 11.796 seconds. Compare against the same parameters and run the strict benchmark after parser changes.
+
+Unverified gates include all expected Google parts together, production hardware, full archive word totals, real-user click counts, mixed-project relevance and existing account migration. Keep private reports outside Git.
 
 **Owner — QA with the import and search teams.** Start before changing the parser. Keep a small synthetic corpus in the repository and a separate, owner-authorized local benchmark outside version control. Never send private exports to a model for baseline tests.
 
