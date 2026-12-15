@@ -1920,7 +1920,14 @@ def import_export_zip(
         members = [info.filename for info in zf.infolist() if not info.is_dir()]
         conv_shards = sorted([m for m in members if _is_chatgpt_conv_shard(m)])
         if not conv_shards:
-            return None
+            from archive_parts import ASSET
+            if not any(ASSET.fullmatch(Path(name).name) for name in members):
+                return None
+            # Preserve a standalone asset part for exact matching after other parts arrive.
+            if any(not ASSET.fullmatch(Path(name).name) and Path(name).name not in
+                   {"export_manifest.json", "conversation_asset_file_names.json", "library_files.json"}
+                   for name in members):
+                return None
 
         # Check if this is ChatGPT or Claude by inspecting member names
         has_asset_map = next((m for m in members if Path(m).name.lower() == "conversation_asset_file_names.json"), None)
@@ -1971,7 +1978,15 @@ def import_export_zip(
         total_files_text_only = 0
         total_files_miss = 0
         last_import_id = ""
-        detected_platform = "chatgpt" if (len(conv_shards) > 1 or has_asset_map) else "archive"
+        if not conv_shards:
+            with zp.open("rb") as handle:
+                digest = hashlib.file_digest(handle, "sha256").hexdigest()
+            last_import_id = "asset-part-" + digest
+            if workspace_id == "local":
+                with archive_store._connect() as local_db:
+                    local_db.execute("INSERT OR IGNORE INTO imports VALUES(?,?,?,?,?,?,?)",
+                                     (last_import_id, Path(filename).name, "chatgpt", digest, 0, 0, _now()))
+        detected_platform = "chatgpt" if (len(conv_shards) != 1 or has_asset_map) else "archive"
         all_items: list[dict[str, Any]] = []
 
         quota_state: dict[str, int] | None = None

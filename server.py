@@ -296,8 +296,12 @@ def process_import_job(job_id, filename, staged_path):
             pct = 25 + int(55 * (done / max(1, total)))
             update_import_job(job_id, status="running", stage=f"extracting page {done}/{total}", progress=min(80, max(25, pct)))
         archive = import_document_path(staged_path, filename, progress_cb=_on_progress)
+        if archive.get("work_package") or filename.lower().endswith(".json"):
+            import archive_parts
+            archive["cross_part"] = archive_parts.reconcile("local")
         update_import_job(job_id, stage="indexing", progress=85)
         result = {
+            "cross_part": archive.get("cross_part"),
             "import_id": archive["import_id"], "platform": archive["platform"],
             "message_count": archive["message_count"], "coverage": archive.get("coverage"),
             "duplicate": archive.get("duplicate", False), "duplicate_reason": archive.get("duplicate_reason"),
@@ -321,6 +325,9 @@ def process_tenant_import_job(workspace_id, job_id, filename, staged_path):
         tenant_update_import_job(workspace_id,job_id,status="running",stage="preserving source",progress=92)
         source=tenant_preserve_source(workspace_id,result["import_id"],staged_path,filename,result.get("coverage") or {})
         result["source_id"]=source["id"]
+        if result.get("work_package") or filename.lower().endswith(".json"):
+            import archive_parts
+            result["cross_part"] = archive_parts.reconcile(workspace_id)
         tenant_update_import_job(workspace_id,job_id,status="complete",stage="complete",progress=100,result_json=result)
     except Exception as exc:
         tenant_update_import_job(workspace_id,job_id,status="failed",stage="failed",progress=100,error=str(exc))
