@@ -95,6 +95,9 @@ def project(db, workspace, cid, branch=None, around=None, hosted=False):
     if not node:
         info["warning"] = "No active branch was recorded. Showing all messages until you choose a branch."
         return info, None
+    if graph.get("versions"):
+        info["versions"] = True
+        info["warning"] = "The stored message differs from the retained import. Both versions are preserved."
     if graph.get("absent_parents"):
         info["warning"] = "Some parent messages are absent from the export. Only recorded turns are shown."
     info["selected"] = node

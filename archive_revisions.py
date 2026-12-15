@@ -30,6 +30,9 @@ def target(db, workspace, platform, source_id, messages, raw_json):
     if compatible:
         original = json.loads(existing["raw_json"])
         updated = json.loads(raw_json)
+        if isinstance(original.get("messages"), list):
+            turns = updated.get("messages")
+            compatible = isinstance(turns, list) and turns[:len(original["messages"])] == original["messages"]
         if isinstance(original.get("chat_messages"), list):
             turns = updated.get("chat_messages")
             existing_turns = original["chat_messages"]

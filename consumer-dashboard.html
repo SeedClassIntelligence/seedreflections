@@ -7270,7 +7270,7 @@ async function openArchiveConversation(conversationId, focusMessageId, msgOffset
       if (select) {
         if (!tree.active) select.add(new Option('All recorded messages', ''));
         tree.options.forEach(function(key, i) {
-          select.add(new Option(key === tree.active ? 'Original active path' : 'Alternate path ' + (i+1), key));
+          select.add(new Option(tree.versions ? (key === 'stored' ? 'Stored message' : 'Retained import') : key === tree.active ? 'Original active path' : 'Alternate path ' + (i+1), key));
         });
         select.value = tree.selected || '';
         select.onchange = function() { openArchiveConversation(conversationId, null, 0, select.value); };

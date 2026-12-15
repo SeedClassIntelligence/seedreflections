@@ -69,8 +69,8 @@ def recover(db):
             try:
                 raw = json.loads(data)
                 tree = thread_paths.tree_source(raw) if isinstance(raw, dict) else {}
-                if not isinstance(tree.get("mapping"), dict):
-                    stats["no_mapping"] += 1
+                if not isinstance(raw, dict):
+                    stats["malformed"] += 1
                     continue
                 messages = archive_store._messages(raw, source_id)
             except (ValueError, TypeError, AttributeError, OverflowError, RecursionError):
@@ -79,6 +79,30 @@ def recover(db):
             where = "conversation_id=?" + (" AND workspace_id=?" if prefix else "")
             args = (cid, ws) if prefix else (cid,)
             original = list(db.execute(f"SELECT source_id,ordinal,role,content FROM {prefix}messages WHERE {where}", args))
+            if not isinstance(tree.get("mapping"), dict):
+                expected = [(m["source_id"], m["role"], m["content"]) for m in messages]
+                rows = [(key, role, content) for key, _, role, content in sorted(original, key=lambda x: x[1])]
+                if expected == rows:
+                    stats["flat_verified" if rows else "empty"] += 1
+                elif (len(rows) == len(expected) == 1 and rows[0][:2] == expected[0][:2]
+                      and rows[0][0] and isinstance(raw.get("messages"), list)):
+                    # A single normalized turn may have been enriched independently.
+                    # Keep the existing ID and its reviews on the stored version only.
+                    ordinal = original[0][1]
+                    alternate = dict(messages[0], ordinal=ordinal + 1, conversation_id=cid,
+                                     id="raw-" + hashlib.sha256(data.encode()).hexdigest())
+                    graph = dict(parents={"stored": None, "export": None}, tips=["stored", "export"],
+                                 current="stored", ordinals={"stored": ordinal, "export": ordinal+1},
+                                 bad=False, versions=True, supplemental=[alternate])
+                    db.execute("INSERT INTO thread_paths VALUES(?,?,?)", (ws, cid, json.dumps(graph)))
+                    for key, version in (("stored", rows), ("export", expected)):
+                        page = thread_paths.page(db, ws, cid, {}, 0, 1, None, key, hosted=bool(prefix))
+                        if page["messages"][0]["content"] != version[0][2]:
+                            raise RuntimeError("Version round trip failed")
+                    stats["paired_versions"] += 1
+                else:
+                    stats["conflicts"] += 1
+                continue
             by_id = {m[0]: m for m in original}
             extracted = {m["source_id"]: m for m in messages}
             if (len(by_id) != len(original) or len(extracted) != len(messages)
