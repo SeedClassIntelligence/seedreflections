@@ -7182,6 +7182,25 @@ var traceLibrary = (function(){
           const actions=row(detail);
           button(actions,e.mid?'Open original message':'Open conversation',()=>jump(e,leaf));
           feedback(actions,e);
+          if(get('mode').value!=='separate'){
+            const near=node(detail,'div','');
+            button(actions,'Explore connections',async ev=>{
+              ev.currentTarget.disabled=true;
+              near.textContent='Checking for identical files and shared terms…';
+              try {
+                const result=await request({job,mode:'neighbors',cid:e.cid,mid:e.mid});
+                near.replaceChildren();
+                node(near,'p',result.items.length?'Other threads in this trace · strongest connections first':'No other thread shares a verified file or distinctive wording here.');
+                const related=node(near,'div','');related.className='k-map';
+                for(const peer of result.items){
+                  const tile=button(related,'',()=>jump(peer,tile));
+                  node(tile,'small',peer.platform+(peer.semantic&&!peer.confirmed?' · Suggested':''));
+                  node(tile,'span',peer.title);
+                  node(tile,'small',peer.connections.join(' / '));
+                }
+              }catch(err){near.textContent=err.message;}
+            });
+          }
           detail.scrollIntoView({block:'nearest'});
         });
         const label=e.section?((e.personal?'Label · ':'Clue · ')+e.section):e.semantic?(e.confirmed?'Confirmed':'Suggested'):e.role==='file'?'Identical file':'Exact wording';

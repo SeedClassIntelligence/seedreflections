@@ -228,9 +228,58 @@ def _scan(runtime, ws, text, allowed, progress, engine, pins):
             e['files'] = len(files[e['cid']])
             e['shared'] = sorted({name for name,sha,status in files[e['cid']]
                                    if status=='recovered_bytes' and sha and sha in shared})[:3]
+    result['anchors'] = {cid:{sha:name for name,sha,status in items if sha and status=='recovered_bytes'}
+                         for cid,items in files.items()}
     for e in events + result.get('candidates',[]):
         e['cues'] = cues(e)
     return result
+
+
+def neighbors(data, topic, tags, cid, mid):
+    """Rank other threads by verifiable anchors. No transitive project membership."""
+    excluded = {c for (c,m),v in tags.items() if not m and v == 'separate'}
+    all_hits = [e for e in data['events'] + data.get('candidates',[]) if e['cid'] not in excluded]
+    origin = next((e for e in all_hits if (e['cid'],e['mid'])==(cid,mid)),None)
+    if not origin:
+        return []
+    ignored = set(re.findall(r'\w+',topic.lower())) | set(
+        'there would their these where about which should could other through please using '
+        'first again really those after before because would being available going'.split())
+
+    def tokens(e):
+        return set(re.findall(r'\b[^\W\d_][\w-]{4,48}\b',e['snippet'].lower())) - ignored
+
+    files = data.get('anchors',{})
+    base = files.get(cid,{})
+    words = tokens(origin)
+    counts = defaultdict(set)
+    for e in all_hits:
+        for word in words & tokens(e):
+            counts[word].add(e['cid'])
+    cutoff = max(2,len({e['cid'] for e in all_hits})//8)
+    rare = {w for w in words if 1<len(counts[w])<=cutoff}
+    best = {}
+    for e in all_hits:
+        other = e['cid']
+        if other==cid:
+            continue
+        reasons = []
+        overlap = sorted(set(base) & files.get(other,{}).keys())
+        if overlap:
+            reasons.append('Identical file bytes · '+base[overlap[0]])
+        same = len(origin['snippet'])>=50 and origin['snippet']==e['snippet']
+        terms = sorted(rare & tokens(e),key=lambda t:(len(counts[t]),t))
+        if same:
+            reasons.append('Same excerpt · possible copy')
+        elif len(terms)>=2:
+            reasons.append('Shared terms · '+', '.join(terms[:4]))
+        if not reasons:
+            continue
+        rank = (bool(overlap), e['platform']!=origin['platform'], not same, len(terms))
+        if other not in best or rank > best[other][0]:
+            confirmed = tags.get((other,''))==link_identity(e['mid'],e['snippet'])
+            best[other] = rank,dict(e,connections=reasons,confirmed=confirmed)
+    return [row for _,row in sorted(best.values(),key=lambda pair:pair[0],reverse=True)[:6]]
 
 
 def evidence_page(data, tags, *, offset=0, limit=12, budget=8000, platform='', role='', newest=False):

@@ -144,3 +144,15 @@ def test_brief_requires_evidence_and_distinguishes_wording(runtime):
     revised=trace(job=job,change='rejected',cid='a',mid='m2',mode='brief')
     assert not any(x['section']=='decision' for x in revised['items'])
     assert revised['items'][-1]['section']=='rejected' and revised['items'][-1]['personal']
+
+
+def test_map_has_explainable_neighbors_and_rejects_filename_only(runtime):
+    data = knowledge.scan(runtime,'w','MyProject | My Project')
+    peers = knowledge.neighbors(data,'MyProject | My Project',{},'a','m1')
+    assert [(e['cid'],e['connections']) for e in peers] == [('b',['Identical file bytes · same.pdf'])]
+    assert knowledge.neighbors(data,'MyProject | My Project',{('b',''):'separate'},'a','m1') == []
+    with runtime.repo.db.connect() as db:
+        db.execute("UPDATE messages SET content='MyProject riverbed mineralogy' WHERE id IN ('m1','m4')")
+    data = knowledge.scan(runtime,'w','MyProject')
+    peers = knowledge.neighbors(data,'MyProject',{},'a','m1')
+    assert peers[1]['cid']=='c' and 'mineralogy' in peers[1]['connections'][0]

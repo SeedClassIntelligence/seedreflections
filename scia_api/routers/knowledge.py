@@ -158,6 +158,8 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
         else:
             raise HTTPException(422,"Unknown link or action")
     tags = marks(runtime,key,topic,change)
+    if body.mode == 'neighbors':
+        return dict(items=knowledge.neighbors(data,topic,tags,body.cid,body.mid))
     rows, counts, platforms, roles = [], Counter(), {}, set()
     undated = repeats = 0
     categories = Counter()
