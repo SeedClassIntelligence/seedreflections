@@ -779,10 +779,16 @@ def preserve_source_path(import_id, filename, media_type, staged_path, coverage)
     with source.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""): digest_builder.update(chunk)
     digest = digest_builder.hexdigest()
-    managed_dir = ROOT / "data" / "sources"
+    managed_dir = DB_PATH.parent / "sources"
     managed_dir.mkdir(parents=True, exist_ok=True)
     destination = managed_dir / f"{digest}{Path(filename).suffix.lower()}"
-    if not destination.exists(): shutil.copyfile(source, destination)
+    if not destination.exists():
+        staging = managed_dir / (uuid.uuid4().hex + ".partial")
+        try:
+            shutil.copyfile(source, staging)
+            staging.replace(destination)
+        finally:
+            staging.unlink(missing_ok=True)
     with _connect() as db:
         if db.execute("SELECT 1 FROM source_files WHERE import_id=? AND sha256=?", (import_id, digest)).fetchone(): return
         db.execute("INSERT INTO source_files(id,import_id,filename,media_type,sha256,byte_count,content,coverage_json,created_at,source_path) VALUES(?,?,?,?,?,?,?,?,?,?)",

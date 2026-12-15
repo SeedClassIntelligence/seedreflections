@@ -18,7 +18,14 @@ from pathlib import Path
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import archive_store
+# The legacy module initializes its database at import. Never point it at the source.
+if __name__ == "__main__":
+    import os
+    with tempfile.TemporaryDirectory() as sandbox:
+        os.environ["SEED_REFLECTIONS_DATA_DIR"] = sandbox
+        import archive_store
+else:
+    import archive_store
 import thread_paths
 
 

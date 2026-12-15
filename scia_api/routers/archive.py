@@ -8,7 +8,7 @@ import json
 import os
 import re
 import tempfile
-import threading
+import import_queue
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -493,7 +493,7 @@ async def import_document_upload(
     tmp_path: Path | None = None
     total_bytes = 0
     try:
-        fd, raw_path = tempfile.mkstemp(prefix="sr_upload_", suffix=suffix)
+        fd, raw_path = tempfile.mkstemp(dir=import_queue.directory(), prefix="sr_upload_", suffix=suffix)
         tmp_path = Path(raw_path)
         with os.fdopen(fd, "wb") as out_f:
             while True:
@@ -507,6 +507,8 @@ async def import_document_upload(
                         detail="Upload exceeds the configured size or workspace storage limit",
                     )
                 out_f.write(chunk)
+            out_f.flush()
+            os.fsync(out_f.fileno())
         if total_bytes == 0:
             raise HTTPException(status_code=400, detail="Uploaded file is empty")
     except Exception:
@@ -514,27 +516,12 @@ async def import_document_upload(
             tmp_path.unlink(missing_ok=True)
         raise
 
-    import server as legacy_server
-
-    staged_str = str(tmp_path)
-    if ws_id == "local":
-        job_id = archive_store.create_import_job(filename)
-
-        def _run_local() -> None:
-            legacy_server.process_import_job(job_id, filename, staged_str)
-            runtime.event_bus.publish(ws_id, "archive.updated", {"source": "upload", "job_id": job_id, "filename": filename})
-
-        threading.Thread(target=_run_local, daemon=True).start()
-    else:
-        job = tenant_archive_store.create_import_job(ws_id, filename)
-        job_id = job["id"]
-
-        def _run_tenant() -> None:
-            legacy_server.process_tenant_import_job(ws_id, job_id, filename, staged_str)
-            runtime.event_bus.publish(ws_id, "archive.updated", {"source": "upload", "job_id": job_id, "filename": filename})
-
-        threading.Thread(target=_run_tenant, daemon=True).start()
-
+    try:
+        job_id = import_queue.enqueue(ws_id, filename, tmp_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    import_queue.resume(runtime.event_bus)
     return {"status": "accepted", "job_id": job_id}
 
 

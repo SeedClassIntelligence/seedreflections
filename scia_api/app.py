@@ -141,6 +141,9 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        if resolved_legacy_data_bridge and data_dir is None:
+            import import_queue
+            import_queue.resume(event_bus)
         yield
         worker.shutdown()
 

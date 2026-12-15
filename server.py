@@ -308,7 +308,8 @@ def process_import_job(job_id, filename, staged_path):
         print(f"Import job {job_id} failed: {exc}")
         update_import_job(job_id, status="failed", stage="failed", progress=100, error=str(exc))
     finally:
-        Path(staged_path).unlink(missing_ok=True)
+        if Path(staged_path).parent.name != "pending_imports":
+            Path(staged_path).unlink(missing_ok=True)
 
 def process_tenant_import_job(workspace_id, job_id, filename, staged_path):
     try:
@@ -324,7 +325,8 @@ def process_tenant_import_job(workspace_id, job_id, filename, staged_path):
     except Exception as exc:
         tenant_update_import_job(workspace_id,job_id,status="failed",stage="failed",progress=100,error=str(exc))
     finally:
-        Path(staged_path).unlink(missing_ok=True)
+        if Path(staged_path).parent.name != "pending_imports":
+            Path(staged_path).unlink(missing_ok=True)
 
 def save_transcript(transcript_text):
     """Save transcript to file, return its hash ID."""
