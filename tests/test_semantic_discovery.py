@@ -112,3 +112,13 @@ def test_broader_recall_does_not_promote_weak_hits(sample):
     broad=trace(job=job,mode='related',broader=True)
     assert any(e['cid']=='b' and e['exploratory'] for e in broad['items'])
     assert trace(job=job,broader=True)['matches']==0
+    data=api._jobs[job]['future'].result()
+    data['anchors']={'a':{'hash':'a.pdf'},'b':{'hash':'b.pdf'}}
+    # Use an explicit starting point with a shared file for the map.
+    data['events']=knowledge.scan(sample,'w','Recover deleted files')['events']
+    def peers(**options):
+        return trace(job=job,mode='neighbors',cid='a',mid='m1',**options)['items']
+    assert not peers()
+    assert peers(broader=True)[0]['cid']=='b'
+    trace(job=job,change='link',cid='b',mid='m2')
+    assert peers()[0]['confirmed']

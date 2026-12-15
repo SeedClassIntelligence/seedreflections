@@ -7193,13 +7193,13 @@ var traceLibrary = (function(){
               ev.currentTarget.disabled=true;
               near.textContent='Checking for identical files and shared terms…';
               try {
-                const result=await request({job,mode:'neighbors',cid:e.cid,mid:e.mid});
+                const result=await request({job,mode:'neighbors',broader:get('broad').checked,cid:e.cid,mid:e.mid});
                 near.replaceChildren();
                 node(near,'p',result.items.length?'Other threads in this trace · strongest connections first':'No other thread shares a verified file or distinctive wording here.');
                 const related=node(near,'div','');related.className='k-map';
                 for(const peer of result.items){
                   const tile=button(related,'',()=>jump(peer,tile));
-                  node(tile,'small',peer.platform+(peer.semantic&&!peer.confirmed?' · Suggested':''));
+                  node(tile,'small',peer.platform+(peer.exploratory&&!peer.confirmed?' (weaker suggestion)':peer.semantic&&!peer.confirmed?' · Suggested':''));
                   node(tile,'span',peer.title);
                   node(tile,'small',peer.connections.join(' / '));
                 }
