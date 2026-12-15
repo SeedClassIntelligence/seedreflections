@@ -51,6 +51,7 @@ class RequestView(BaseModel):
     cue: str = ''
     hide_repeats: bool = False
     semantic: bool = False
+    broader: bool = False
     change: str = ''
     cid: str = Field('', max_length=512)
     mid: str = Field('', max_length=512)
@@ -183,6 +184,9 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
     hidden = {cid for (cid,mid),label in tags.items() if label=='separate'}
     inferred = [dict(e,confirmed=tags.get((e['cid'],''))==identity(e)) for e in candidates]
     suggestions = [e for e in inferred if not e['confirmed'] and e['cid'] not in hidden] if 'index' in data else []
+    weaker = sum(1 for e in suggestions if e.get('exploratory'))
+    if not body.broader:
+        suggestions = [e for e in suggestions if not e.get('exploratory')]
     linked = [e for e in inferred if e['confirmed']]
     if body.mode == 'related':
         pool = suggestions
@@ -231,7 +235,7 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
         rows = [(dict(x['passage'],section=x['category'],personal=x['personal']),
                  x['category'] if x['personal'] else '') for x in history]
     return dict(running=False, categories=dict(categories), semantic='index' in data, index=data.get('index',{}),
-                suggested=len(suggestions), linked=len(linked), highlights=highlights, distribution={k:len(v) for k,v in visible.items()}, topic=topic, scanned=data['scanned'], matches=sum(counts.values()),
+                suggested=len(suggestions), weaker=weaker, linked=len(linked), highlights=highlights, distribution={k:len(v) for k,v in visible.items()}, topic=topic, scanned=data['scanned'], matches=sum(counts.values()),
                 threads=len(counts), undated=undated, repeats=repeats, total=len(rows), saved=tags.get(('',''))=='saved',
                 platforms={p:len(ids) for p,ids in platforms.items()}, roles=sorted(roles),
                 items=[dict(e,label=label,occurrences=counts[e['cid']]) for e,label in rows[body.offset:body.offset+20]])

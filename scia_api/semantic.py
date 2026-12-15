@@ -54,13 +54,13 @@ class Discovery:
         scores = (vectors @ self.query.T) / np.maximum(1,np.linalg.norm(vectors,axis=1,keepdims=True))
         idx, term = divmod(int(scores.argmax()), len(self.terms))
         score = float(scores[idx,term])
-        if score < 0.46 or score <= self.best.get(cid,{}).get('score',0):
+        if score < 0.30 or score <= self.best.get(cid,{}).get('score',0):
             return
         start = idx*480
         snippet = body[start:start+600]
         self.best[cid] = dict(cid=cid,mid=mid,ordinal=ordinal,role=role,date=when,title=title,
             platform=platform,score=score,snippet=snippet,reason=self.terms[term],offset=start,
-            repeat=False,semantic=True)
+            repeat=False,semantic=True,exploratory=score < 0.46)
 
     def finish(self, exact, full):
         if full:

@@ -97,3 +97,18 @@ def test_read_only_proof(tmp_path,sample):
     report=check(source,'recover deleted files',True)
     assert report['verified_excerpts']==report['verified_suggestions']==1
     assert before==hashlib.sha256(source.read_bytes()).digest()
+
+
+def test_broader_recall_does_not_promote_weak_hits(sample):
+    from scia_api.routers import knowledge as api
+    with sample.repo.db.connect() as db:
+        db.execute("UPDATE messages SET content='When is my invoice due?' WHERE id='m2'")
+    session=NS(workspace_id='w',user_id='owner')
+    def trace(**params):
+        return api.trace(api.RequestView(**params),session,sample)
+    job=trace(query='payment deadline',semantic=True)['job']
+    api._jobs[job]['future'].result(timeout=10)
+    assert 'b' not in {e['cid'] for e in trace(job=job,mode='related')['items']}
+    broad=trace(job=job,mode='related',broader=True)
+    assert any(e['cid']=='b' and e['exploratory'] for e in broad['items'])
+    assert trace(job=job,broader=True)['matches']==0

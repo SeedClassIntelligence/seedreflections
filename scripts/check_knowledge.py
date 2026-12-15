@@ -48,8 +48,8 @@ def check(source, query, semantic=False):
         candidates = data.get('candidates', [])
         if semantic:
             assert not {e['cid'] for e in candidates} & {e['cid'] for e in hits}
-            assert trace(job=job,mode='related')['total'] == len(candidates)
-            report.update(index=data['index'], verified_suggestions=len(candidates),
+            assert trace(job=job,mode='related',broader=True)['total'] == len(candidates)
+            report.update(index=data['index'], weaker=result['weaker'], verified_suggestions=len(candidates),
                           suggestion_sources=len({e['platform'] for e in candidates}))
         report['brief_categories'] = trace(job=job,mode='brief')['total']
         if not hits and not candidates:

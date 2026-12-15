@@ -2682,6 +2682,7 @@ body {
       <select id="k-platform" aria-label="Source platform"></select>
       <select id="k-role" aria-label="Message role"></select>
       <select id="k-cue" aria-label="Filter by wording"></select>
+      <label class="kr" id="k-broad-label" hidden><input id="k-broad" type="checkbox"> Include weaker suggestions</label>
       <label class="kr"><input id="k-hide" type="checkbox"> Hide identical repeats</label>
       <button type="button" class="btn btn-ghost" id="k-save">Save topic</button>
     </div>
@@ -7061,7 +7062,7 @@ var traceLibrary = (function(){
     get('query').value=query;
     selected=caption||query;
     offset=0; job=''; groups.replaceChildren(); view.hidden=true;
-    get('cue').value='';get('mode').value=semantic?'related':'threads'; get('role').value=''; get('platform').value=''; get('hide').checked=false;
+    get('broad').checked=false;get('cue').value='';get('mode').value=semantic?'related':'threads'; get('role').value=''; get('platform').value=''; get('hide').checked=false;
     await update();
   }
   async function update(change='', item={}){
@@ -7071,7 +7072,7 @@ var traceLibrary = (function(){
       let data;
       do {
         if(n!==seq)return;
-        data=await request({job,semantic,query:get('query').value,offset,change,cid:item.cid||'',mid:item.mid||'',
+        data=await request({job,semantic,broader:get('broad').checked,query:get('query').value,offset,change,cid:item.cid||'',mid:item.mid||'',
           mode:get('mode').value,cue:get('cue').value,role:get('role').value,platform:get('platform').value,hide_repeats:get('hide').checked});
         if(n!==seq)return;
         if(data.running){
@@ -7098,8 +7099,9 @@ var traceLibrary = (function(){
         if(opt.value==='related')opt.disabled=!data.semantic;
         if(opt.value==='linked')opt.disabled=!data.semantic&&!data.linked;
       }
+      get('broad-label').hidden=!data.semantic||!data.weaker||get('mode').value!=='related';
       if(data.semantic){
-        get('counts').textContent=data.suggested+' suggestions · '+data.linked+' confirmed · '+data.index.reused+' cached messages'+(data.index.cache_full?' · Cache limit reached, remaining messages checked without caching':'');
+        get('counts').textContent=data.suggested+' suggestions'+(!get('broad').checked&&data.weaker?' · '+data.weaker+' weaker hidden':'')+' · '+data.linked+' confirmed · '+data.index.reused+' cached messages'+(data.index.cache_full?' · Cache limit reached, remaining messages checked without caching':'');
         if(get('mode').value==='related')status.textContent=selected+' · '+data.threads+' possible connections. Check the passage before confirming.';
       }else get('counts').textContent=data.linked?data.linked+' confirmed':'';
       if(get('mode').value==='brief')status.textContent='Evidence brief · Dated passages only. Earliest user purpose and latest examples by category. Your labels take priority over wording clues. Check the original exchange before relying on a conclusion.';
@@ -7130,7 +7132,7 @@ var traceLibrary = (function(){
         if(e.section)node(card,'strong',(e.personal?'Your label · ':'Wording clue · ')+e.section);
         node(card,'h3',e.title||'Untitled conversation');
         node(card,'blockquote',e.snippet);
-        node(card,'small',(e.semantic?(e.confirmed?'Confirmed connection to ':'Similar wording or meaning to '):'Matched ')+e.reason+' · '+e.files+' file references'+(e.shared.length?' · Shared files include '+e.shared.join(', '):''));
+        node(card,'small',(e.semantic?(e.confirmed?'Confirmed connection to ':e.exploratory?'Weak similarity to ':'Similar wording or meaning to '):'Matched ')+e.reason+' · '+e.files+' file references'+(e.shared.length?' · Shared files include '+e.shared.join(', '):''));
         const actions=row(card);
         button(actions,e.mid?'Open original message':'Open conversation',()=>jump(e,card));
         const apart=get('mode').value==='separate';
@@ -7206,7 +7208,7 @@ var traceLibrary = (function(){
           }
           detail.scrollIntoView({block:'nearest'});
         });
-        const label=e.section?((e.personal?'Label · ':'Clue · ')+e.section):e.semantic?(e.confirmed?'Confirmed':'Suggested'):e.role==='file'?'Identical file':'Exact wording';
+        const label=e.section?((e.personal?'Label · ':'Clue · ')+e.section):e.semantic?(e.confirmed?'Confirmed':e.exploratory?'Weak similarity':'Suggested'):e.role==='file'?'Identical file':'Exact wording';
         node(leaf,'small',[label,e.label==='clear'?'':e.label,e.date.slice(0,10)].filter(Boolean).join(' · '));
         node(leaf,'span',e.title||'Untitled');
         leaf.classList.toggle('kg-suggestion',!!e.semantic&&!e.confirmed);
@@ -7246,7 +7248,7 @@ var traceLibrary = (function(){
     }catch(e){if(n===seq)status.textContent=e.message;}
   };
   get('browse').onclick=()=>browse();
-  ['mode','role','platform','hide','cue'].forEach(id=>get(id).onchange=()=>{if(id==='mode'){get('cue').value='';get('role').value='';get('platform').value='';}offset=0;update();});
+  ['mode','role','platform','hide','cue','broad'].forEach(id=>get(id).onchange=()=>{if(id==='mode'){get('cue').value='';get('role').value='';get('platform').value='';}offset=0;update();});
   panel.ontoggle=()=>{if(panel.open&&!hasStarted)browse();};
   return start;
 })();
