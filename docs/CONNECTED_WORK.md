@@ -39,6 +39,20 @@ No model is required for literal browsing. A trace runs on demand in a backgroun
 
 The workspace assistant's correlation tool can request alternate names, specific roles and platforms, newest first and continuation offsets. It receives excerpts in bounded JSON pages. Personal exclusions apply to the same exact topic and project scope. This is a display preference, not an access control on other searches. Model interpretation still requires verification against the underlying messages.
 
+## Warm the hosted index
+
+After verifying a backup and confirming the deployed image includes the encoder, run the following from the production checkout. Replace WORKSPACE_ID and COUNT with the authorized hosted workspace and its count from tenant_conversations.
+
+```sh
+docker compose -f docker-compose.prod.yml exec -T seed-reflections python scripts/index_workspace.py --workspace WORKSPACE_ID --expected COUNT
+```
+
+Only omit --workspace on a single populated hosted archive after confirming ownership. The script checks the expected conversation count before work begins. The threads total may include additional unified conversations in that same workspace. Source database connections use SQLite read-only mode. Leave room for the index, database journals, and the next backup including its temporary database copy.
+
+For a separate offline worker, use the deployed image with networking disabled and mount the application data volume read-only at /data. Mount just its semantic-v1 subdirectory writable at /index/semantic-v1 with --cache-root /index. The application user must own the cache directory. On a read-only mount, SQLite in WAL mode may require existing -wal and -shm sidecars. In that case hold normal read-only connections from the application container to both databases during the scan. Never use immutable mode on a live database.
+
+Schedule one indexing job at a time. Progress is reported every 10,000 messages. A failed run can restart with the same command and reuse committed batches. Check the exit code and final JSON report. Run again with --query and a different topic to test reuse across processes. With unchanged eligible content expect zero new encodings. The index accelerates embedding generation. Queries still read source text and score windows. Inspect the actual matched exchanges before treating a suggestion as a connection.
+
 ## Reproduce the archive check
 
 Run `python scripts/check_knowledge.py /path/to/archive.db "Orchid Harbor | OHX"` with a subject present in a single populated hosted archive copy. The checker opens the archive read-only and stores test labels in an isolated temporary database. It checks each excerpt against its original message, verifies all assistant page boundaries, exercises exclusion and restoration and checks one shared file group if present. It reports aggregate counts. It never calls an AI provider.
