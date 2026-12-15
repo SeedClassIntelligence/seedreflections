@@ -24,6 +24,10 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
+ENV SEED_SEMANTIC_MODEL_DIR=/opt/seed-model OPENBLAS_NUM_THREADS=1
+COPY scia_api/semantic_model.py /opt/semantic_model.py
+RUN python /opt/semantic_model.py
+
 COPY cli/ ./cli/
 COPY packages/srt1/ ./packages/srt1/
 RUN pip install --no-cache-dir ./cli ./packages/srt1 \

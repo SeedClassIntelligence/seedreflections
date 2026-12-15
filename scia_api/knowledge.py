@@ -79,7 +79,16 @@ def catalog(runtime, ws, allowed=None):
     return sorted(out, key=lambda x: (-len(x['platforms']), -x['threads'], x['query']))
 
 
-def scan(runtime, ws, text, allowed=None, progress=None):
+def scan(runtime, ws, text, allowed=None, progress=None, semantic=False):
+    if semantic and not text.startswith('sha256:'):
+        from contextlib import closing
+        from scia_api.semantic import Discovery
+        with closing(Discovery(runtime.repo.db.db_path, ws, terms_for(text))) as engine:
+            return _scan(runtime,ws,text,allowed,progress,engine)
+    return _scan(runtime,ws,text,allowed,progress,None)
+
+
+def _scan(runtime, ws, text, allowed, progress, engine):
     terms = terms_for(text)
     digest = terms[0][7:] if re.fullmatch(r'sha256:[0-9a-f]{64}', terms[0]) else None
     pattern = re.compile(r'(?<!\w)(?:'+'|'.join(map(re.escape, sorted(terms,key=len,reverse=True)))+r')(?!\w)', re.I)
@@ -123,6 +132,8 @@ def scan(runtime, ws, text, allowed=None, progress=None):
                 scanned += 1
                 if progress and scanned % 500 == 0:
                     progress(scanned)
+                if engine:
+                    engine.consider(cid,mid,ordinal,role,stamp(when),body,*info[cid])
                 lower = body.lower()
                 if not any(t in lower for t in terms):
                     continue
@@ -153,7 +164,15 @@ def scan(runtime, ws, text, allowed=None, progress=None):
         e['files'] = len(files[e['cid']])
         e['shared'] = sorted({name for name, sha, status in files[e['cid']]
                               if status == 'recovered_bytes' and len(shared[sha]) > 1})[:3]
-    return dict(events=events, scanned=scanned)
+    result = dict(events=events, scanned=scanned)
+    if engine:
+        result['candidates'] = engine.finish({e['cid'] for e in events},allowed is None)
+        result['index'] = engine.stats
+        for e in result['candidates']:
+            e['files'] = len(files[e['cid']])
+            e['shared'] = sorted({name for name,sha,status in files[e['cid']]
+                                   if status=='recovered_bytes' and sha and sha in shared})[:3]
+    return result
 
 
 def evidence_page(data, tags, *, offset=0, limit=12, budget=8000, platform='', role='', newest=False):
