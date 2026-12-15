@@ -6,6 +6,8 @@
 
 ## One canonical home
 
+See the [SeedReflections archive and workspace build plan](docs/SEEDREFLECTIONS_BUILD_PLAN.md) for proposed changes, release tests and migration safeguards.
+
 This repository's `main` branch is the single source tree for the public site, consumer Workspace, administration, local and hosted server, deployment, tests, and integration experiments. The root `consumer-dashboard.html` is the actual consumer interface; `index.html` is the public site; `admin-dashboard.html` is the admin interface. `server.py` serves all three with one local/hosted backend. `deploy/` contains the persistent-server deployment and recovery scripts. `tests/` holds product and regression checks.
 
 `docs/LOCAL_COMPANION.md` explains the optional agent companion and its current limits. Its implementation is in `companion_*.py` and `experiments/openmausbot-spike/`. `experiments/runtime-spike/` preserves the earlier OpenCode transport proof. `experiments/design/workroom-prototype.html` is a historical design reference, **not** another product entry point or an alternative dashboard. Keep new product work in the root app and supporting modules; keep disposable proofs in `experiments/`. Do not treat experimental code as a deployed capability.
