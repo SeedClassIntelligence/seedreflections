@@ -53,7 +53,13 @@ Unverified gates include all expected Google parts together, production hardware
 
 The local and tenant JSON importers now keep the original node tree index alongside the messages for new imports. Library can select alternate paths for inspection. Continue and range export use the default path. When no parent structure exists the complete list remains accessible. File-only uploads remain visible and ambiguous provider file IDs stay unresolved. The strict synthetic probe now passes all nine checks. A local Chromium test against the container entry point exercises the fork, partial coverage and fourteen selections with the seventh rejected. Reproduce after building the frontend with `python -m pytest tests/test_phase1_library_browser.py tests/test_thread_paths.py`.
 
-The selection list is session-only. Each accepted archive has a separate server job. Existing archives need a separately verified backfill. Durable batch resumption, cross-part repair, matching older filename-only assets, and production migration remain open. No production deployment is implied.
+The selection list is session-only. Each accepted archive has a separate server job. Staged uploads can replay after a restart. Retained ZIPs can supply missing bytes through unique provider IDs and size checks within a workspace. A browser transfer interrupted before staging still needs reselection. Chunk resume, filename-only ambiguity, unified connector coverage and production migration remain open.
+
+### Audit existing imports before any cutover
+
+Run `python scripts/archive_coverage.py COPY.db --phrase "example phrase"` on a consistent, private SQLite copy. The aggregate report compares flat exports against normalized message IDs, roles, order and text. It counts exact case-insensitive substrings inside individual stored messages separately from words occurring anywhere across a conversation. Neither count proves authorship, origin or intent. The audit excludes titles, attachment text stored outside messages and supplemental turns. Replaying the same parser cannot detect omissions shared by both runs.
+
+Run `python scripts/rebuild_threads.py COPY.db` for trees. The command checks the active path through the paged reader, verifies SQLite integrity and fingerprints existing tables outside the derived index. The default rehearsal discards its temporary copy. Keep originals, review unresolved records and verify attachment bytes independently. A database locator or inline excerpt alone cannot establish that the original file is retrievable. Neither command switches the live database.
 
 ### One import path
 
