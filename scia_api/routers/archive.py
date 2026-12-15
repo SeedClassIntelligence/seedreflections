@@ -468,6 +468,42 @@ def _enforce_hosted_storage_quota(workspace_id: str, bytes_needed: int) -> None:
         raise HTTPException(status_code=503, detail=str(exc)) from None
 
 
+class TransferStart(BaseModel):
+    filename: str = Field(min_length=1, max_length=255)
+    size: int = Field(gt=0, le=MAX_UPLOAD_BYTES)
+    manifest: str = Field(pattern="^[0-9a-f]{64}$")
+
+
+def _space(ws):
+    return MAX_UPLOAD_BYTES if ws == "local" else HOSTED_STORAGE_BYTES - _hosted_storage_used_bytes(ws)
+
+
+@router.post("/imports/parts")
+def start_transfer(body: TransferStart, session: SessionContext = Depends(require_editor)):
+    from scia_api import upload_parts
+    ws = session.workspace_id
+    return upload_parts.begin(ws, body.filename, body.size, body.manifest, _space(ws))
+
+
+@router.post("/imports/parts/{key}")
+async def receive_part(key: str, request: Request, offset: int = Query(ge=0),
+                       digest: str = Query(pattern="^[0-9a-f]{64}$"),
+                       session: SessionContext = Depends(require_editor),
+                       runtime: AppRuntime = Depends(get_runtime)):
+    from scia_api import upload_parts
+    from starlette.concurrency import run_in_threadpool
+    ws = session.workspace_id
+    data = bytearray()
+    async for block in request.stream():
+        if len(data) + len(block) > upload_parts.PART:
+            raise HTTPException(413, "Chunk too large")
+        data.extend(block)
+    result = await run_in_threadpool(lambda: upload_parts.accept(ws, key, offset, digest, data, _space(ws)))
+    if result["job_id"]:
+        import_queue.resume(runtime.event_bus)
+    return result
+
+
 @router.post("/imports/upload", status_code=202)
 async def import_document_upload(
     file: UploadFile = File(...),

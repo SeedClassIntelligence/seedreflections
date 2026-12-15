@@ -635,6 +635,52 @@ async function apiJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
+async function uploadArchive(file: File, progress: (label: string) => void) {
+  const part = 4 * 1024 * 1024;
+  if (!file.size) throw new Error("Uploaded file is empty");
+  if (file.size <= part) {
+    const form = new FormData();
+    form.append("file", file);
+    return apiJson<{ job_id?: string }>("/api/v2/imports/upload", { method: "POST", body: form });
+  }
+  const hash = async (input: ArrayBuffer) =>
+    Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", input)), b => b.toString(16).padStart(2,"0")).join("");
+  const chunks: string[] = [];
+  for (let i = 0; i < file.size; i += part) {
+    progress("Checking file " + Math.round(100*i/file.size) + "%");
+    chunks.push(await hash(await file.slice(i, i+part).arrayBuffer()));
+  }
+  const manifest = await hash(new TextEncoder().encode(chunks.join("")).buffer);
+  const path = "/api/v2/imports/parts";
+  const start = await apiJson<{id:string; offset:number}>(path, {
+    method: "POST", body: JSON.stringify({ filename:file.name, size:file.size, manifest }),
+  });
+  let offset = start.offset;
+  while (offset < file.size) {
+    progress((start.offset ? "Resuming " : "Uploading ") + Math.floor(100*offset/file.size) + "%");
+    const url = path + "/" + start.id + "?offset=" + offset + "&digest=" + chunks[offset/part];
+    for (let attempt=0; ; attempt++) {
+      try {
+        const res = await apiJson<{offset:number; job_id?:string}>(url, {
+          method:"POST", body:file.slice(offset,offset+part), headers:{"Content-Type":"application/octet-stream"},
+          signal: AbortSignal.timeout(120000),
+        });
+        if (res.job_id) return res;
+        if (!(res.offset > offset && res.offset < file.size)) throw new Error("Invalid upload offset");
+        offset = res.offset;
+        break;
+      } catch (err) {
+        const status = (err as {status?:number}).status;
+        if (status && status < 500) throw err;
+        if (attempt >= 3) throw new Error("Transfer interrupted. Select the same file to resume from the last verified part.");
+        progress("Reconnecting. Verified parts are saved.");
+        await new Promise(resolve => setTimeout(resolve, 1000 * 2 ** attempt));
+      }
+    }
+  }
+  throw new Error("No import receipt received");
+}
+
 export const AgentWorkspace: React.FC<{
   callbacks?: WorkspaceHostCallbacks;
   onRegisterBridge?: (handle: WorkspaceBridgeHandle) => void;
@@ -2049,12 +2095,10 @@ export const AgentWorkspace: React.FC<{
               title: `Uploading ${file.name} (${sizeMb} MB)…`,
               detail: "Streaming into your searchable Library without interrupting your Workspace.",
             });
-            const fdImport = new FormData();
-            fdImport.append("file", file);
-            const accepted = await apiJson<{ job_id?: string; status?: string }>("/api/v2/imports/upload", {
-              method: "POST",
-              body: fdImport,
-            });
+            const accepted = await uploadArchive(file, label => setImportBanner({
+              state: "working", title: label + " - " + file.name,
+              detail: "If interrupted, select this same file again to resume.",
+            }));
             if (!accepted.job_id) {
               throw new Error("Archive import job could not be created.");
             }

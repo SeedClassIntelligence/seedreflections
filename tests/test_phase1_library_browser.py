@@ -53,3 +53,37 @@ def test_selection_and_original_path(tmp_path):
             browser.close()
     finally:
         runtime.close()
+
+
+def test_reload_and_reselect_resumes_without_resending_first_part(tmp_path):
+    api = pytest.importorskip("playwright.sync_api")
+    runtime = UnifiedRuntime("local", {"SEED_REFLECTIONS_HOST":"127.0.0.1"}, fastapi=True)
+    try:
+        with api.sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.set_default_timeout(60000)
+            page.goto(f"http://127.0.0.1:{runtime.port}/consumer", wait_until="domcontentloaded")
+            path = tmp_path / "resume.zip"
+            fixture(path)
+            import zipfile
+            with zipfile.ZipFile(path,"a") as z:
+                z.writestr("padding.txt",b"x" * (4*1024**2))
+            field = page.locator('#workspace-agent-root input[type=file][multiple]').first
+            sent = []
+            def intercept(route):
+                sent.append(route.request.url.split("offset=")[1].split("&")[0])
+                if len(sent)==2:
+                    route.abort()
+                else:
+                    route.continue_()
+            page.route("**/imports/parts/*",intercept)
+            with page.expect_event("requestfailed",predicate=lambda r: "offset=4194304" in r.url):
+                field.set_input_files(str(path))
+            page.reload(wait_until="domcontentloaded")
+            field.set_input_files(str(path))
+            api.expect(page.locator(".aw-import-receipts")).to_contain_text("Partial",timeout=60000)
+            assert sent == ["0","4194304","4194304"]
+            browser.close()
+    finally:
+        runtime.close()
