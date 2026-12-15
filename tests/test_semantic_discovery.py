@@ -63,6 +63,12 @@ def test_confirmation_and_rejection_survive_rescan(sample):
     assert trace(job=job)['threads']==1
     assert trace(job=job,mode='related')['suggested']==1
     assert trace(job=job,change='link',cid='b',mid='m2')['threads']==2
+    exact=trace(query='Recover deleted files')['job']
+    data=api._jobs[exact]['future'].result(timeout=10)
+    assert trace(job=exact)['threads']==2
+    tags=api.marks(sample,(id(sample),'w','owner',''),'recover deleted files')
+    assert knowledge.evidence_page(data,tags)['passages'][1]['match']=='confirmed connection'
+    assert knowledge.evidence_page(data,{})['matching_messages']==1
     job=start()
     assert trace(job=job,mode='linked')['items'][0]['confirmed']
     assert trace(job=job,change='separate',cid='b',mid='m2')['threads']==1

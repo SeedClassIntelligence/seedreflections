@@ -79,16 +79,22 @@ def catalog(runtime, ws, allowed=None):
     return sorted(out, key=lambda x: (-len(x['platforms']), -x['threads'], x['query']))
 
 
-def scan(runtime, ws, text, allowed=None, progress=None, semantic=False):
+def link_identity(mid, snippet):
+    return 'linked:' + hashlib.sha256((mid+'\0'+snippet).encode()).hexdigest()
+
+
+def scan(runtime, ws, text, allowed=None, progress=None, semantic=False, tags=None):
+    pins = {cid:value for (cid,mid),value in (tags or {}).items() if not mid and value.startswith('linked:')}
     if semantic and not text.startswith('sha256:'):
         from contextlib import closing
         from scia_api.semantic import Discovery
         with closing(Discovery(runtime.repo.db.db_path, ws, terms_for(text))) as engine:
-            return _scan(runtime,ws,text,allowed,progress,engine)
-    return _scan(runtime,ws,text,allowed,progress,None)
+            return _scan(runtime,ws,text,allowed,progress,engine,pins)
+    return _scan(runtime,ws,text,allowed,progress,None,pins)
 
 
-def _scan(runtime, ws, text, allowed, progress, engine):
+def _scan(runtime, ws, text, allowed, progress, engine, pins):
+    restored = {}
     terms = terms_for(text)
     digest = terms[0][7:] if re.fullmatch(r'sha256:[0-9a-f]{64}', terms[0]) else None
     pattern = re.compile(r'(?<!\w)(?:'+'|'.join(map(re.escape, sorted(terms,key=len,reverse=True)))+r')(?!\w)', re.I)
@@ -132,6 +138,15 @@ def _scan(runtime, ws, text, allowed, progress, engine):
                 scanned += 1
                 if progress and scanned % 500 == 0:
                     progress(scanned)
+                if cid in pins and cid not in restored:
+                    from scia_api.semantic import windows
+                    for i, snippet in enumerate(windows(body)):
+                        if link_identity(mid,snippet) == pins[cid]:
+                            title,platform = info[cid]
+                            restored[cid] = dict(cid=cid,mid=mid,ordinal=ordinal,role=role,date=stamp(when),
+                                title=title,platform=platform,snippet=snippet,reason=text,offset=i*480,
+                                repeat=False,semantic=True,confirmed=True)
+                            break
                 if engine:
                     engine.consider(cid,mid,ordinal,role,stamp(when),body,*info[cid])
                 lower = body.lower()
@@ -165,9 +180,12 @@ def _scan(runtime, ws, text, allowed, progress, engine):
         e['shared'] = sorted({name for name, sha, status in files[e['cid']]
                               if status == 'recovered_bytes' and len(shared[sha]) > 1})[:3]
     result = dict(events=events, scanned=scanned)
-    if engine:
-        result['candidates'] = engine.finish({e['cid'] for e in events},allowed is None)
-        result['index'] = engine.stats
+    if engine or restored:
+        exact = {e['cid'] for e in events}
+        result['candidates'] = [e for cid,e in restored.items() if cid not in exact]
+        if engine:
+            result['candidates'] += engine.finish(exact | set(restored),allowed is None)
+            result['index'] = engine.stats
         for e in result['candidates']:
             e['files'] = len(files[e['cid']])
             e['shared'] = sorted({name for name,sha,status in files[e['cid']]
@@ -181,15 +199,19 @@ def evidence_page(data, tags, *, offset=0, limit=12, budget=8000, platform='', r
     excluded = {cid for (cid,mid),label in tags.items() if label == 'separate'}
     platforms = defaultdict(set)
     rows = []
-    for e in data['events']:
+    approved = [e for e in data.get('candidates',[])
+                if tags.get((e['cid'],'')) == link_identity(e['mid'], e['snippet'])]
+    for e in data['events'] + approved:
         if e['cid'] in excluded or (platform and e['platform'] != platform) or (role and e['role'] != role):
             continue
         platforms[e['platform']].add(e['cid'])
         rows.append(e)
+    if approved:
+        rows.sort(key=lambda e:(e['date'] or '9999Z',e['cid'],e['ordinal']))
     dated = [e for e in rows if e['date']]
     if newest:
         rows = list(reversed(dated)) + [e for e in rows if not e['date']]
-    result = dict(scope="Stored branches and exact names. Platform identifies the source app only. "
+    result = dict(scope="Stored branches, exact names and personally confirmed connections. Platform identifies the source app only. "
                   "An earliest dated mention cannot establish authorship, adoption or original intent. "
                   "Labels are user annotations. Repeats are identical text. Follow next_offset for more.",
                   total_matching_threads=len({e['cid'] for e in rows}), matching_messages=len(rows),
@@ -206,6 +228,7 @@ def evidence_page(data, tags, *, offset=0, limit=12, budget=8000, platform='', r
         mark = tags.get((e['cid'],e['mid']), '')
         result['passages'].append(dict(conversation_id=e['cid'], message_id=e['mid'],
             message_ordinal=e['ordinal'], title=e['title'][:160], platform=e['platform'], role=e['role'],
+            match='confirmed connection' if e.get('semantic') else 'literal',
             date=e['date'], verbatim_excerpt=e['snippet'], repeated=e['repeat'],
             personal_label='' if mark in ('clear','restore') else mark))
         end = offset+len(result['passages'])

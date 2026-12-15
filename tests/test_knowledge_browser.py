@@ -53,3 +53,44 @@ def test_connected_work(tmp_path):
             browser.close()
     finally:
         runtime.close()
+
+
+def test_paraphrase_graph_and_confirm(tmp_path):
+    import zipfile
+    from scia_api import semantic_model
+    if not (semantic_model.directory()/'model.safetensors').is_file():
+        pytest.skip('Install the offline model first')
+    api=pytest.importorskip("playwright.sync_api")
+    runtime=UnifiedRuntime("local", {"SEED_REFLECTIONS_HOST":"127.0.0.1"}, fastapi=True)
+    try:
+        with api.sync_playwright() as pw:
+            browser=pw.chromium.launch(headless=True)
+            page=browser.new_page()
+            page.set_default_timeout(20000)
+            page.goto(f"http://127.0.0.1:{runtime.port}/consumer",wait_until="domcontentloaded")
+            path=tmp_path/"test.zip"
+            fixture(path)
+            archive=tmp_path/"history.zip"
+            with zipfile.ZipFile(path) as src, zipfile.ZipFile(archive,'w') as out:
+                for name in src.namelist():
+                    out.writestr(name,src.read(name).replace(b"Discarded draft",
+                        b"How can I restore my lost documents from a backup?"))
+            page.locator('#workspace-agent-root input[type=file][multiple]').first.set_input_files(str(archive))
+            api.expect(page.locator(".aw-import-receipts")).to_contain_text("Partial",timeout=30000)
+            page.evaluate("switchDashTab('map')")
+            page.locator('#knowledge summary').click()
+            page.locator('#k-query').fill('recover deleted files')
+            page.locator('#k-discover').click()
+            api.expect(page.locator('#k-status')).to_contain_text('1 possible connection',timeout=20000)
+            page.locator('#k-toggle').click()
+            page.locator('#k-graph .kg-suggestion').click()
+            api.expect(page.locator('#k-focus')).to_contain_text('restore my lost documents')
+            page.locator('#k-focus').get_by_text('Confirm connection').click()
+            api.expect(page.locator('#k-counts')).to_contain_text('1 confirmed')
+            page.locator('#k-mode').select_option('linked')
+            page.locator('#k-graph .kg-leaves button').first.click()
+            page.locator('#k-focus').get_by_text('Open original message').click()
+            api.expect(page.locator('#archive-branch-choice')).to_have_value('old')
+            browser.close()
+    finally:
+        runtime.close()

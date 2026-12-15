@@ -2,7 +2,6 @@
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock, Timer
-from hashlib import sha256
 from time import monotonic
 from uuid import uuid4
 
@@ -105,8 +104,9 @@ def submit(runtime, key, allowed, topic, semantic=False):
             raise HTTPException(429, "Library is busy. Try again in a few minutes.")
         jid = uuid4().hex
         job = dict(key=key, semantic=semantic, topic=topic, last=monotonic(), allowed=allowed, scanned=0)
+        tags = marks(runtime,key,topic)
         job['future'] = _pool.submit(knowledge.scan, runtime, key[1], topic, allowed,
-                                     lambda n: job.update(scanned=n), semantic)
+                                     lambda n: job.update(scanned=n), semantic, tags)
         _jobs[jid] = job
     expire(jid)
     return jid
@@ -139,7 +139,7 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
     topic = job['topic']
     candidates = data.get('candidates', [])
     def identity(e):
-        return 'linked:' + sha256((e['mid']+'\0'+e['snippet']).encode()).hexdigest()
+        return knowledge.link_identity(e['mid'],e['snippet'])
 
     change = None
     if body.change:
@@ -163,7 +163,7 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
     visible = defaultdict(set)
     hidden = {cid for (cid,mid),label in tags.items() if label=='separate'}
     inferred = [dict(e,confirmed=tags.get((e['cid'],''))==identity(e)) for e in candidates]
-    suggestions = [e for e in inferred if not e['confirmed'] and e['cid'] not in hidden]
+    suggestions = [e for e in inferred if not e['confirmed'] and e['cid'] not in hidden] if 'index' in data else []
     linked = [e for e in inferred if e['confirmed']]
     if body.mode == 'related':
         pool = suggestions

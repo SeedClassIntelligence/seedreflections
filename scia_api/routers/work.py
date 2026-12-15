@@ -1228,10 +1228,10 @@ def _prepare_work_turn(
                 topic = ' | '.join(knowledge.terms_for(topic_str))
                 if topic.startswith('sha256:'):
                     return {"error":"Use Connected work to inspect file matches."}
+                tags = marks(runtime, (id(runtime), ws_id, session.user_id, active_project_id), topic)
                 if topic not in trace_cache:
                     trace_cache.clear()
-                    trace_cache[topic] = knowledge.scan(runtime, ws_id, topic, project_allowed_ids)
-                tags = marks(runtime, (id(runtime), ws_id, session.user_id, active_project_id), topic)
+                    trace_cache[topic] = knowledge.scan(runtime, ws_id, topic, project_allowed_ids, tags=tags)
                 corr = knowledge.evidence_page(trace_cache[topic], tags,
                     offset=max(0,int(args.get('offset') or 0)),
                     limit=min(30,max(1,int(args.get('max_threads') or 12))),

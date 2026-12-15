@@ -7089,12 +7089,13 @@ var traceLibrary = (function(){
       get('save').onclick=()=>update(data.saved?'unsave':'saved');
       const optionsList=get('mode').options;
       for(const opt of optionsList){
-        if(opt.value==='related'||opt.value==='linked')opt.disabled=!data.semantic;
+        if(opt.value==='related')opt.disabled=!data.semantic;
+        if(opt.value==='linked')opt.disabled=!data.semantic&&!data.linked;
       }
       if(data.semantic){
         get('counts').textContent=data.suggested+' suggestions · '+data.linked+' confirmed · '+data.index.reused+' cached messages'+(data.index.cache_full?' · Cache limit reached, remaining messages checked without caching':'');
         if(get('mode').value==='related')status.textContent=selected+' · '+data.threads+' possible connections. Check the passage before confirming.';
-      }else get('counts').textContent='';
+      }else get('counts').textContent=data.linked?data.linked+' confirmed':'';
       drawMap(data);
       const sources=get('sources'),highlights=get('highlights');
       sources.replaceChildren();highlights.replaceChildren();
