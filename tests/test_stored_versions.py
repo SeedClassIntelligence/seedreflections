@@ -30,3 +30,5 @@ def test_pair_divergent_single_turns_without_overwriting(tmp_path, monkeypatch, 
     page = store.get_conversation_messages_page(*args,cid,branch="export")
     assert page["messages"][0]["content"] == "export text"
     assert page["messages"][0]["id"] != detail["messages"][0]["id"]
+    from scripts.check_archive_evidence import check
+    assert check(tmp_path/"archive.db", "export text") == dict(matching_threads=1, verified_citations=1)

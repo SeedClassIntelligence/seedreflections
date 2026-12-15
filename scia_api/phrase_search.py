@@ -1,5 +1,6 @@
 """Literal message evidence across the SQLite stores. Never combine words across turns."""
 import re
+from itertools import chain
 
 import archive_store
 import tenant_archive_store
@@ -22,7 +23,7 @@ def find(runtime, workspace, phrase, *, platform="", allowed_ids=None):
         hosted = workspace != "local"
         store = tenant_archive_store if hosted else archive_store
         stores.append((store._connect, "tenant_" if hosted else "", hosted))
-    for connect, prefix, scoped in stores:
+    for index, (connect, prefix, scoped) in enumerate(stores):
         with connect() as db:
             if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
                               (prefix + "messages",)).fetchone():
@@ -38,7 +39,21 @@ def find(runtime, workspace, phrase, *, platform="", allowed_ids=None):
                     m.id AS mid,m.ordinal,m.role,m.content,m.created_at AS message_date
                 FROM {prefix}messages m JOIN {prefix}conversations c ON c.id=m.conversation_id
                 WHERE 1=1 {scope} AND sr_phrase_pos(m.content)>0""", params)
-            for row in rows:
+            extra = ()
+            if index and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='thread_paths'").fetchone():
+                # Recovery never alters the original messages table. Search its additional turns too.
+                extra_scope = " AND c.workspace_id=p.workspace_id" if scoped else ""
+                if platform:
+                    extra_scope += " AND lower(c.platform)=?"
+                extra = db.execute(f"""SELECT c.id,c.platform,c.title,c.created_at,c.updated_at,c.message_count,
+                          json_extract(j.value,'$.id') mid,json_extract(j.value,'$.ordinal') ordinal,
+                          json_extract(j.value,'$.role') role,json_extract(j.value,'$.content') content,
+                          json_extract(j.value,'$.created_at') message_date
+                      FROM thread_paths p JOIN {prefix}conversations c ON c.id=p.conversation_id
+                      JOIN json_each(p.graph,'$.supplemental') j
+                      WHERE p.workspace_id=? {extra_scope} AND sr_phrase_pos(json_extract(j.value,'$.content'))>0""",
+                      [workspace] + ([platform.lower()] if platform else []))
+            for row in chain(rows, extra):
                 cid = row["id"]
                 if allowed_ids is not None and cid not in allowed_ids:
                     continue

@@ -61,6 +61,15 @@ Run `python scripts/archive_coverage.py COPY.db --phrase "example phrase"` on a 
 
 Run `python scripts/rebuild_threads.py COPY.db` for trees. The command checks the active path through the paged reader, verifies SQLite integrity and fingerprints existing tables outside the derived index. The default rehearsal discards its temporary copy. Keep originals, review unresolved records and verify attachment bytes independently. A database locator or inline excerpt alone cannot establish that the original file is retrievable. Neither command switches the live database.
 
+### Evidence and reconciliation checks
+
+- In Library, use double quotes around a phrase to require one literal case-insensitive substring in a single message. Unquoted queries are discovery searches. Correlation uses literal passages from stored conversation branches, including retained variants. Suggested topics are drawn from titles and previews. Dates describe the sampled messages. They cannot establish the first invention of an idea.
+- On a private SQLite snapshot run `python scripts/check_archive_evidence.py COPY.db "example phrase"`. This checks the legacy store with an empty primary. It compares Library and assistant retrieval counts and verifies one citation per matching conversation. It makes no model calls. Repeat on the rebuilt copy to check supplemental turns.
+- Claude records with explicit parents retain empty intermediate nodes. When the source supplies multiple paths with no selected leaf, Library shows all recorded messages and offers path selection. Missing ancestors remain unknown.
+- In rehearsal, when one stored turn and one export turn share an ID and role but differ in content, Library keeps the stored message selected and exposes the retained import separately. Never treat the length of a version as evidence that it supersedes another. Earlier clipped, printed and Markdown captures stay separate on new imports.
+- Attachment coverage counts references. Multiple turns may refer to the same provider file, and distinct provider files can share a digest. Count verified blobs separately. Keep unmatched members and failed references in the coverage report. Validate a second import against the entire attachment ID, source message ID, provider ID and digest set, plus message IDs and reviewed work.
+- Copy validation does not roll out a live rebuild. Keep consent, a current restorable backup, a maintenance window, and post-cutover verification separate from rehearsal. No live-data change is required to run these checks.
+
 ### One import path
 
 Route the dashboard, legacy JSON upload, SeedBridge, Seed Clipper and later connectors through one import service. Start at `scia_api/routers/archive.py`, `server.py`, `tenant_archive_store.py`, `archive_store.py` and `work_package_store.py`. Preserve existing public endpoints during conversion.

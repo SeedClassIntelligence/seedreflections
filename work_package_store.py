@@ -508,21 +508,36 @@ def upsert_attachment(
             """SELECT * FROM work_package_attachments
                WHERE workspace_id=? AND conversation_id=? AND provider_file_id=?
                  AND COALESCE(version_label,'')=COALESCE(?,'')
-               LIMIT 1""",
-            (workspace_id, conversation_id, pfid, version_label),
+                 AND (COALESCE(message_source_id,'')=? OR ?='')
+                 AND (sha256 IS NULL OR ? IS NULL OR sha256=?)
+               ORDER BY sha256 IS NULL, id LIMIT 1""",
+            (workspace_id, conversation_id, pfid, version_label,
+             msg_source_id, msg_source_id, sha256, sha256),
         ).fetchone()
-    if not existing and sha256:
+    if not pfid and not sha256 and status == "reference_only_missing" and msg_source_id:
+        # Replay the very same unresolved reference without treating a filename as proof of bytes.
         existing = db.execute(
             """SELECT * FROM work_package_attachments
-               WHERE workspace_id=? AND conversation_id=? AND sha256=? AND message_ordinal=?
+               WHERE workspace_id=? AND conversation_id=? AND message_source_id=?
+                 AND COALESCE(provider_file_id,'')='' AND status='reference_only_missing'
+                 AND filename=? AND direction=? AND kind=? AND expected_byte_size IS ?
+                 AND COALESCE(version_label,'')=COALESCE(?,'') AND source_origin=?
+                 AND metadata_json=? LIMIT 1""",
+            (workspace_id, conversation_id, msg_source_id, filename, direction, kind,
+             expected_byte_size, version_label, source_origin, json.dumps(meta, ensure_ascii=False)),
+        ).fetchone()
+    if not existing and sha256 and not pfid:
+        existing = db.execute(
+            """SELECT * FROM work_package_attachments
+               WHERE workspace_id=? AND conversation_id=? AND sha256=? AND message_ordinal=? AND COALESCE(provider_file_id,'')=''
                LIMIT 1""",
             (workspace_id, conversation_id, sha256, msg_ordinal),
         ).fetchone()
-    if not existing and not (status == "recovered_bytes" and not pfid):
+    if not existing and not pfid and status != "recovered_bytes":
         existing = db.execute(
             """SELECT * FROM work_package_attachments
                WHERE workspace_id=? AND conversation_id=? AND message_ordinal=?
-                 AND LOWER(filename)=LOWER(?) AND direction=?
+                 AND LOWER(filename)=LOWER(?) AND direction=? AND COALESCE(provider_file_id,'')=''
                  AND COALESCE(version_label,'')=COALESCE(?,'')
                  AND NOT (status='reference_only_missing' AND expected_byte_size IS NULL)
                LIMIT 1""",
@@ -629,17 +644,17 @@ def thread_coverage_summary(attachments: list[dict[str, Any]]) -> dict[str, Any]
         label = "No files referenced"
         coverage_status = "no_files"
     elif complete:
-        label = f"{total} file{'s' if total != 1 else ''} · all {original_files_preserved} preserved"
+        label = f"{total} file reference{'s' if total != 1 else ''} · all {original_files_preserved} preserved"
         coverage_status = "complete"
     elif missing == 0 and failed == 0 and readable_text_only > 0:
-        parts = [f"{total} file{'s' if total != 1 else ''}"]
+        parts = [f"{total} file reference{'s' if total != 1 else ''}"]
         if original_files_preserved > 0:
             parts.append(f"{original_files_preserved} preserved")
         parts.append(f"{readable_text_only} text only (original file missing)")
         label = " · ".join(parts)
         coverage_status = "partial_text_only"
     elif original_files_preserved > 0 or readable_text_only > 0:
-        parts = [f"{total} file{'s' if total != 1 else ''}"]
+        parts = [f"{total} file reference{'s' if total != 1 else ''}"]
         if original_files_preserved > 0:
             parts.append(f"{original_files_preserved} preserved")
         if readable_text_only > 0:
@@ -649,12 +664,14 @@ def thread_coverage_summary(attachments: list[dict[str, Any]]) -> dict[str, Any]
         label = " · ".join(parts)
         coverage_status = "partial"
     else:
-        label = f"{total} file{'s' if total != 1 else ''} referenced · 0 preserved · {missing + failed} missing"
+        label = f"{total} file reference{'s' if total != 1 else ''} · 0 preserved · {missing + failed} missing"
         coverage_status = "missing"
 
     return {
         "total": total,
         "referenced": total,
+        "distinct_recovered_hashes": len({a["sha256"] for a in attachments
+                                          if a.get("status") == "recovered_bytes" and a.get("sha256")}),
         "recovered": original_files_preserved,
         "original_files_preserved": original_files_preserved,
         "recovered_bytes": recovered_bytes,
@@ -953,15 +970,23 @@ def _extract_chatgpt_attachments(
 
         # 3) metadata.citations / content_references referencing file://my_files/<file_id>
         raw_cites = []
-        for ckey in ("citations", "content_references"):
+        for ckey in ("citations", "content_references", "conversation_context_citation_metadata"):
             cval = meta.get(ckey)
             if isinstance(cval, list):
-                raw_cites.extend(cval)
-        for cite in raw_cites:
+                raw_cites.extend((ref, "metadata." + ckey) for ref in cval)
+                for ref in cval:
+                    if isinstance(ref, dict) and isinstance(ref.get("sources"), list):
+                        raw_cites.extend((source, "metadata." + ckey + ".sources") for source in ref["sources"])
+        for cite, origin_field in raw_cites:
             if not isinstance(cite, dict):
                 continue
             inner = cite.get("citation") if isinstance(cite.get("citation"), dict) else cite
             url = str(inner.get("url") or cite.get("url") or "").strip()
+            if not url and re.fullmatch(r"file[-_][a-zA-Z0-9_-]+", str(inner.get("id") or "")):
+                # Only explicit file references with an exported asset map entry.
+                key = inner["id"]
+                if key in asset_map or key + ".dat" in asset_map:
+                    url = "file://my_files/" + key
             if not url.startswith("file://my_files/"):
                 continue
             fid = url.split("file://my_files/", 1)[1].strip().split("/", 1)[0]
@@ -983,7 +1008,7 @@ def _extract_chatgpt_attachments(
                 "mime_type": mime,
                 "status": "reference_only_missing",
                 "source_origin": source_origin,
-                "metadata": {"chatgpt_role": role, "origin_field": "metadata.citations", "file_url": url},
+                "metadata": {"chatgpt_role": role, "origin_field": origin_field, "file_url": inner.get("url") or cite.get("url") or ""},
             })
 
         # Also catch sandbox links inside tool output `content.text`
@@ -2106,7 +2131,7 @@ def import_export_zip(
     unassigned_dats = sorted(dat_members - matched_members)
     file_cov_complete = (total_files_miss == 0 and total_files_text_only == 0 and not import_errors and not unassigned_dats)
     cov_status = "complete" if file_cov_complete else "partial"
-    summary_parts = [f"{total_convs} conversations", f"{total_files_ref} files referenced", f"{total_files_rec} preserved"]
+    summary_parts = [f"{total_convs} conversations", f"{total_files_ref} file references", f"{total_files_rec} preserved"]
     if total_files_text_only > 0:
         summary_parts.append(f"{total_files_text_only} readable text only")
     summary_parts.append(f"{total_files_miss} missing")
@@ -2309,7 +2334,7 @@ def import_export_directory(
 
     unassigned_dats = sorted(dat_members - matched_members)
     dir_complete = (total_files_miss == 0 and total_files_text_only == 0 and not import_errors and not unassigned_dats)
-    summary_parts = [f"{total_convs} conversations", f"{total_files_ref} files referenced", f"{total_files_rec} preserved"]
+    summary_parts = [f"{total_convs} conversations", f"{total_files_ref} file references", f"{total_files_rec} preserved"]
     if total_files_text_only > 0:
         summary_parts.append(f"{total_files_text_only} readable text only")
     summary_parts.append(f"{total_files_miss} missing")
