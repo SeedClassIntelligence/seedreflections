@@ -48,3 +48,27 @@ def test_integrity_guard(tmp_path,monkeypatch):
     (tmp_path/'tokenizer.json').write_bytes(b'wrong encoder')
     with pytest.raises(ValueError,match='checksum'):
         semantic_model.Encoder()
+
+
+def test_confirmation_and_rejection_survive_rescan(sample):
+    from scia_api.routers import knowledge as api
+    session=NS(workspace_id='w',user_id='owner')
+    def trace(**params):
+        return api.trace(api.RequestView(**params),session,sample)
+    def start():
+        jid=trace(query='Recover deleted files',semantic=True)['job']
+        api._jobs[jid]['future'].result(timeout=10)
+        return jid
+    job=start()
+    assert trace(job=job)['threads']==1
+    assert trace(job=job,mode='related')['suggested']==1
+    assert trace(job=job,change='link',cid='b',mid='m2')['threads']==2
+    job=start()
+    assert trace(job=job,mode='linked')['items'][0]['confirmed']
+    assert trace(job=job,change='separate',cid='b',mid='m2')['threads']==1
+    job=start()
+    assert trace(job=job,mode='related')['total']==0
+    assert trace(job=job,mode='separate')['total']==1
+    assert trace(job=job,mode='related',change='restore',cid='b',mid='m2')['total']==1
+    with pytest.raises(api.HTTPException):
+        trace(job=job,change='link',cid='d',mid='m4')

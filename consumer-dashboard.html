@@ -2644,6 +2644,23 @@ body {
 #knowledge .k-map button:hover,#knowledge .k-map button[aria-pressed=true]{border-color:var(--green)}
 #knowledge .k-map small {display:block;margin-bottom:5px}
 #knowledge .k-map i {display:block;height:3px;background:var(--green);margin-top:9px;border-radius:4px}
+#k-graph {position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,3fr);gap:5%;align-items:center;margin:12px 0}
+#k-graph svg{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke:var(--green);stroke-opacity:.55;stroke-width:1.6;pointer-events:none}
+#k-graph .kg-lane {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.4fr);gap:7%;align-items:center;margin:10px 0}
+#k-graph button{width:100%;border:1px solid var(--border);background:var(--bg-elevated);display:block;position:relative;text-align:left;padding:10px;border-radius:9px}
+#k-graph .kg-root button,#k-graph button[aria-pressed=true],#k-graph button:hover{border-color:var(--green)}
+#k-graph .kg-source {color:var(--green)}
+#k-graph .kg-leaves{display:grid;gap:7px;min-width:0}
+#k-graph small,#k-graph span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#k-graph .kg-suggestion{border-style:dashed}
+#k-focus:not(:empty){padding:12px;border:1px solid var(--border);border-radius:10px}
+@media(max-width:680px){
+ #k-graph{display:block}
+ #k-graph svg{display:none}
+ #k-graph .kg-lanes{padding-left:12px;border-left:2px solid var(--border)}
+ #k-graph .kg-lane{display:block}
+ #k-graph .kg-leaves{margin:7px 0 14px;padding-left:12px;border-left:2px solid var(--green)}
+}
 #knowledge [hidden]{display:none}
 </style>
 <details id="knowledge">
@@ -2652,13 +2669,15 @@ body {
   <form class="kr" id="k-form">
     <input type="text" id="k-query" aria-label="Topic and alternate names" placeholder="Project name | abbreviation | previous name" maxlength="610" required>
     <button class="btn btn-primary">Trace topic</button>
+    <button type="submit" class="btn btn-ghost" id="k-discover">Find related ideas</button>
     <button type="button" class="btn btn-ghost" id="k-browse">Browse connections</button>
   </form>
+  <small>Find related ideas compares meaning locally. The first scan can take several minutes. Describe the idea in a sentence for better suggestions.</small>
   <div id="k-groups"></div>
   <div role="status" id="k-status"></div>
   <div id="k-view" hidden>
     <div class="kr">
-      <select id="k-mode" aria-label="View matches"><option value="threads">Conversations</option><option value="timeline">Timeline</option><option value="marked">My labels</option><option value="separate">Kept separate</option></select>
+      <select id="k-mode" aria-label="View matches"><option value="threads">Conversations</option><option value="timeline">Timeline</option><option value="related" disabled>Suggestions</option><option value="linked" disabled>Confirmed</option><option value="marked">My labels</option><option value="separate">Kept separate</option></select>
       <select id="k-platform" aria-label="Source platform"></select>
       <select id="k-role" aria-label="Message role"></select>
       <label class="kr"><input id="k-hide" type="checkbox"> Hide identical repeats</label>
@@ -2667,6 +2686,11 @@ body {
     <small>Matches show shared wording or identical files. Dates come from messages. A match alone cannot establish authorship or intent. Labels and exclusions are personal.</small>
     <div class="k-map" id="k-sources" aria-label="Conversations by source"></div>
     <div class="k-map" id="k-highlights" aria-label="Dated evidence"></div>
+    <div class="kr"><button type="button" class="btn btn-ghost" id="k-toggle" aria-pressed="false">Show map</button><span id="k-counts"></span></div>
+    <section id="k-visual" hidden aria-label="Knowledge map">
+      <small>Topic → source → passage on this page. Choose a source to filter or select a passage to inspect it. Dashed connections are suggestions.</small>
+      <div id="k-graph"></div><div id="k-focus"></div>
+    </section>
     <div class="k-list" id="k-list"></div>
     <div class="kr" id="k-pages"></div>
   </div>
@@ -7022,12 +7046,20 @@ var traceLibrary = (function(){
     values.forEach(v=>el.add(new Option(v,v)));
     if(values.includes(prev))el.value=prev;
   }
-  async function start(query,caption){
+  let semantic=false, mapObserver=null;
+  get('toggle').onclick=()=>{
+    const show=get('visual').hidden;
+    get('visual').hidden=!show;list.hidden=show;
+    get('toggle').setAttribute('aria-pressed',String(show));
+    get('toggle').textContent=show?'Show list':'Show map';
+  };
+  async function start(query,caption,meaning=false){
+    semantic=meaning;
     hasStarted=true;
     get('query').value=query;
     selected=caption||query;
     offset=0; job=''; groups.replaceChildren(); view.hidden=true;
-    get('mode').value='threads'; get('role').value=''; get('platform').value=''; get('hide').checked=false;
+    get('mode').value=semantic?'related':'threads'; get('role').value=''; get('platform').value=''; get('hide').checked=false;
     await update();
   }
   async function update(change='', item={}){
@@ -7037,12 +7069,12 @@ var traceLibrary = (function(){
       let data;
       do {
         if(n!==seq)return;
-        data=await request({job,query:get('query').value,offset,change,cid:item.cid||'',mid:item.mid||'',
+        data=await request({job,semantic,query:get('query').value,offset,change,cid:item.cid||'',mid:item.mid||'',
           mode:get('mode').value,role:get('role').value,platform:get('platform').value,hide_repeats:get('hide').checked});
         if(n!==seq)return;
         if(data.running){
           job=data.job||job;
-          status.textContent='Checking stored messages · '+Number(data.scanned).toLocaleString()+' read';
+          status.textContent=(semantic?'Comparing meaning locally · ':'Checking stored messages · ')+Number(data.scanned).toLocaleString()+' read';
           await new Promise(resolve=>setTimeout(resolve,900));
         }
       }while(data.running);
@@ -7055,6 +7087,15 @@ var traceLibrary = (function(){
       get('save').hidden=data.topic.startsWith('sha256:');
       get('save').textContent=data.saved?'Unsave topic':'Save topic';
       get('save').onclick=()=>update(data.saved?'unsave':'saved');
+      const optionsList=get('mode').options;
+      for(const opt of optionsList){
+        if(opt.value==='related'||opt.value==='linked')opt.disabled=!data.semantic;
+      }
+      if(data.semantic){
+        get('counts').textContent=data.suggested+' suggestions · '+data.linked+' confirmed · '+data.index.reused+' cached messages'+(data.index.cache_full?' · Cache limit reached, remaining messages checked without caching':'');
+        if(get('mode').value==='related')status.textContent=selected+' · '+data.threads+' possible connections. Check the passage before confirming.';
+      }else get('counts').textContent='';
+      drawMap(data);
       const sources=get('sources'),highlights=get('highlights');
       sources.replaceChildren();highlights.replaceChildren();
       const max=Math.max(1,...Object.values(data.distribution));
@@ -7080,17 +7121,17 @@ var traceLibrary = (function(){
           get('mode').value==='threads'&&e.occurrences>1?e.occurrences+' matching messages':''].filter(Boolean).join(' · '));
         node(card,'h3',e.title||'Untitled conversation');
         node(card,'blockquote',e.snippet);
-        node(card,'small','Matched '+e.reason+' · '+e.files+' file references'+(e.shared.length?' · Shared files include '+e.shared.join(', '):''));
+        node(card,'small',(e.semantic?(e.confirmed?'Confirmed connection to ':'Similar wording or meaning to '):'Matched ')+e.reason+' · '+e.files+' file references'+(e.shared.length?' · Shared files include '+e.shared.join(', '):''));
         const actions=row(card);
         button(actions,e.mid?'Open original message':'Open conversation',()=>jump(e,card));
         const apart=get('mode').value==='separate';
-        if(!apart && e.mid){
+        if(!apart && e.mid && (!e.semantic||e.confirmed)){
           const sel=node(actions,'select','');sel.setAttribute('aria-label','Label this passage');
           sel.add(new Option('Add a label','clear'));
           ['continues','revises','contradicts','implements','quotes','decision','question'].forEach(t=>sel.add(new Option(t,t)));
           sel.value=e.label||'clear';sel.onchange=()=>update(sel.value,e);
         }
-        button(actions,apart?'Restore thread':'Keep thread separate',()=>update(apart?'restore':'separate',e));
+        feedback(actions,e);
       });
       list.scrollTop=y;
       if(!change && offset) status.scrollIntoView({block:'start'});
@@ -7100,9 +7141,76 @@ var traceLibrary = (function(){
       if(offset+20<data.total)button(pages,'Next',()=>{offset+=20;update();});
     }catch(e){if(n===seq){view.hidden=true;status.textContent=e.message;}}
   }
-  get('form').onsubmit=ev=>{ev.preventDefault();start(get('query').value);};
+  function drawMap(data){
+    const graph=get('graph'), detail=get('focus');
+    graph.replaceChildren();detail.replaceChildren();
+    if(!data.items.length)return;
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.setAttribute('aria-hidden','true');graph.append(svg);
+    const edges=[];
+    const root=node(graph,'div','');root.className='kg-root';
+    const focus=button(root,selected,()=>{get('platform').value='';offset=0;update();});
+    focus.title='Show all sources in this view';
+    const groups=new Map();
+    for(const e of data.items){
+      if(!groups.has(e.platform))groups.set(e.platform,[]);
+      groups.get(e.platform).push(e);
+    }
+    const lanes=node(graph,'div','');lanes.className='kg-lanes';
+    groups.forEach((entries,platform)=>{
+      const lane=row(lanes);lane.className='kg-lane';
+      const source=button(lane,platform+' · '+data.distribution[platform],()=>{
+        get('platform').value=get('platform').value===platform?'':platform;offset=0;update();
+      });
+      source.className+=' kg-source';edges.push([focus,source]);
+      const leaves=node(lane,'div','');leaves.className='kg-leaves';
+      entries.forEach(e=>{
+        const leaf=button(leaves,'',()=>{
+          graph.querySelectorAll('[aria-pressed]').forEach(el=>el.setAttribute('aria-pressed','false'));
+          leaf.setAttribute('aria-pressed','true');
+          detail.replaceChildren();
+          node(detail,'small',[e.platform,e.role,e.date.slice(0,10)||'Undated',e.reason].join(' · '));
+          node(detail,'h3',e.title||'Untitled');
+          node(detail,'blockquote',e.snippet);
+          if(e.shared.length)node(detail,'p','Files shared with other matches · '+e.shared.join(', '));
+          const actions=row(detail);
+          button(actions,e.mid?'Open original message':'Open conversation',()=>jump(e,leaf));
+          feedback(actions,e);
+          detail.scrollIntoView({block:'nearest'});
+        });
+        const label=e.semantic?(e.confirmed?'Confirmed':'Suggested'):e.role==='file'?'Identical file':'Exact wording';
+        node(leaf,'small',[label,e.label==='clear'?'':e.label,e.date.slice(0,10)].filter(Boolean).join(' · '));
+        node(leaf,'span',e.title||'Untitled');
+        leaf.classList.toggle('kg-suggestion',!!e.semantic&&!e.confirmed);
+        edges.push([source,leaf,!!e.semantic&&!e.confirmed]);
+      });
+    });
+    function connect(){
+      if(!graph.clientWidth||!graph.contains(svg))return;
+      svg.replaceChildren();
+      const box=graph.getBoundingClientRect();
+      edges.forEach(([a,b,dashed])=>{
+        const p=a.getBoundingClientRect(),q=b.getBoundingClientRect();
+        const x=p.right-box.left,y=p.top+p.height/2-box.top,u=q.left-box.left,v=q.top+q.height/2-box.top;
+        const curve=document.createElementNS(svg.namespaceURI,'path');
+        curve.setAttribute('d','M'+x+' '+y+' C'+(x+u)/2+' '+y+' '+(x+u)/2+' '+v+' '+u+' '+v);
+        if(dashed)curve.setAttribute('stroke-dasharray','4 4');
+        svg.append(curve);
+      });
+    }
+    if(mapObserver)mapObserver.disconnect();
+    mapObserver=new ResizeObserver(connect);
+    mapObserver.observe(graph);requestAnimationFrame(connect);
+  }
+  function feedback(actions,e){
+    const apart=get('mode').value==='separate';
+    if(e.semantic&&!apart) button(actions,e.confirmed?'Undo confirmation':'Confirm connection',
+      ()=>update(e.confirmed?'unlink':'link',e));
+    button(actions,apart?'Restore thread':'Keep thread separate',()=>update(apart?'restore':'separate',e));
+  }
+  get('form').onsubmit=ev=>{ev.preventDefault();start(get('query').value,null,ev.submitter===get('discover'));};
   get('browse').onclick=()=>browse();
-  ['mode','role','platform','hide'].forEach(id=>get(id).onchange=()=>{offset=0;update();});
+  ['mode','role','platform','hide'].forEach(id=>get(id).onchange=()=>{if(id==='mode'){get('role').value='';get('platform').value='';}offset=0;update();});
   panel.ontoggle=()=>{if(panel.open&&!hasStarted)browse();};
   return start;
 })();

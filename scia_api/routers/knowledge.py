@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock, Timer
+from hashlib import sha256
 from time import monotonic
 from uuid import uuid4
 
@@ -48,6 +49,7 @@ class RequestView(BaseModel):
     role: str = Field('', max_length=120)
     mode: str = 'threads'
     hide_repeats: bool = False
+    semantic: bool = False
     change: str = ''
     cid: str = Field('', max_length=512)
     mid: str = Field('', max_length=512)
@@ -82,7 +84,7 @@ def expire(jid):
         timer.start()
 
 
-def submit(runtime, key, allowed, topic):
+def submit(runtime, key, allowed, topic, semantic=False):
     with _lock:
         for jid, job in list(_jobs.items()):
             if job['future'].done() and monotonic()-job['last'] > 900:
@@ -91,7 +93,7 @@ def submit(runtime, key, allowed, topic):
             if job['key'] == key:
                 if job['future'].done():
                     del _jobs[jid]
-                elif topic == job['topic'] and allowed == job['allowed']:
+                elif topic == job['topic'] and allowed == job['allowed'] and semantic == job['semantic']:
                     return jid
                 else:
                     raise HTTPException(409, "Another trace is running. Wait for it to finish.")
@@ -102,9 +104,9 @@ def submit(runtime, key, allowed, topic):
         if len(_jobs) >= 6:
             raise HTTPException(429, "Library is busy. Try again in a few minutes.")
         jid = uuid4().hex
-        job = dict(key=key, topic=topic, last=monotonic(), allowed=allowed, scanned=0)
+        job = dict(key=key, semantic=semantic, topic=topic, last=monotonic(), allowed=allowed, scanned=0)
         job['future'] = _pool.submit(knowledge.scan, runtime, key[1], topic, allowed,
-                                     lambda n: job.update(scanned=n))
+                                     lambda n: job.update(scanned=n), semantic)
         _jobs[jid] = job
     expire(jid)
     return jid
@@ -118,7 +120,7 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
             topic = ' | '.join(knowledge.terms_for(body.query))
         except ValueError as exc:
             raise HTTPException(422,str(exc)) from None
-        return dict(job=submit(runtime,key,allowed,topic), running=True, scanned=0)
+        return dict(job=submit(runtime,key,allowed,topic,body.semantic), running=True, scanned=0)
     with _lock:
         job = _jobs.get(body.job)
         if not job or job['key'] != key or job['allowed'] != allowed or monotonic()-job['last'] > 900:
@@ -131,15 +133,26 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
     except Exception as exc:
         if isinstance(exc, ValueError) and str(exc).startswith('Over 20,000'):
             raise HTTPException(422,str(exc)) from None
+        if isinstance(exc,(ImportError,FileNotFoundError)) and job['semantic']:
+            raise HTTPException(503,"Local semantic encoder missing. Use Trace topic for exact matches.") from None
         raise HTTPException(503,"Trace failed. No partial results shown. Retry the search.") from None
     topic = job['topic']
+    candidates = data.get('candidates', [])
+    def identity(e):
+        return 'linked:' + sha256((e['mid']+'\0'+e['snippet']).encode()).hexdigest()
+
     change = None
     if body.change:
         if body.change in ('saved','unsave'):
             change = ('','',body.change)
+        elif body.change in ('link','unlink'):
+            candidate = next((e for e in candidates if e['cid']==body.cid and e['mid']==body.mid),None)
+            if not candidate:
+                raise HTTPException(422,'Select a suggested passage')
+            change = (body.cid,'',identity(candidate) if body.change=='link' else 'restore')
         elif body.change in ('separate','restore','continues','revises','contradicts','implements',
                              'quotes','decision','question','clear') and any(
-                e['cid']==body.cid and e['mid']==body.mid for e in data['events']):
+                e['cid']==body.cid and e['mid']==body.mid for e in data['events'] + candidates):
             change = (body.cid,'' if body.change in ('separate','restore') else body.mid,body.change)
         else:
             raise HTTPException(422,"Unknown link or action")
@@ -149,7 +162,20 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
     highlights = {}
     visible = defaultdict(set)
     hidden = {cid for (cid,mid),label in tags.items() if label=='separate'}
-    for e in data['events']:
+    inferred = [dict(e,confirmed=tags.get((e['cid'],''))==identity(e)) for e in candidates]
+    suggestions = [e for e in inferred if not e['confirmed'] and e['cid'] not in hidden]
+    linked = [e for e in inferred if e['confirmed']]
+    if body.mode == 'related':
+        pool = suggestions
+    elif body.mode == 'linked':
+        pool = linked
+    elif body.mode == 'separate':
+        pool = data['events'] + inferred
+    else:
+        pool = data['events'] + linked
+        if linked:
+            pool.sort(key=lambda e:(e['date'] or '9999Z',e['cid'],e['ordinal']))
+    for e in pool:
         cid = e['cid']
         platforms.setdefault(e['platform'],set()).add(cid)
         roles.add(e['role'])
@@ -165,7 +191,7 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
         visible[e['platform']].add(cid)
         if body.platform and e['platform'] != body.platform:
             continue
-        if e['date']:
+        if e['date'] and body.mode != 'related':
             if e['role'] in ('user','human'):
                 highlights.setdefault('Earliest dated user match', e)
             highlights['Latest dated match'] = e
@@ -178,7 +204,8 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
         if counts[cid]>1 and body.mode in ('threads','separate'):
             continue
         rows.append((e,label))
-    return dict(running=False, highlights=highlights, distribution={k:len(v) for k,v in visible.items()}, topic=topic, scanned=data['scanned'], matches=sum(counts.values()),
+    return dict(running=False, semantic='index' in data, index=data.get('index',{}),
+                suggested=len(suggestions), linked=len(linked), highlights=highlights, distribution={k:len(v) for k,v in visible.items()}, topic=topic, scanned=data['scanned'], matches=sum(counts.values()),
                 threads=len(counts), undated=undated, repeats=repeats, total=len(rows), saved=tags.get(('',''))=='saved',
                 platforms={p:len(ids) for p,ids in platforms.items()}, roles=sorted(roles),
                 items=[dict(e,label=label,occurrences=counts[e['cid']]) for e,label in rows[body.offset:body.offset+20]])
