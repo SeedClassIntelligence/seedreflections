@@ -207,6 +207,7 @@ def get_conversation_messages_page(
     conversation_id: str,
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=60, ge=1, le=250),
+    branch: str | None = Query(default=None, max_length=256),
     around_message_id: str | None = Query(default=None, max_length=160),
     session: SessionContext = Depends(require_authenticated),
     runtime: AppRuntime = Depends(get_runtime),
@@ -218,6 +219,7 @@ def get_conversation_messages_page(
         offset=offset,
         limit=limit,
         around_message_id=around_message_id,
+        branch=branch,
     )
     if not found:
         raise HTTPException(status_code=404, detail="Conversation not found")
@@ -757,6 +759,7 @@ def list_conversation_attachments(
 
 
 class CompileMessagesBody(BaseModel):
+    path_positions: bool = False
     title: str = Field(default="", max_length=240)
     ordinal_start: int | None = Field(default=None, ge=0)
     ordinal_end: int | None = Field(default=None, ge=0)
@@ -785,6 +788,7 @@ def compile_conversation_artifact(
             title=body.title,
             ordinals=body.ordinals,
             ordinal_start=body.ordinal_start,
+            path_positions=body.path_positions,
             ordinal_end=body.ordinal_end,
             role_filter=body.role,
             heading_filter=body.heading_filter,

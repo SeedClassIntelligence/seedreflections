@@ -44,6 +44,6 @@ def test_probe_reports_unmet_targets_without_hiding_regressions():
     report = baseline.run()
     assert baseline.tenant.DB_PATH == previous
     assert len(report["checks"]) == 9
-    assert set(report["failures"]) <= {"fork_default_path", "upload_default_path"}
+    assert report["failures"] == []
     for check in report["checks"].values():
         assert check["passed"] == (check["expected"] == check["actual"])

@@ -7161,7 +7161,13 @@ function triggerAttachFilesToThread(conversationId, targetAttachmentId) {
   input.click();
 }
 
-async function openArchiveConversation(conversationId, focusMessageId, msgOffset) {
+var archiveReadSequence = 0;
+async function openArchiveConversation(conversationId, focusMessageId, msgOffset, selectedBranch) {
+  var readSequence = ++archiveReadSequence;
+  if (msgOffset != null && !focusMessageId && selectedBranch === undefined &&
+      activeWorkingThreadId === conversationId && activeWorkingThreadDetail) {
+    selectedBranch = activeWorkingThreadDetail.branch?.selected;
+  }
   activeWorkingThreadId = conversationId;
   renderArchiveMap();
   var panel = document.getElementById('archive-map-detail');
@@ -7171,9 +7177,11 @@ async function openArchiveConversation(conversationId, focusMessageId, msgOffset
     var reqOff = Math.max(0, Number(msgOffset || 0));
     var qs = '?limit=' + pageLimit + '&offset=' + reqOff
       + (focusMessageId ? ('&around_message_id=' + encodeURIComponent(focusMessageId)) : '');
+    if (selectedBranch) qs += '&branch=' + encodeURIComponent(selectedBranch);
     var response = await productFetch('/archive/conversations/' + encodeURIComponent(conversationId) + '/messages' + qs);
     var detail = await response.json();
     if (!response.ok) throw new Error(detail.error || 'Conversation unavailable');
+    if (readSequence !== archiveReadSequence) return;
     activeWorkingThreadDetail = detail;
     var conv = detail.conversation;
     var messages = detail.messages || [];
@@ -7185,7 +7193,15 @@ async function openArchiveConversation(conversationId, focusMessageId, msgOffset
       ? ('Showing messages ' + (actualOff + 1).toLocaleString() + '–' + (actualOff + messages.length).toLocaleString() + ' of ' + totalMsgs.toLocaleString())
       : (totalMsgs.toLocaleString() + ' source messages');
     var html = '<div class="archive-detail-head"><div class="archive-platform">' + escHtml(conv.platform || 'conversation') + '</div><h2 style="font-size:18px;line-height:1.3;margin:8px 0 5px">' + escHtml(conv.title) + '</h2><div style="font-size:12px;color:var(--text-muted)">' + escHtml(rangeLabel) + ' · provenance preserved</div></div>';
+    var tree = detail.branch;
+    if (tree && (tree.warning || tree.options.length > 1)) {
+      html += '<div style="padding:10px 16px" id="archive-branch-controls">';
+      if (tree.warning) html += '<p>' + escHtml(tree.warning) + '</p>';
+      if (tree.options.length > 1) html += '<label>Conversation path <select id="archive-branch-choice"></select></label>';
+      html += '</div>';
+    }
     html += _renderWorkPackageBar(conversationId, threadAttachments, threadCoverage);
+    var viewingAlternate = tree && tree.selected && tree.selected !== tree.active;
     if (detail.has_prev || detail.has_next || totalMsgs > 20) {
       html += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 16px;border-bottom:1px solid var(--border);background:var(--bg-elevated)">'
         + '<button type="button" class="btn btn-ghost btn-sm" ' + (detail.has_prev ? ('onclick="openArchiveConversation(\'' + escHtml(conversationId) + '\', null, ' + Math.max(0, actualOff - pageLimit) + ')"') : 'disabled') + '>← Earlier messages</button>'
@@ -7198,7 +7214,7 @@ async function openArchiveConversation(conversationId, focusMessageId, msgOffset
         + '<button type="button" class="btn btn-ghost btn-sm" ' + (detail.has_next ? ('onclick="openArchiveConversation(\'' + escHtml(conversationId) + '\', null, ' + (actualOff + messages.length) + ')"') : 'disabled') + '>Next messages →</button>'
         + '</div>';
     }
-    html += '<details style="padding:8px 16px;border-bottom:1px solid var(--border);background:var(--bg-card)">'
+    if (!viewingAlternate) html += '<details style="padding:8px 16px;border-bottom:1px solid var(--border);background:var(--bg-card)">'
       + '<summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--green)">✦ Compile verbatim message range → Artifact or .md (zero AI cost)</summary>'
       + '<form style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px" onsubmit="event.preventDefault();compileArchiveRange(\'' + escHtml(conversationId) + '\', this, false);">'
       + '<label style="font-size:11.5px;color:var(--text-muted)">From #</label>'
@@ -7217,8 +7233,8 @@ async function openArchiveConversation(conversationId, focusMessageId, msgOffset
       + '<div class="compile-range-status" style="font-size:11.5px;color:var(--text-muted);margin-top:6px"></div>'
       + '</details>';
     html += '<div class="archive-detail-body">';
-    messages.forEach(function(message) {
-      var ordTag = message.ordinal != null ? (' · #' + (Number(message.ordinal) + 1)) : '';
+    messages.forEach(function(message, index) {
+      var ordTag = ' · #' + (actualOff + index + 1);
       var chipsHtml = '';
       if (Array.isArray(message.attachments) && message.attachments.length) {
         chipsHtml = '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">';
@@ -7237,7 +7253,7 @@ async function openArchiveConversation(conversationId, focusMessageId, msgOffset
         });
         chipsHtml += '</div>';
       }
-      html += '<div class="archive-message" data-message-id="' + escHtml(message.id || '') + '"><div class="archive-message-role">' + escHtml(message.role || 'unknown') + ordTag + '</div><div class="archive-message-text">' + escHtml(message.content || '') + '</div>' + chipsHtml + '</div>';
+      html += '<div class="archive-message" data-message-id="' + escHtml(message.id || '') + '"><div class="archive-message-role">' + escHtml(message.role || 'unknown') + ordTag + '</div><div class="archive-message-text">' + escHtml(message.content || (chipsHtml ? 'File shared' : 'No text in this message')) + '</div>' + chipsHtml + '</div>';
     });
     html += '</div><div class="archive-detail-actions">';
     html += '<button class="btn btn-primary" onclick="activateArchiveWork(\'continue\')">▶ Continue</button>';
@@ -7248,7 +7264,21 @@ async function openArchiveConversation(conversationId, focusMessageId, msgOffset
     html += '<button class="btn btn-ghost" onclick="analyzeArchiveConversation(\'' + escHtml(conversationId) + '\')" title="Fast deterministic keyword/phrase scan (free)">Quick phrase scan</button>';
     html += '<button class="btn btn-ghost" onclick="downloadReadableConversation(\'' + escHtml(conversationId) + '\', \'html\')" title="Download a clean offline HTML page you can read or Print to PDF">Download HTML / PDF</button>';
     html += '<button class="btn btn-ghost" onclick="downloadReadableConversation(\'' + escHtml(conversationId) + '\', \'md\')" title="Download plain-text Markdown">Download Markdown</button></div>';
-    if (panel) panel.innerHTML = html;
+    if (panel) {
+      panel.innerHTML = html;
+      var select = panel.querySelector('#archive-branch-choice');
+      if (select) {
+        if (!tree.active) select.add(new Option('All recorded messages', ''));
+        tree.options.forEach(function(key, i) {
+          select.add(new Option(key === tree.active ? 'Original active path' : 'Alternate path ' + (i+1), key));
+        });
+        select.value = tree.selected || '';
+        select.onchange = function() { openArchiveConversation(conversationId, null, 0, select.value); };
+      }
+      if (viewingAlternate) {
+        panel.querySelector('.archive-detail-actions').textContent = 'Viewing an alternate path. Return to the default view to continue or export.';
+      }
+    }
     if (focusMessageId && panel) {
       var hit = Array.prototype.find.call(panel.querySelectorAll('.archive-message'), function(el){ return el.getAttribute('data-message-id') === String(focusMessageId); });
       if (hit) { hit.classList.add('archive-message-source'); hit.insertAdjacentHTML('afterbegin', '<div class="archive-source-flag">Where the idea came from</div>'); hit.scrollIntoView({block: 'center'}); }
@@ -7273,6 +7303,7 @@ async function compileArchiveRange(conversationId, formEl, downloadOnly) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         title: titleVal,
+        path_positions: true,
         ordinal_start: fromNum - 1,
         ordinal_end: toNum - 1,
         role: roleVal,

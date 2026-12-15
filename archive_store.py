@@ -19,6 +19,7 @@ import re
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+import thread_paths
 
 
 ROOT = Path(__file__).resolve().parent
@@ -45,6 +46,7 @@ def _connect():
 
 def initialize():
     with _connect() as db:
+        thread_paths.initialize(db)
         db.executescript("""
         CREATE TABLE IF NOT EXISTS imports(
           id TEXT PRIMARY KEY, filename TEXT NOT NULL, platform TEXT NOT NULL,
@@ -274,13 +276,19 @@ def _messages(raw, source_id):
             if not isinstance(message, dict):
                 continue
             content = _text(message.get("content")).strip()
-            if not content:
+            meta = message.get("metadata")
+            files = meta.get("attachments") if isinstance(meta, dict) else None
+            body = message.get("content")
+            parts = body.get("parts") if isinstance(body, dict) else None
+            media = isinstance(parts, list) and any(isinstance(part, dict) and part.get("asset_pointer") for part in parts)
+            if not content and not files and not media:
                 continue
             created = message.get("create_time")
             staged.append((created if isinstance(created, (int, float)) else 0, str(node_id), node, message, content))
         staged.sort(key=lambda item: (item[0], item[1]))
         for ordinal, (_, node_id, node, message, content) in enumerate(staged):
             result.append({
+                "node_id": node_id,
                 "source_id": str(message.get("id") or node_id),
                 "parent_source_id": node.get("parent"),
                 "ordinal": ordinal,
@@ -395,7 +403,9 @@ def import_json(content, filename="export.json", skip_work_package_index=False):
                 ))
                 db.execute("INSERT INTO archive_search VALUES(?,?,?)", (conversation_id, title, message["content"]))
             message_total += len(messages)
-            pending_wp.append((conversation_id, raw, messages))
+            thread_paths.record(db, "local", conversation_id, raw, messages)
+            if not skip_work_package_index:
+                pending_wp.append((conversation_id, raw, messages))
             normalized.append({"id": conversation_id, "source_id": source_id, "title": title,
                                "snippet": snippet, "created_at": created_at or "—", "depth": len(messages),
                                "platform": platform, "import_id": import_id, "change": change})
@@ -509,7 +519,11 @@ def import_json_path(path, filename="export.json", skip_work_package_index=False
             for message in messages:
                 message_id=uuid.uuid4().hex; db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?)",(message_id,conversation_id,message["source_id"],message["parent_source_id"],message["ordinal"],message["role"],message["content"],message["created_at"]))
                 db.execute("INSERT INTO archive_search VALUES(?,?,?)",(conversation_id,title,message["content"]))
-            message_total+=len(messages); pending_wp.append((conversation_id, raw, messages)); normalized.append({"id":conversation_id,"source_id":source_id,"title":title,"snippet":snippet,"created_at":created_at or "—","depth":len(messages),"platform":item_platform,"import_id":import_id,"change":change})
+            thread_paths.record(db, "local", conversation_id, raw, messages)
+            message_total += len(messages)
+            if not skip_work_package_index:
+                pending_wp.append((conversation_id, raw, messages))
+            normalized.append({"id":conversation_id,"source_id":source_id,"title":title,"snippet":snippet,"created_at":created_at or "—","depth":len(messages),"platform":item_platform,"import_id":import_id,"change":change})
         db.execute("UPDATE imports SET conversation_count=?,message_count=? WHERE id=?",(len(normalized),message_total,import_id))
     if pending_wp and not skip_work_package_index:
         try:
@@ -692,13 +706,16 @@ def count_conversations(query="", platform=""):
         return db.execute(f"SELECT COUNT(*) FROM conversations c WHERE {where}", params).fetchone()[0]
 
 
-def get_conversation_messages_page(conversation_id, offset=0, limit=60, around_message_id=None):
+def get_conversation_messages_page(conversation_id, offset=0, limit=60, around_message_id=None, branch=None):
     initialize()
     lim = max(1, min(int(limit or 60), 250))
     with _connect() as db:
         conversation = db.execute("SELECT * FROM conversations WHERE id=?", (conversation_id,)).fetchone()
         if not conversation:
             return None
+        projected = thread_paths.page(db, "local", conversation_id, conversation, offset, lim, around_message_id, branch, hosted=False)
+        if projected is not None:
+            return projected
         total = int(db.execute("SELECT COUNT(*) FROM messages WHERE conversation_id=?", (conversation_id,)).fetchone()[0])
         off = max(0, int(offset or 0))
         if around_message_id:
@@ -728,7 +745,7 @@ def get_conversation(conversation_id):
         if not conversation:
             return None
         messages = db.execute("SELECT id,source_id,role,content,created_at,ordinal FROM messages WHERE conversation_id=? ORDER BY ordinal", (conversation_id,)).fetchall()
-    return {"conversation": dict(conversation), "messages": [dict(row) for row in messages]}
+        return thread_paths.full(db, "local", conversation_id, conversation, messages)
 
 
 def raw_conversations(conversation_ids):

@@ -109,6 +109,7 @@ def _normalize_legacy_conversation(raw: dict[str, Any]) -> dict[str, Any]:
         if isinstance(msg, dict):
             messages.append(
                 {
+                    "source_id": msg.get("source_id"),
                     "ordinal": msg.get("ordinal", msg.get("position", idx)),
                     "role": msg.get("role", "user"),
                     "content": msg.get("content", msg.get("text", "")),
@@ -601,6 +602,7 @@ def compile_conversation_messages_verbatim(
     role_filter: str = "assistant",
     heading_filter: str = "",
     include_role_headers: bool | None = None,
+    path_positions: bool = False,
     max_messages: int = 200,
 ) -> dict[str, Any]:
     """Deterministically compile stored conversation messages bit-for-bit verbatim into Markdown.
@@ -641,9 +643,10 @@ def compile_conversation_messages_verbatim(
             if ord_val not in explicit_set:
                 continue
         else:
-            if start_ord is not None and ord_val < start_ord:
+            position = idx if path_positions else ord_val
+            if start_ord is not None and position < start_ord:
                 continue
-            if end_ord is not None and ord_val > end_ord:
+            if end_ord is not None and position > end_ord:
                 continue
         m_role = str(m.get("role") or "user").strip().lower()
         is_assist = m_role in {"assistant", "model", "chatgpt", "claude", "gemini"}
@@ -811,7 +814,7 @@ def _attach_work_package_to_response(workspace_id: str, conversation_id: str, pa
         by_src: dict[str, list[dict[str, Any]]] = {}
         for a in atts:
             ord_val = int(a.get("message_ordinal") if a.get("message_ordinal") is not None else -1)
-            if ord_val >= 0:
+            if ord_val >= 0 and not a.get("message_source_id"):
                 by_ord.setdefault(ord_val, []).append(a)
             msrc = str(a.get("message_source_id") or "").strip()
             if msrc:
@@ -868,6 +871,7 @@ def get_conversation_messages_page(
     offset: int = 0,
     limit: int = 60,
     around_message_id: str | None = None,
+    branch: str | None = None,
 ) -> dict[str, Any] | None:
     """Fetch a bounded page of messages for long-thread inspection and direct cited-message jumps."""
     page = runtime.repo.get_conversation_messages_page(
@@ -888,11 +892,11 @@ def get_conversation_messages_page(
     try:
         raw = (
             archive_store.get_conversation_messages_page(
-                conversation_id, offset=offset, limit=limit, around_message_id=around_message_id
+                conversation_id, offset=offset, limit=limit, around_message_id=around_message_id, branch=branch
             )
             if workspace_id == "local"
             else tenant_archive_store.get_conversation_messages_page(
-                workspace_id, conversation_id, offset=offset, limit=limit, around_message_id=around_message_id
+                workspace_id, conversation_id, offset=offset, limit=limit, around_message_id=around_message_id, branch=branch
             )
         )
     except Exception:

@@ -33,6 +33,10 @@ class AiArchitecturalMapAndReviewUiTests(unittest.TestCase):
         self._orig_archive_db = archive_store.DB_PATH
         self._orig_tenant_db = tenant_archive_store.DB_PATH
         db_file = self.tmp / "archive.db"
+        import secret_store
+        secrets = patch.object(secret_store, "DB_PATH", db_file)
+        secrets.start()
+        self.addCleanup(secrets.stop)
         archive_store.DB_PATH = db_file
         tenant_archive_store.DB_PATH = db_file
         archive_store.initialize()

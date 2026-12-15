@@ -836,15 +836,13 @@ def _extract_chatgpt_attachments(
     nodes_sorted.sort(key=lambda item: (item[0], item[1]))
 
     records: list[dict[str, Any]] = []
-    last_known_ordinal = 0
 
     for _, node_id, msg in nodes_sorted:
         msg_id = str(msg.get("id") or node_id)
         if msg_id in ordinal_by_src:
             msg_ordinal = ordinal_by_src[msg_id]
-            last_known_ordinal = msg_ordinal
         else:
-            msg_ordinal = last_known_ordinal
+            msg_ordinal = -1
 
         role = str((msg.get("author") or {}).get("role") or "unknown").lower()
         default_dir = "generated" if role in {"assistant", "tool"} else "uploaded"
@@ -1804,23 +1802,24 @@ def match_missing_files_in_directories(
 
 def _build_chatgpt_asset_lookup(names: list[str]) -> dict[str, str]:
     """Map provider file IDs (`file-XYZ`, `file_0000...`) to member path / relative path."""
-    lookup: dict[str, str] = {}
+    lookup = {}
+    ambiguous = set()
     for member in names:
         base = Path(member).name
-        if not base or base.startswith("."):
+        if not base.startswith(("file-", "file_")):
             continue
         stem = Path(base).stem
-        # Exact file-<id>.dat or file_<hex>.dat
-        if base.startswith(("file-", "file_")):
-            lookup[stem] = member
-            lookup[base] = member
-            # Some older ChatGPT exports use file-<id>-<original_name>
-            m = re.match(r"^(file[-_][A-Za-z0-9]+)(?:[-_].+)?$", stem)
-            if m:
-                lookup.setdefault(m.group(1), member)
-        # Also allow sandbox basename lookup inside non-root export dirs
-        lookup.setdefault(f"basename:{base.lower()}", member)
-    return lookup
+        keys = {stem, base}
+        match = re.fullmatch(r"(file[-_][A-Za-z0-9]+)(?:[-_].+)?", stem)
+        if match:
+            keys.add(match.group(1))
+        for key in keys:
+            if key in lookup:
+                ambiguous.add(key)
+            lookup[key] = member
+    # Keep ambiguous keys blocked, including their .dat fallback.
+    return {key: value for key, value in lookup.items()
+            if key not in ambiguous and Path(key).stem not in ambiguous}
 
 
 def _is_chatgpt_conv_shard(member_name: str) -> bool:
@@ -1954,11 +1953,6 @@ def import_export_zip(
                 cand = member_lookup[pfid]
             elif pfid and f"{pfid}.dat" in member_lookup:
                 cand = member_lookup[f"{pfid}.dat"]
-            elif pfid.startswith("sandbox:"):
-                bname = Path(pfid.split(":", 1)[1]).name.lower()
-                cand = member_lookup.get(f"basename:{bname}")
-            elif fname:
-                cand = member_lookup.get(f"basename:{Path(fname).name.lower()}")
             if not cand:
                 return None
             try:
@@ -2080,7 +2074,7 @@ def import_export_zip(
             pass
 
     unassigned_dats = sorted(dat_members - matched_members)
-    file_cov_complete = (total_files_miss == 0 and total_files_text_only == 0 and not import_errors)
+    file_cov_complete = (total_files_miss == 0 and total_files_text_only == 0 and not import_errors and not unassigned_dats)
     cov_status = "complete" if file_cov_complete else "partial"
     summary_parts = [f"{total_convs} conversations", f"{total_files_ref} files referenced", f"{total_files_rec} preserved"]
     if total_files_text_only > 0:
@@ -2192,11 +2186,6 @@ def import_export_directory(
             cand = member_lookup[pfid]
         elif pfid and f"{pfid}.dat" in member_lookup:
             cand = member_lookup[f"{pfid}.dat"]
-        elif pfid.startswith("sandbox:"):
-            bname = Path(pfid.split(":", 1)[1]).name.lower()
-            cand = member_lookup.get(f"basename:{bname}")
-        elif fname:
-            cand = member_lookup.get(f"basename:{Path(fname).name.lower()}")
         if not cand:
             return None
         fp = root / cand
@@ -2289,7 +2278,7 @@ def import_export_directory(
             import_errors.append({"member": proj_path.name, "error": projects_error})
 
     unassigned_dats = sorted(dat_members - matched_members)
-    dir_complete = (total_files_miss == 0 and total_files_text_only == 0 and not import_errors)
+    dir_complete = (total_files_miss == 0 and total_files_text_only == 0 and not import_errors and not unassigned_dats)
     summary_parts = [f"{total_convs} conversations", f"{total_files_ref} files referenced", f"{total_files_rec} preserved"]
     if total_files_text_only > 0:
         summary_parts.append(f"{total_files_text_only} readable text only")

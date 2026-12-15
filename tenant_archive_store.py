@@ -2,6 +2,7 @@
 import base64, hashlib, hmac, itertools, json, mimetypes, re, shutil, sqlite3, tempfile, uuid, zipfile
 from contextlib import contextmanager
 from pathlib import Path
+import thread_paths
 
 from archive_store import DB_PATH, _messages, _now, _platform, _source_id, _timestamp, iter_json_array
 from scia_store.title_clean import clean_conversation_title
@@ -22,6 +23,7 @@ def _connect():
 def initialize():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with _connect() as db:
+        thread_paths.initialize(db)
         db.executescript("""
         CREATE TABLE IF NOT EXISTS tenant_imports(
           id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, filename TEXT NOT NULL,
@@ -179,7 +181,9 @@ def import_json(workspace_id, content, filename="export.json", skip_work_package
                             message["ordinal"], message["role"], message["content"], message["created_at"]))
             _cleanup_superseded_clipper_stub(db, workspace_id, item_platform, source_id, len(messages))
             message_total += len(messages)
-            pending_wp.append((conversation_id, raw, messages))
+            thread_paths.record(db, workspace_id, conversation_id, raw, messages)
+            if not skip_work_package_index:
+                pending_wp.append((conversation_id, raw, messages))
             normalized.append({"id": conversation_id, "source_id": source_id, "title": title, "snippet": snippet,
                                "depth": len(messages), "platform": item_platform, "import_id": import_id})
         db.execute("UPDATE tenant_imports SET conversation_count=?,message_count=? WHERE id=? AND workspace_id=?",
@@ -326,13 +330,16 @@ def count_conversations(workspace_id, query="", platform=""):
         return db.execute(f"SELECT COUNT(*) FROM tenant_conversations WHERE workspace_id=?{plat_clause_plain}", tuple(args)).fetchone()[0]
 
 
-def get_conversation_messages_page(workspace_id, conversation_id, offset=0, limit=60, around_message_id=None):
+def get_conversation_messages_page(workspace_id, conversation_id, offset=0, limit=60, around_message_id=None, branch=None):
     initialize()
     lim = max(1, min(int(limit or 60), 250))
     with _connect() as db:
         row = db.execute(f"SELECT {_TENANT_CONV_META_COLS} FROM tenant_conversations WHERE id=? AND workspace_id=?", (conversation_id, workspace_id)).fetchone()
         if not row:
             return None
+        projected = thread_paths.page(db, workspace_id, conversation_id, row, offset, lim, around_message_id, branch, hosted=True)
+        if projected is not None:
+            return projected
         total = int(db.execute("SELECT COUNT(*) FROM tenant_messages WHERE conversation_id=? AND workspace_id=?", (conversation_id, workspace_id)).fetchone()[0])
         off = max(0, int(offset or 0))
         if around_message_id:
@@ -362,7 +369,7 @@ def get_conversation(workspace_id, conversation_id):
         if not row:
             return None
         messages = db.execute("SELECT * FROM tenant_messages WHERE conversation_id=? AND workspace_id=? ORDER BY ordinal", (conversation_id, workspace_id)).fetchall()
-    return {"conversation": dict(row), "messages": [dict(item) for item in messages]}
+        return thread_paths.full(db, workspace_id, conversation_id, row, messages)
 
 
 def analyze(workspace_id, conversation_id):
@@ -1060,7 +1067,11 @@ def import_json_path(workspace_id, path, filename="export.json", skip_work_packa
             for message in messages:
                 db.execute("INSERT INTO tenant_messages VALUES(?,?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,workspace_id,conversation_id,message["source_id"],message["parent_source_id"],message["ordinal"],message["role"],message["content"],message["created_at"]))
             _cleanup_superseded_clipper_stub(db,workspace_id,item_platform,source_id,len(messages))
-            message_total+=len(messages); pending_wp.append((conversation_id, raw, messages)); normalized.append({"id":conversation_id,"source_id":source_id,"title":title,"snippet":snippet,"depth":len(messages),"platform":item_platform,"import_id":import_id})
+            thread_paths.record(db, workspace_id, conversation_id, raw, messages)
+            message_total += len(messages)
+            if not skip_work_package_index:
+                pending_wp.append((conversation_id, raw, messages))
+            normalized.append({"id":conversation_id,"source_id":source_id,"title":title,"snippet":snippet,"depth":len(messages),"platform":item_platform,"import_id":import_id})
         db.execute("UPDATE tenant_imports SET conversation_count=?,message_count=? WHERE id=? AND workspace_id=?",(len(normalized),message_total,import_id,workspace_id))
     if pending_wp and not skip_work_package_index:
         try:
