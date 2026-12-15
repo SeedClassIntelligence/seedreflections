@@ -47,6 +47,7 @@ class RequestView(BaseModel):
     platform: str = Field('', max_length=120)
     role: str = Field('', max_length=120)
     mode: str = 'threads'
+    cue: str = ''
     hide_repeats: bool = False
     semantic: bool = False
     change: str = ''
@@ -151,7 +152,7 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
                 raise HTTPException(422,'Select a suggested passage')
             change = (body.cid,'',identity(candidate) if body.change=='link' else 'restore')
         elif body.change in ('separate','restore','continues','revises','contradicts','implements',
-                             'quotes','decision','question','clear') and any(
+                             'quotes','decision','question','purpose','proposal','method','implementation','rejected','clear') and any(
                 e['cid']==body.cid and e['mid']==body.mid for e in data['events'] + candidates):
             change = (body.cid,'' if body.change in ('separate','restore') else body.mid,body.change)
         else:
@@ -159,6 +160,7 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
     tags = marks(runtime,key,topic,change)
     rows, counts, platforms, roles = [], Counter(), {}, set()
     undated = repeats = 0
+    categories = Counter()
     highlights = {}
     visible = defaultdict(set)
     hidden = {cid for (cid,mid),label in tags.items() if label=='separate'}
@@ -188,6 +190,9 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
             continue
         if body.mode == 'marked' and label in ('','clear','restore'):
             continue
+        categories.update(e.get('cues',[]))
+        if body.cue and body.cue not in e.get('cues',[]):
+            continue
         visible[e['platform']].add(cid)
         if body.platform and e['platform'] != body.platform:
             continue
@@ -204,7 +209,11 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
         if counts[cid]>1 and body.mode in ('threads','separate'):
             continue
         rows.append((e,label))
-    return dict(running=False, semantic='index' in data, index=data.get('index',{}),
+    if body.mode == 'brief':
+        history = knowledge.history(rows)
+        rows = [(dict(x['passage'],section=x['category'],personal=x['personal']),
+                 x['category'] if x['personal'] else '') for x in history]
+    return dict(running=False, categories=dict(categories), semantic='index' in data, index=data.get('index',{}),
                 suggested=len(suggestions), linked=len(linked), highlights=highlights, distribution={k:len(v) for k,v in visible.items()}, topic=topic, scanned=data['scanned'], matches=sum(counts.values()),
                 threads=len(counts), undated=undated, repeats=repeats, total=len(rows), saved=tags.get(('',''))=='saved',
                 platforms={p:len(ids) for p,ids in platforms.items()}, roles=sorted(roles),

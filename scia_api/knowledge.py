@@ -79,6 +79,44 @@ def catalog(runtime, ws, allowed=None):
     return sorted(out, key=lambda x: (-len(x['platforms']), -x['threads'], x['query']))
 
 
+# Language cues help readers navigate. Only the member can label a decision.
+CUES = {
+    'purpose': r"\b(?:original intent|purpose|goal|designed to|objective|we want|i want|reason (?:for|why))\b",
+    'proposal': r"\b(?:suggest|propose|proposal|could we|what if|we should|recommend)\b",
+    'decision': r"\b(?:we decided|i decided|agreed to|we chose|i chose|approved|final decision|let's go with)\b",
+    'revision': r"\b(?:correction|instead of|change[ds]? (?:the|our)|replace[ds]?|supersedes?|revised|no longer|rejected)\b",
+    'question': r"\?|\b(?:unresolved|open question|still need to|remains unclear)\b",
+    'method': r"\b(?:framework|methodolog(?:y|ies)|procedure|step.by.step|workflow|algorithm|protocol)\b",
+    'implementation': r"\b(?:implemented|deployed|committed|tested|released|shipped|verified)\b",
+}
+_RULES = {name:re.compile(rule,re.I) for name,rule in CUES.items()}
+
+
+def cues(event):
+    if event['role'] not in ('user','human','assistant','model'):
+        return []
+    return [name for name,pattern in _RULES.items() if pattern.search(event['snippet'])]
+
+
+def history(rows):
+    """Pick traceable excerpts instead of inventing a chronological narrative."""
+    chosen = {}
+    for e,label in rows:
+        if not e['date'] or e['repeat']:
+            continue
+        personal = label not in ('','clear','restore')
+        categories = [label] if personal else e.get('cues',[])
+        for category in categories:
+            if category == 'purpose' and not personal and e['role'] not in ('user','human'):
+                continue
+            prev = chosen.get(category)
+            if prev and (prev['personal'] and not personal or
+                         category == 'purpose' and prev['personal']==personal):
+                continue
+            chosen[category] = dict(personal=personal,category=category,passage=e)
+    return sorted(chosen.values(), key=lambda x:x['passage']['date'])
+
+
 def link_identity(mid, snippet):
     return 'linked:' + hashlib.sha256((mid+'\0'+snippet).encode()).hexdigest()
 
@@ -190,6 +228,8 @@ def _scan(runtime, ws, text, allowed, progress, engine, pins):
             e['files'] = len(files[e['cid']])
             e['shared'] = sorted({name for name,sha,status in files[e['cid']]
                                    if status=='recovered_bytes' and sha and sha in shared})[:3]
+    for e in events + result.get('candidates',[]):
+        e['cues'] = cues(e)
     return result
 
 

@@ -125,3 +125,22 @@ def test_work_stream_correlates_with_valid_json_pages(tmp_path,monkeypatch):
     assert pages[0]['matching_messages']==35 and pages[0]['next_offset']==pages[1]['offset']
     ids=[e['message_id'] for page in pages for e in page['passages']]
     assert len(set(ids))==len(ids)>1
+
+
+def test_brief_requires_evidence_and_distinguishes_wording(runtime):
+    with runtime.repo.db.connect() as db:
+        db.execute("UPDATE messages SET content='MyProject was designed to restore archives' WHERE id='m1'")
+        db.execute("UPDATE messages SET content='MyProject was approved by us. What if we change it?' WHERE id='m2'")
+        db.execute("UPDATE messages SET content='MyProject objective is to sell ads' WHERE id='m3'")
+    s=NS(workspace_id='w',user_id='owner')
+    def trace(**params):
+        return api.trace(api.RequestView(**params),s,runtime)
+    job=trace(query='MyProject')['job']
+    api._jobs[job]['future'].result(timeout=5)
+    brief=trace(job=job,mode='brief')
+    assert all(not x['personal'] for x in brief['items'])
+    assert [x['mid'] for x in brief['items'] if x['section']=='purpose']==['m1']
+    assert trace(job=job,cue='question')['matches']==1
+    revised=trace(job=job,change='rejected',cid='a',mid='m2',mode='brief')
+    assert not any(x['section']=='decision' for x in revised['items'])
+    assert revised['items'][-1]['section']=='rejected' and revised['items'][-1]['personal']
