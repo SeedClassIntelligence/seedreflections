@@ -174,7 +174,7 @@ def _scan(runtime, ws, text, allowed, progress, engine, pins):
                 if cid not in info or not body:
                     continue
                 scanned += 1
-                if progress and scanned % 500 == 0:
+                if progress and scanned % (25 if engine else 500) == 0:
                     progress(scanned)
                 if cid in pins and cid not in restored:
                     from scia_api.semantic import windows

@@ -2675,6 +2675,7 @@ body {
   <small>Find related ideas compares meaning locally. The first scan can take several minutes. Describe the idea in a sentence for better suggestions.</small>
   <div id="k-groups"></div>
   <div role="status" id="k-status"></div>
+  <button type="button" class="btn btn-ghost btn-sm" id="k-stop" hidden>Stop scan</button>
   <div id="k-view" hidden>
     <div class="kr">
       <select id="k-mode" aria-label="View matches"><option value="threads">Conversations</option><option value="timeline">Timeline</option><option value="brief">Evidence brief</option><option value="related" disabled>Suggestions</option><option value="linked" disabled>Confirmed</option><option value="marked">My labels</option><option value="separate">Kept separate</option></select>
@@ -6994,7 +6995,7 @@ var traceLibrary = (function(){
   async function browse(startAt=0,filter=''){
     hasStarted=true;
     const n=++seq;
-    job=''; view.hidden=true; groups.replaceChildren(); status.textContent='Finding connections…';
+    get('stop').hidden=true; job=''; view.hidden=true; groups.replaceChildren(); status.textContent='Finding connections…';
     try {
       const data=await request(null,'?start='+startAt+'&search='+encodeURIComponent(filter));
       if(n!==seq)return;
@@ -7055,7 +7056,7 @@ var traceLibrary = (function(){
     get('toggle').textContent=show?'Show list':'Show map';
   };
   async function start(query,caption,meaning=false){
-    semantic=meaning;
+    get('stop').hidden=true; semantic=meaning;
     hasStarted=true;
     get('query').value=query;
     selected=caption||query;
@@ -7075,10 +7076,12 @@ var traceLibrary = (function(){
         if(n!==seq)return;
         if(data.running){
           job=data.job||job;
-          status.textContent=(semantic?'Comparing meaning locally · ':'Checking stored messages · ')+Number(data.scanned).toLocaleString()+' read';
-          await new Promise(resolve=>setTimeout(resolve,900));
+          get('stop').hidden=false;
+          status.textContent=data.queued?'Waiting for the previous scan…':(semantic?'Comparing meaning locally · ':'Checking stored messages · ')+Number(data.scanned).toLocaleString()+' read';
+          await new Promise(resolve=>setTimeout(resolve,semantic?2500:900));
         }
       }while(data.running);
+      get('stop').hidden=true;
       if(offset && !data.items.length){offset=0;return update();}
       view.hidden=false;
       options('platform','All platforms',Object.keys(data.platforms).sort());
@@ -7145,7 +7148,7 @@ var traceLibrary = (function(){
       if(offset)button(pages,'Previous',()=>{offset-=20;update();});
       if(data.total)node(pages,'small',(offset+1)+'–'+(offset+data.items.length)+' of '+data.total);
       if(offset+20<data.total)button(pages,'Next',()=>{offset+=20;update();});
-    }catch(e){if(n===seq){view.hidden=true;status.textContent=e.message;}}
+    }catch(e){if(n===seq){get('stop').hidden=true;view.hidden=true;status.textContent=e.message;}}
   }
   function drawMap(data){
     const graph=get('graph'), detail=get('focus');
@@ -7234,6 +7237,14 @@ var traceLibrary = (function(){
     button(actions,apart?'Restore thread':'Keep thread separate',()=>update(apart?'restore':'separate',e));
   }
   get('form').onsubmit=ev=>{ev.preventDefault();start(get('query').value,null,ev.submitter===get('discover'));};
+  get('stop').onclick=async()=>{
+    const n=++seq;
+    get('stop').hidden=true;
+    try{
+      await request({job,change:'stop'});
+      if(n===seq)status.textContent='Scan stopped. Completed batches remain available for your next scan.';
+    }catch(e){if(n===seq)status.textContent=e.message;}
+  };
   get('browse').onclick=()=>browse();
   ['mode','role','platform','hide','cue'].forEach(id=>get(id).onchange=()=>{if(id==='mode'){get('cue').value='';get('role').value='';get('platform').value='';}offset=0;update();});
   panel.ontoggle=()=>{if(panel.open&&!hasStarted)browse();};

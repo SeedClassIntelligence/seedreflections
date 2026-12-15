@@ -156,3 +156,31 @@ def test_map_has_explainable_neighbors_and_rejects_filename_only(runtime):
     data = knowledge.scan(runtime,'w','MyProject')
     peers = knowledge.neighbors(data,'MyProject',{},'a','m1')
     assert peers[1]['cid']=='c' and 'mineralogy' in peers[1]['connections'][0]
+
+
+def test_slow_semantic_scan_allows_exact_lookup_and_stop(runtime,monkeypatch):
+    from threading import Event
+    started,release=Event(),Event()
+    original=knowledge.scan
+    def paused(rt,ws,topic,allowed,progress,semantic,tags):
+        if semantic:
+            started.set()
+            release.wait(10)
+            progress(25)
+        return original(rt,ws,topic,allowed,progress,False,tags)
+    monkeypatch.setattr(knowledge,"scan",paused)
+    s=NS(workspace_id='w',user_id='owner')
+    def trace(**params):
+        return api.trace(api.RequestView(**params),s,runtime)
+    job=trace(query='MyProject',semantic=True)['job']
+    try:
+        assert started.wait(2)
+        assert trace(query='MyProject',semantic=True)['job']==job
+        exact=trace(query='MyProject')['job']
+        api._jobs[exact]['future'].result(timeout=3)
+        assert trace(job=exact)['threads']==2
+        assert trace(job=job,change='stop')['stopped']
+    finally:
+        release.set()
+    with pytest.raises(InterruptedError):
+        api._jobs[job]['future'].result(timeout=5)

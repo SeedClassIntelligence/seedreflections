@@ -1,7 +1,7 @@
 """Personal Library views. No prompt, external provider or write to original evidence."""
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from threading import Lock, Timer
+from threading import Lock, Timer, Event
 from time import monotonic
 from uuid import uuid4
 
@@ -14,6 +14,7 @@ from scia_api.routers.projects import get_project_store
 
 router = APIRouter(prefix="/archive/knowledge")
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="library")
+_semantic_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="library-semantic")
 _jobs = {}
 _lock = Lock()
 
@@ -90,10 +91,11 @@ def submit(runtime, key, allowed, topic, semantic=False):
             if job['future'].done() and monotonic()-job['last'] > 900:
                 del _jobs[jid]
         for jid, job in list(_jobs.items()):
-            if job['key'] == key:
+            if job['key'] == key and job['semantic'] == semantic:
                 if job['future'].done():
                     del _jobs[jid]
-                elif topic == job['topic'] and allowed == job['allowed'] and semantic == job['semantic']:
+                elif topic == job['topic'] and allowed == job['allowed'] and not job['cancel'].is_set():
+                    job['last'] = monotonic()
                     return jid
                 else:
                     raise HTTPException(409, "Another trace is running. Wait for it to finish.")
@@ -106,8 +108,15 @@ def submit(runtime, key, allowed, topic, semantic=False):
         jid = uuid4().hex
         job = dict(key=key, semantic=semantic, topic=topic, last=monotonic(), allowed=allowed, scanned=0)
         tags = marks(runtime,key,topic)
-        job['future'] = _pool.submit(knowledge.scan, runtime, key[1], topic, allowed,
-                                     lambda n: job.update(scanned=n), semantic, tags)
+        job['cancel'] = Event()
+
+        def progress(n):
+            job['scanned'] = n
+            if job['cancel'].is_set():
+                raise InterruptedError('Trace stopped')
+
+        pool = _semantic_pool if semantic else _pool
+        job['future'] = pool.submit(knowledge.scan, runtime, key[1], topic, allowed, progress, semantic, tags)
         _jobs[jid] = job
     expire(jid)
     return jid
@@ -127,8 +136,14 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
         if not job or job['key'] != key or job['allowed'] != allowed or monotonic()-job['last'] > 900:
             raise HTTPException(404,"This view expired or the project changed. Trace it again.")
         job['last'] = monotonic()
+    if body.change=='stop':
+        job['cancel'].set()
+        job['future'].cancel()
+        return dict(stopped=True)
+    if job['cancel'].is_set():
+        raise HTTPException(409,"Trace stopped. Run it again to use the cached work.")
     if not job['future'].done():
-        return dict(running=True, scanned=job['scanned'])
+        return dict(running=True, queued=not job['future'].running(), scanned=job['scanned'])
     try:
         data = job['future'].result()
     except Exception as exc:
