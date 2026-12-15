@@ -14,6 +14,7 @@ import archive_store
 import seed_signature
 import tenant_archive_store
 import workspace_store
+from scia_api import phrase_search
 from scia_api.deps import AppRuntime
 from scia_store.title_clean import clean_conversation_title, is_noisy_title
 
@@ -109,6 +110,7 @@ def _normalize_legacy_conversation(raw: dict[str, Any]) -> dict[str, Any]:
         if isinstance(msg, dict):
             messages.append(
                 {
+                    "id": msg.get("id"),
                     "source_id": msg.get("source_id"),
                     "ordinal": msg.get("ordinal", msg.get("position", idx)),
                     "role": msg.get("role", "user"),
@@ -242,6 +244,10 @@ def list_conversations(
     if allowed_ids is not None and len(allowed_ids) == 0:
         return [], 0
 
+    phrase = phrase_search.literal(query)
+    if phrase:
+        rows = phrase_search.find(runtime, workspace_id, phrase, platform=plat_filter, allowed_ids=allowed_ids)
+        return _sort_conversations(rows, sort_key)[offset:offset+limit], len(rows)
     filtering = allowed_ids is not None
     need_full_scan = filtering or sort_key != "newest" or (offset + limit) > 1500
     if need_full_scan:
@@ -392,22 +398,20 @@ def archive_inventory(
     for low, cnt in entity_counts.most_common(20):
         if cnt < 2:
             continue
-        # Cross-verify exact full-text conversation count across messages too (not just titles/snippets!)
-        _, exact_total = list_conversations(runtime, workspace_id, query=entity_labels[low], limit=5, offset=0, allowed_ids=allowed_ids)
         top_clusters.append({
             "name": entity_labels[low],
             "title_or_snippet_hits": cnt,
-            "exact_archive_conversations": max(cnt, exact_total),
+            "match_kind": "title_or_snippet_candidate",
             "sample_titles": entity_samples.get(low, []),
         })
-    top_clusters.sort(key=lambda item: (-item["exact_archive_conversations"], item["name"].lower()))
+    top_clusters.sort(key=lambda item: (-item["title_or_snippet_hits"], item["name"].lower()))
 
     term_counts = []
     for raw_term in (terms or [])[:15]:
         t = str(raw_term or "").strip()
         if not t:
             continue
-        hits, exact_total = list_conversations(runtime, workspace_id, query=t, limit=6, offset=0, allowed_ids=allowed_ids)
+        hits, exact_total = list_conversations(runtime, workspace_id, query='"' + (phrase_search.literal(t) or t) + '"', limit=6, offset=0, allowed_ids=allowed_ids)
         term_counts.append({
             "term": t,
             "exact_conversation_count": exact_total,
@@ -450,7 +454,7 @@ def archive_inventory(
         "top_detected_projects_and_topics": top_clusters[:12],
         "requested_term_counts": term_counts,
         "note": (
-            "Total and platform counts reflect exact SQL archive totals; project-topic clusters reflect all conversations."
+            "Requested terms count literal message matches. Suggested topics use titles and previews only."
             if complete_scan
             else f"Total and platform counts reflect all {true_total:,} conversations; topic cluster detection sampled the most recent {scanned_count:,} conversations."
         ),
@@ -472,20 +476,15 @@ def correlate_concept_across_archive(
         return {"topic": "", "total_matching_threads": 0, "threads_analyzed": 0, "evolution_timeline": []}
 
     bounded_threads = max(1, min(int(max_threads or 20), 40))
-    matches = _iter_all_conversations(
-        runtime,
-        workspace_id,
-        query=clean_topic,
-        allowed_ids=allowed_ids,
-        max_rows=5000,
-    )
+    clean_topic = phrase_search.literal(clean_topic) or clean_topic
+    matches = phrase_search.find(runtime, workspace_id, clean_topic, allowed_ids=allowed_ids)
     # Sort chronologically so the caller sees how the idea evolved from earliest to latest
-    matches.sort(key=lambda c: str(c.get("created_at") or c.get("updated_at") or "9999"))
+    matches.sort(key=lambda c: str(c.get("match_date") or "9999"))
     total_matching = len(matches)
 
     # Spread selection across earliest, middle, and latest if there are more matches than bounded_threads
     if len(matches) > bounded_threads:
-        step = len(matches) / float(bounded_threads)
+        step = (len(matches)-1) / max(1, bounded_threads-1)
         chosen = [matches[min(len(matches) - 1, int(i * step))] for i in range(bounded_threads)]
     else:
         chosen = matches
@@ -509,11 +508,11 @@ def correlate_concept_across_archive(
         cid = str(conv.get("conversation_id") or conv.get("id") or "")
         if not cid:
             continue
-        detail = get_conversation(runtime, workspace_id, cid)
-        msgs = list((detail or {}).get("messages") or [])
+        msgs = [dict(content=conv["snippet"], id=conv["match_message_id"],
+                     role=conv["match_role"], ordinal=conv["match_ordinal"])]
         title = str(conv.get("title") or "Untitled")
         plat = str(conv.get("platform") or conv.get("source_provider") or "archive").strip().lower()
-        date_str = str(conv.get("created_at") or conv.get("updated_at") or "")[:10]
+        date_str = str(conv.get("match_date") or "")[:10]
 
         # Extract co-occurring architectural/project concepts from title + matching messages
         seen_concepts: set[str] = set()
@@ -533,12 +532,10 @@ def correlate_concept_across_archive(
             if not content:
                 continue
             low_content = content.lower()
-            hit_pos = low_content.find(topic_low)
-            if hit_pos < 0 and len(topic_tokens) >= 2:
-                if all(tok in low_content for tok in topic_tokens[:3]):
-                    hit_pos = low_content.find(topic_tokens[0])
-            if hit_pos < 0:
+            match = re.search(re.escape(clean_topic), content, re.IGNORECASE)
+            if not match:
                 continue
+            hit_pos = match.start()
             start_i = max(0, hit_pos - 120)
             end_i = min(len(content), hit_pos + len(clean_topic) + 260)
             excerpt = content[start_i:end_i].strip()
@@ -565,13 +562,15 @@ def correlate_concept_across_archive(
             "title": title,
             "platform": plat,
             "date": date_str,
-            "message_count": len(msgs),
+            "message_count": conv["message_count"],
             "verbatim_passages": passages,
         })
 
-    dates = [e["date"] for e in timeline_entries if e["date"] and e["date"] != "—"]
+    dates = [str(c["match_date"])[:10] for c in matches if c.get("match_date")]
     return {
         "topic": clean_topic,
+        "match_kind": "literal_message",
+        "scope": "One passage per matching conversation across stored branches. Dates describe matching messages. Authorship and original intent require separate evidence.",
         "total_matching_threads": total_matching,
         "threads_analyzed": len(timeline_entries),
         "platforms_represented": dict(platform_counts.most_common()),

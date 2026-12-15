@@ -132,9 +132,9 @@ BASE_TOOLS = [
     {
         "name": "archive_inventory",
         "description": (
-            "Compute EXACT 100%-archive statistics across ALL conversations in the workspace (never capped at 10). "
+            "Inspect workspace totals and coverage. "
             "Returns exact total conversations, breakdown by AI platform (ChatGPT, Antigravity, Codex, Claude Code, etc.), "
-            "date range, top automatically detected projects/topics with true conversation counts, AND exact distinct "
+            "date range, suggested topics from titles and previews, AND literal message match "
             "conversation counts for any custom `terms` list you pass. ALWAYS call this FIRST for archive-wide questions "
             "(most-discussed project, totals, rankings, timelines, or counts)."
         ),
@@ -152,7 +152,7 @@ BASE_TOOLS = [
     },
     {
         "name": "search_archive",
-        "description": "Search the user's normalized conversation archive in this workspace. Returns both the top matching conversations AND exact `total_matches` across the full archive.",
+        "description": "Search the user's normalized conversation archive in this workspace. Unquoted searches return broad candidates, possibly across turns. Use double quotes for a literal phrase within one message.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1261,6 +1261,7 @@ def _prepare_work_turn(
             )
             return {
                 "query": query_str,
+                "match_kind": "literal_message" if archive_bridge.phrase_search.literal(query_str) else "broad_candidates",
                 "project_isolated": bool(active_project_id),
                 "total_matches": total_matches,
                 "showing": len(rows),
@@ -1271,6 +1272,8 @@ def _prepare_work_turn(
                         "platform": r.get("platform") or r.get("source_provider") or "archive",
                         "date": str(r.get("updated_at") or r.get("created_at") or "")[:10],
                         "snippet": r.get("snippet") or r.get("preview") or "",
+                        "match_message_id": r.get("match_message_id"),
+                        "match_role": r.get("match_role"),
                     }
                     for r in rows
                 ],
@@ -1789,8 +1792,10 @@ def _prepare_work_turn(
                 "'A few more queries...') — invoke tools silently and write ONE clean, well-structured final response "
                 "only after gathering evidence. (2) NEVER print raw database/conversation hex IDs (like `f152de2c...`) "
                 "in your prose — always cite conversations by their clean human title, platform, and date. "
-                "(3) Present rankings and comparisons cleanly (tables or crisp bulleted breakdowns) using exact counts "
-                "from `archive_inventory` / `total_matches`. "
+                "(3) Present rankings and comparisons cleanly (tables or crisp bulleted breakdowns) using the stated search scope "
+                "from `archive_inventory` / `total_matches`. Broad matches and suggested topics are leads only. "
+                "Use quoted searches for exact mentions. Check message role and date before attributing a statement. "
+                "The source app alone does not identify the model. An earliest match cannot establish original intent. "
                 "(4) When an attached source is marked preview_only=\"true\" or has an archived_conversation_id, "
                 "check its <attached_outline> or call `outline_conversation` first, then use `search_in_conversation` and "
                 "paged `read_conversation(conversation_id, start, char_offset)` to read the exact sections needed — "

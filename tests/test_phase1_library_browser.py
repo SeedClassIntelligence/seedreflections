@@ -33,6 +33,11 @@ def test_selection_and_original_path(tmp_path):
             panel.locator("select#archive-branch-choice").select_option("old")
             panel.get_by_text("Discarded draft", exact=True).wait_for()
             assert "Approved draft" not in panel.inner_text()
+            page.evaluate("""async () => { await loadArchiveThreads('"Discarded draft"'); }""")
+            assert page.evaluate("archiveConversationTotal") == 1
+            page.evaluate("id => openArchiveConversation(id)", thread["id"])
+            page.wait_for_function("activeWorkingThreadDetail.branch.selected === 'old' && !document.querySelector('#archive-map-detail').innerText.includes('Opening')")
+            assert "Discarded draft" in panel.inner_text()
             page.evaluate("switchDashTab('workspace')")
             batch = [{"name": f"conversations-{i:03}.json", "mimeType": "application/json",
                       "buffer": json.dumps([{"id": f"item-{i}", "title": f"Item {i}",
