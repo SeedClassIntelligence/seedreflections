@@ -24,6 +24,9 @@ def test_pair_divergent_single_turns_without_overwriting(tmp_path, monkeypatch, 
     detail = store.get_conversation(*args,cid)
     assert [m["content"] for m in detail["messages"]] == ["stored text"]
     assert detail["branch"]["versions"]
+    store.import_json(*args, json.dumps(original, indent=2).encode())
+    assert store.count_conversations(*args) == 1
+    assert store.get_conversation(*args,cid)["messages"] == detail["messages"]
     page = store.get_conversation_messages_page(*args,cid,branch="export")
     assert page["messages"][0]["content"] == "export text"
     assert page["messages"][0]["id"] != detail["messages"][0]["id"]

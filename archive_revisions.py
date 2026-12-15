@@ -16,6 +16,9 @@ def target(db, workspace, platform, source_id, messages, raw_json):
     existing = find(source_id)
     if not existing:
         return source_id, None, 0
+    if json.loads(existing["raw_json"]) == json.loads(raw_json):
+        # Replaying a retained source must preserve separately edited messages and derived paths.
+        return source_id, existing, existing["message_count"]
     old = db.execute(f"SELECT ordinal,source_id,role,content,parent_source_id FROM {prefix}messages "
                      f"WHERE conversation_id=?{scope} ORDER BY ordinal", (existing["id"], *bound))
     # Only append to an existing thread when every old position and source ID survives.

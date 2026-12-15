@@ -84,48 +84,6 @@ def initialize():
             db.execute("ALTER TABLE tenant_candidates ADD COLUMN source_quote TEXT")
 
 
-_SECONDARY_CAPTURE_PREFIXES = ("ext-", "pdf-", "md-")
-
-
-def _cleanup_superseded_clipper_stub(db, workspace_id, item_platform, source_id, new_msg_count):
-    """Remove smaller secondary captures (`ext-`/`pdf-`/`md-<platform>-<id>`) once a fuller canonical export arrives."""
-    sid_str = str(source_id or "")
-    if not sid_str or any(sid_str.startswith(p) for p in _SECONDARY_CAPTURE_PREFIXES):
-        return
-    for kind_prefix in _SECONDARY_CAPTURE_PREFIXES:
-        stub_source_id = f"{kind_prefix}{item_platform}-{sid_str}"
-        stub = db.execute(
-            "SELECT id, message_count FROM tenant_conversations WHERE workspace_id=? AND platform=? AND source_id=?",
-            (workspace_id, item_platform, stub_source_id),
-        ).fetchone()
-        if stub and int(stub["message_count"] or 0) <= int(new_msg_count or 0):
-            db.execute("DELETE FROM tenant_messages WHERE workspace_id=? AND conversation_id=?", (workspace_id, stub["id"]))
-            db.execute("DELETE FROM tenant_candidates WHERE workspace_id=? AND conversation_id=?", (workspace_id, stub["id"]))
-            db.execute("DELETE FROM tenant_conversations WHERE id=? AND workspace_id=?", (stub["id"], workspace_id))
-
-
-def _existing_fuller_canonical_for_clip(db, workspace_id, item_platform, source_id, clip_msg_count):
-    """If a secondary capture (`ext-`/`pdf-`/`md-<platform>-<id>`) has <= messages than an already-imported canonical export, return the canonical row."""
-    sid_str = str(source_id or "")
-    if not sid_str:
-        return None
-    canonical_source_id = ""
-    for kind_prefix in _SECONDARY_CAPTURE_PREFIXES:
-        full_prefix = f"{kind_prefix}{item_platform}-"
-        if sid_str.startswith(full_prefix):
-            canonical_source_id = sid_str[len(full_prefix):]
-            break
-    if not canonical_source_id:
-        return None
-    canon = db.execute(
-        "SELECT id, source_id, title, snippet, message_count, platform, import_id FROM tenant_conversations WHERE workspace_id=? AND platform=? AND source_id=?",
-        (workspace_id, item_platform, canonical_source_id),
-    ).fetchone()
-    if canon and int(canon["message_count"] or 0) >= int(clip_msg_count or 0):
-        return canon
-    return None
-
-
 def import_json(workspace_id, content, filename="export.json", skip_work_package_index=False):
     initialize()
     raw_bytes = content if isinstance(content, bytes) else str(content).encode("utf-8")
@@ -156,15 +114,15 @@ def import_json(workspace_id, content, filename="export.json", skip_work_package
             raw_title = str(raw.get("title") or raw.get("name") or raw.get("subject") or "")
             item_platform = _platform([raw], filename) if (raw.get("source_platform") or raw.get("platform")) else platform
             messages = _messages(raw, source_id)
-            fuller_canon = _existing_fuller_canonical_for_clip(db, workspace_id, item_platform, source_id, len(messages))
-            if fuller_canon is not None:
-                message_total += int(fuller_canon["message_count"] or 0)
-                normalized.append({"id": fuller_canon["id"], "source_id": fuller_canon["source_id"], "title": fuller_canon["title"],
-                                   "snippet": fuller_canon["snippet"], "depth": int(fuller_canon["message_count"] or 0),
-                                   "platform": fuller_canon["platform"], "import_id": fuller_canon["import_id"]})
-                continue
             raw_json = json.dumps(raw, ensure_ascii=False, sort_keys=True)
             source_id, existing, retained = archive_revisions.target(db, workspace_id, item_platform, source_id, messages, raw_json)
+            if existing and json.loads(existing["raw_json"]) == raw:
+                # An identical source may already have a recovered projection or reviewed work.
+                message_total += existing["message_count"]
+                normalized.append(dict(id=existing["id"], source_id=source_id, title=existing["title"],
+                                       snippet=existing["snippet"], depth=existing["message_count"],
+                                       platform=item_platform, import_id=existing["import_id"]))
+                continue
             conversation_id = existing["id"] if existing else uuid.uuid4().hex
             snippet = " ".join(next((m["content"] for m in messages if m["role"].lower() in {"user","human","customer"}), "").split())[:240]
             title = clean_conversation_title(raw_title, messages=messages, snippet=snippet, platform=item_platform, fallback_index=index + 1)
@@ -181,7 +139,6 @@ def import_json(workspace_id, content, filename="export.json", skip_work_package
                 db.execute("INSERT INTO tenant_messages VALUES(?,?,?,?,?,?,?,?,?)",
                            (uuid.uuid4().hex, workspace_id, conversation_id, message["source_id"], message["parent_source_id"],
                             message["ordinal"], message["role"], message["content"], message["created_at"]))
-            _cleanup_superseded_clipper_stub(db, workspace_id, item_platform, source_id, len(messages))
             message_total += len(messages)
             thread_paths.record(db, workspace_id, conversation_id, raw, messages)
             if not skip_work_package_index:
@@ -753,8 +710,7 @@ def import_document_path(workspace_id, path, filename, progress_cb=None):
 
 def deduplicate_exact_duplicates(workspace_id, *, dry_run=True):
     """Identify (and when dry_run=False, remove) provably redundant duplicates in a workspace:
-    1) Partial browser-clipper stubs (`ext-<platform>-<id>`) superseded by a fuller export `<id>`.
-    2) Exact duplicate uploaded document copies (`generic` / `document_upload`) sharing title + content hash.
+    Exact duplicate uploaded document copies (`generic` / `document_upload`) sharing title + content hash.
     Never removes distinct sessions that merely share a title.
     """
     initialize()
@@ -765,28 +721,7 @@ def deduplicate_exact_duplicates(workspace_id, *, dry_run=True):
             "SELECT id, source_id, platform, title, message_count, created_at FROM tenant_conversations WHERE workspace_id=?",
             (workspace_id,),
         ).fetchall()
-        by_plat_src = {(r["platform"], r["source_id"]): r for r in rows}
-
-        # 1) Superseded secondary captures (ext-/pdf-/md-<platform>-<id>) covered by a fuller canonical export
-        for r in rows:
-            sid = str(r["source_id"] or "")
-            plat = str(r["platform"] or "")
-            for kind_prefix in _SECONDARY_CAPTURE_PREFIXES:
-                prefix = f"{kind_prefix}{plat}-"
-                if sid.startswith(prefix):
-                    canon = by_plat_src.get((plat, sid[len(prefix):]))
-                    if canon and int(canon["message_count"] or 0) >= int(r["message_count"] or 0):
-                        remove_ids.append(r["id"])
-                        details.append({
-                            "id": r["id"],
-                            "title": r["title"],
-                            "platform": plat,
-                            "reason": f"superseded_{kind_prefix.rstrip('-')}_capture",
-                            "kept_id": canon["id"],
-                        })
-                    break
-
-        # 2) Exact duplicate uploaded documents (identical normalized text hash + title)
+        # Exact duplicate uploaded documents (identical normalized text hash + title)
         doc_groups = {}
         for r in rows:
             if r["id"] in remove_ids:
@@ -1042,13 +977,15 @@ def import_json_path(workspace_id, path, filename="export.json", skip_work_packa
             raw_title=str(raw.get("title") or raw.get("name") or raw.get("subject") or "")
             item_platform=_platform([raw],filename) if (raw.get("source_platform") or raw.get("platform") or raw.get("provider")) else platform
             messages=_messages(raw,source_id)
-            fuller_canon=_existing_fuller_canonical_for_clip(db,workspace_id,item_platform,source_id,len(messages))
-            if fuller_canon is not None:
-                message_total+=int(fuller_canon["message_count"] or 0)
-                normalized.append({"id":fuller_canon["id"],"source_id":fuller_canon["source_id"],"title":fuller_canon["title"],"snippet":fuller_canon["snippet"],"depth":int(fuller_canon["message_count"] or 0),"platform":fuller_canon["platform"],"import_id":fuller_canon["import_id"]})
-                continue
             raw_json = json.dumps(raw, ensure_ascii=False, sort_keys=True)
             source_id, existing, retained = archive_revisions.target(db, workspace_id, item_platform, source_id, messages, raw_json)
+            if existing and json.loads(existing["raw_json"]) == raw:
+                # An identical source may already have a recovered projection or reviewed work.
+                message_total += existing["message_count"]
+                normalized.append(dict(id=existing["id"], source_id=source_id, title=existing["title"],
+                                       snippet=existing["snippet"], depth=existing["message_count"],
+                                       platform=item_platform, import_id=existing["import_id"]))
+                continue
             conversation_id=existing["id"] if existing else uuid.uuid4().hex
             snippet=" ".join(next((m["content"] for m in messages if m["role"].lower() in {"user","human","customer"}),"").split())[:240]
             title=clean_conversation_title(raw_title, messages=messages, snippet=snippet, platform=item_platform, fallback_index=index + 1)
@@ -1061,7 +998,6 @@ def import_json_path(workspace_id, path, filename="export.json", skip_work_packa
                            (conversation_id,workspace_id,import_id,source_id,item_platform,title,snippet,created,updated,len(messages),raw_json,"not_analyzed"))
             for message in messages[retained:]:
                 db.execute("INSERT INTO tenant_messages VALUES(?,?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,workspace_id,conversation_id,message["source_id"],message["parent_source_id"],message["ordinal"],message["role"],message["content"],message["created_at"]))
-            _cleanup_superseded_clipper_stub(db,workspace_id,item_platform,source_id,len(messages))
             thread_paths.record(db, workspace_id, conversation_id, raw, messages)
             message_total += len(messages)
             if not skip_work_package_index:

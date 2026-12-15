@@ -1073,7 +1073,7 @@ const partialDoc = {
             tenant_archive_store.import_document_path(ws, pdf_path, "Core_Body.pdf")
             self.assertEqual(tenant_archive_store.count_conversations(ws), 1)
 
-            # 2) Partial browser clip + printed PDF + clipper MD followed by fuller ChatGPT export MUST supersede all three stubs
+            # 2) Partial browser clip + printed PDF + clipper MD followed by fuller ChatGPT export must preserve independently captured evidence
             cid_raw = "67153f4c-2d78-8012-b2c1-97def3e45e22"
             clip_payload = json.dumps({
                 "conversations": [{
@@ -1113,15 +1113,16 @@ const partialDoc = {
                 }]
             })
             tenant_archive_store.import_json(ws, full_payload, "conversations-002.json")
-            self.assertEqual(tenant_archive_store.count_conversations(ws), 2)  # PDF + full export (all 3 stubs removed!)
+            self.assertEqual(tenant_archive_store.count_conversations(ws), 5)  # PDF, original export and three captures
+            self.assertEqual(tenant_archive_store.count_conversations(ws, query="Hello"), 1)
 
             # 3) Re-sending smaller ext-/pdf-/md- captures after the full export MUST NOT re-create duplicates
             tenant_archive_store.import_json(ws, clip_payload, "clip2.json")
             tenant_archive_store.import_json(ws, pdf_stub_payload, "pdf_stub2.json")
             tenant_archive_store.import_json(ws, md_stub_payload, "md_stub2.json")
-            self.assertEqual(tenant_archive_store.count_conversations(ws), 2)
+            self.assertEqual(tenant_archive_store.count_conversations(ws), 5)
 
-            # 4) Re-importing a fresh ChatGPT export with 30 messages MUST update in place (still 2 total, 30 messages)
+            # 4) Re-importing a fresh ChatGPT export with 30 messages MUST update in place (still 5 total, 30 messages)
             newer_payload = json.dumps({
                 "conversations": [{
                     "id": cid_raw,
@@ -1132,7 +1133,7 @@ const partialDoc = {
             })
             res_newer = tenant_archive_store.import_json(ws, newer_payload, "conversations-new.json")
             self.assertEqual(res_newer["message_count"], 30)
-            self.assertEqual(tenant_archive_store.count_conversations(ws), 2)
+            self.assertEqual(tenant_archive_store.count_conversations(ws), 5)
 
             # 5) Legacy exact-duplicate PDF rows + distinct same-title Codex sessions: deduplicate removes ONLY exact doc duplicates
             legacy_doc_1 = json.dumps({"conversations": [{"id": "rand-old-1", "title": "Old PDF", "messages": [{"role": "user", "content": "Same body"}]}]})
