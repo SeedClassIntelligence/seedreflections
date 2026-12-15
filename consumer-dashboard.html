@@ -2627,6 +2627,45 @@ body {
     <div class="journey-kicker">Library · Conversations</div>
     <h2 class="journey-title" style="font-size:34px">Your conversations.</h2>
     <p class="journey-copy">Each card is something you imported, exactly as it was written. Search every message, or open one to read it and carry it forward.</p>
+<style>
+#knowledge {border-block:1px solid var(--border);padding:16px 0;margin:12px 0 20px;overflow-wrap:anywhere}
+#knowledge summary {cursor:pointer;font-size:16px;font-weight:650}
+#knowledge p,#knowledge small {color:var(--text-muted);line-height:1.55}
+#knowledge p {margin:8px 0 14px}
+#knowledge .kr {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}
+#knowledge :is(button,select,input){max-width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere;min-height:38px}
+#knowledge :is(select,input){background:var(--bg-elevated);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px;font:inherit}
+#knowledge input[type=text]{flex:1 1 250px}
+#knowledge article {border-top:1px solid var(--border);padding:15px 0}
+#knowledge h3 {font-size:16px;margin:6px 0}
+#knowledge blockquote {border-left:2px solid var(--green);padding-left:14px;line-height:1.55;margin:10px 0;white-space:pre-wrap}
+#knowledge .k-list {max-height:58vh;overflow:auto;scrollbar-gutter:stable}
+#knowledge [hidden]{display:none}
+</style>
+<details id="knowledge">
+  <summary>Connected work</summary>
+  <p>Follow an idea across your Library. Add other names with | between them. All stored branches are included.</p>
+  <form class="kr" id="k-form">
+    <input type="text" id="k-query" aria-label="Topic and alternate names" placeholder="Project name | abbreviation | previous name" maxlength="610" required>
+    <button class="btn btn-primary">Trace topic</button>
+    <button type="button" class="btn btn-ghost" id="k-browse">Browse connections</button>
+  </form>
+  <div id="k-groups"></div>
+  <div role="status" id="k-status"></div>
+  <div id="k-view" hidden>
+    <div class="kr">
+      <select id="k-mode" aria-label="View matches"><option value="threads">Conversations</option><option value="timeline">Timeline</option><option value="marked">My labels</option><option value="separate">Kept separate</option></select>
+      <select id="k-platform" aria-label="Source platform"></select>
+      <select id="k-role" aria-label="Message role"></select>
+      <label class="kr"><input id="k-hide" type="checkbox"> Hide identical repeats</label>
+      <button type="button" class="btn btn-ghost" id="k-save">Save topic</button>
+    </div>
+    <small>Matches show shared wording or identical files. Dates come from messages. A match alone cannot establish authorship or intent. Labels and exclusions are personal.</small>
+    <div class="k-list" id="k-list"></div>
+    <div class="kr" id="k-pages"></div>
+  </div>
+</details>
+<button class="btn btn-ghost" id="k-return" hidden style="display:none">Return to connected work</button>
     <div class="archive-toolbar">
       <div class="search-wrap">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/></svg>
@@ -6885,59 +6924,149 @@ function searchArchiveMap() {
   loadArchiveThreads(input ? input.value.trim() : '');
 }
 
-async function correlateArchiveTopic() {
-  var input = document.getElementById('archive-map-search');
-  var topic = (input && input.value ? input.value.trim() : '') || (archiveConversationQuery || '').trim();
-  if (!topic) {
-    topic = (window.prompt('Enter a concept, product, or architecture name to trace across all platforms (e.g. SION, Bionetiks, LegalTrigger):') || '').trim();
-    if (!topic) return;
-    if (input) input.value = topic;
-  }
-  var panel = document.getElementById('archive-map-detail');
-  if (panel) panel.innerHTML = '<div class="archive-detail-empty">Tracing “' + escHtml(topic) + '” chronologically across all platforms…</div>';
-  try {
-    var resp = await fetch('/api/v2/archive/correlate?topic=' + encodeURIComponent(topic) + '&max_threads=20', {
-      headers: productAuthHeaders ? productAuthHeaders() : {},
-      credentials: 'same-origin'
-    });
-    var data = await resp.json();
-    if (!resp.ok) throw new Error(data.detail || data.error || 'Correlation failed');
-    var plats = data.platforms_represented || {};
-    var platBadges = Object.keys(plats).map(function(p) {
-      return '<span style="font-size:11px;padding:3px 8px;border-radius:999px;background:var(--bg-elevated);border:1px solid var(--border);color:var(--text)">' + escHtml(p) + ': <strong>' + Number(plats[p]).toLocaleString() + '</strong></span>';
-    }).join(' ');
-    var coConcepts = (data.co_occurring_concepts || []).map(function(c) {
-      return '<button type="button" class="btn btn-ghost btn-sm" style="font-size:11px;padding:2px 8px" onclick="document.getElementById(\'archive-map-search\').value=\'' + escHtml(c.concept) + '\';correlateArchiveTopic()">' + escHtml(c.concept) + ' (' + c.shared_threads + ')</button>';
-    }).join(' ');
-    var entries = data.evolution_timeline || [];
-    var rowsHtml = entries.length ? entries.map(function(e) {
-      var passages = (e.verbatim_passages || []).map(function(p) {
-        var jumpArg = p.message_id ? ('\'' + escHtml(p.message_id) + '\'') : 'null';
-        return '<div style="margin-top:6px;padding:8px 10px;border-left:2px solid var(--green);background:var(--bg-elevated);border-radius:0 6px 6px 0;font-size:12px;line-height:1.45">'
-          + '<div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--text-muted);margin-bottom:4px"><span>' + escHtml(p.role) + ' · msg #' + (Number(p.message_ordinal) + 1) + '</span>'
-          + '<button type="button" class="btn btn-ghost btn-sm" style="padding:1px 6px;font-size:11px" onclick="openArchiveConversation(\'' + escHtml(e.conversation_id) + '\', ' + jumpArg + ', ' + Math.max(0, Number(p.message_ordinal) - 2) + ')">Jump to source →</button></div>'
-          + '<div style="color:var(--text)">“' + escHtml(p.verbatim_excerpt || '') + '”</div></div>';
-      }).join('');
-      return '<div style="padding:12px 14px;border:1px solid var(--border);border-radius:10px;margin-bottom:10px;background:var(--bg-card)">'
-        + '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">'
-        + '<strong style="font-size:13.5px;color:var(--text)">' + escHtml(e.title) + '</strong>'
-        + '<span style="font-size:11px;color:var(--text-muted)">' + escHtml(e.platform) + ' · ' + escHtml(e.date || 'undated') + ' · ' + Number(e.message_count || 0) + ' msgs</span></div>'
-        + (passages || '<div style="font-size:12px;color:var(--text-muted);margin-top:4px">Matched in conversation metadata/title. <button type="button" class="btn btn-ghost btn-sm" onclick="openArchiveConversation(\'' + escHtml(e.conversation_id) + '\')">Open thread →</button></div>')
-        + '</div>';
-    }).join('') : '<div class="archive-detail-empty">No conversations matched “' + escHtml(topic) + '”.</div>';
-    if (panel) {
-      panel.innerHTML = '<div class="archive-detail-head">'
-        + '<div class="archive-platform">Exact phrase across stored messages</div>'
-        + '<h2 style="font-size:18px;margin:6px 0 4px">“' + escHtml(data.topic) + '” — ' + Number(data.total_matching_threads || 0).toLocaleString() + ' matching threads</h2>'
-        + '<div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">Timeline: ' + escHtml((data.timeline && data.timeline.first_seen) || '—') + ' → ' + escHtml((data.timeline && data.timeline.latest_seen) || '—') + (data.cross_platform_bridge ? ' · Matching phrase on multiple platforms' : '') + '</div>'
-        + '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">' + platBadges + '</div>'
-        + (coConcepts ? '<div style="font-size:11.5px;color:var(--text-muted);margin-top:6px"><strong>Co-occurring concepts:</strong> <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">' + coConcepts + '</div></div>' : '')
-        + '</div><div class="archive-detail-body">' + rowsHtml + '</div>';
-    }
-  } catch (err) {
-    if (panel) panel.innerHTML = '<div class="archive-detail-empty" style="color:var(--red)">' + escHtml(err.message || 'Could not correlate concept.') + '</div>';
-  }
+function correlateArchiveTopic() {
+  const text = document.getElementById('archive-map-search').value.trim();
+  const panel = document.getElementById('knowledge');
+  panel.open = true;
+  if (text) traceLibrary(text);
+  else document.getElementById('k-query').focus();
+  panel.scrollIntoView({block:'nearest'});
 }
+
+var traceLibrary = (function(){
+  const get = id => document.getElementById('k-'+id);
+  const panel = document.getElementById('knowledge');
+  const list=get('list'), status=get('status'), view=get('view'), groups=get('groups');
+  let job='', offset=0, seq=0, selected=null, hasStarted=false;
+  function node(parent, tag, text) {
+    const el=document.createElement(tag);
+    el.textContent=text;
+    parent.append(el);
+    return el;
+  }
+  function button(parent, text, act) {
+    const el=node(parent,'button',text);
+    el.type='button'; el.className='btn btn-ghost btn-sm'; el.onclick=act;
+    return el;
+  }
+  function row(parent) {
+    const el=node(parent,'div',''); el.className='kr'; return el;
+  }
+  async function request(body) {
+    const res=await productFetch('/archive/knowledge',body ? {
+      method:'POST', headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
+    } : {});
+    const data=await res.json();
+    if (!res.ok) throw Error(typeof data.detail==='string'?data.detail:'Could not load connected work.');
+    return data;
+  }
+  async function browse(){
+    hasStarted=true;
+    const n=++seq;
+    job=''; view.hidden=true; groups.replaceChildren(); status.textContent='Finding connections…';
+    try {
+      const data=await request();
+      if(n!==seq)return;
+      status.textContent='';
+      function section(title,items){
+        if(!items.length)return;
+        node(groups,'h3',title);
+        const bar=row(groups);
+        let i=0;
+        function more(){
+          items.slice(i,i+6).forEach(g=>button(bar,g.caption,()=>start(g.query,g.caption)));
+          i+=6;
+          if(i<items.length)button(bar,'Show more',ev=>{ev.currentTarget.remove();more();});
+        }
+        more();
+      }
+      section('Saved topics',data.saved.map(query=>({query,caption:query})));
+      const format=g=>({...g, caption:g.label+' · '+g.threads+' threads · '+g.platforms.length+' sources'});
+      section('Recurring names in titles across platforms',data.topics.map(format));
+      section('Same file in different conversations',data.files.map(format));
+      node(groups,'small',data.files.length||data.topics.length?
+        'Showing up to 24 suggestions per group. Trace a name to check actual messages.':
+        'No repeated file or distinctive shared title found. Try a phrase from your messages.');
+    } catch(e){ if(n===seq)status.textContent=e.message; }
+  }
+  function options(id,title,values){
+    const el=get(id), prev=el.value;
+    el.replaceChildren(new Option(title,''));
+    values.forEach(v=>el.add(new Option(v,v)));
+    if(values.includes(prev))el.value=prev;
+  }
+  async function start(query,caption){
+    hasStarted=true;
+    get('query').value=query;
+    selected=caption||query;
+    offset=0; job=''; groups.replaceChildren(); view.hidden=true;
+    get('mode').value='threads'; get('role').value=''; get('platform').value=''; get('hide').checked=false;
+    await update();
+  }
+  async function update(change='', item={}){
+    const n=++seq;
+    status.textContent='Checking stored messages…';
+    try{
+      let data;
+      do {
+        if(n!==seq)return;
+        data=await request({job,query:get('query').value,offset,change,cid:item.cid||'',mid:item.mid||'',
+          mode:get('mode').value,role:get('role').value,platform:get('platform').value,hide_repeats:get('hide').checked});
+        if(n!==seq)return;
+        if(data.running){
+          job=data.job||job;
+          status.textContent='Checking stored messages · '+Number(data.scanned).toLocaleString()+' read';
+          await new Promise(resolve=>setTimeout(resolve,900));
+        }
+      }while(data.running);
+      if(offset && !data.items.length){offset=0;return update();}
+      view.hidden=false;
+      options('platform','All platforms',Object.keys(data.platforms).sort());
+      options('role','All roles',data.roles);
+      status.textContent=selected+' · '+data.threads+' conversations · '+data.matches+
+        (data.topic.startsWith('sha256:')?' file links':' matching messages · '+data.undated+' undated · '+data.repeats+' repeated');
+      get('save').hidden=data.topic.startsWith('sha256:');
+      get('save').textContent=data.saved?'Unsave topic':'Save topic';
+      get('save').onclick=()=>update(data.saved?'unsave':'saved');
+      const y=change?list.scrollTop:0;
+      list.replaceChildren();
+      if(!data.total)node(list,'p','No matches in this view. Try another filter or name.');
+      data.items.forEach(e=>{
+        const card=node(list,'article','');
+        node(card,'small',[e.platform,e.role,e.date?e.date.slice(0,10):'Undated',e.repeat?'Repeated text':'',
+          get('mode').value==='threads'&&e.occurrences>1?e.occurrences+' matching messages':''].filter(Boolean).join(' · '));
+        node(card,'h3',e.title||'Untitled conversation');
+        node(card,'blockquote',e.snippet);
+        node(card,'small','Matched '+e.reason+' · '+e.files+' file references'+(e.shared.length?' · Shared files include '+e.shared.join(', '):''));
+        const actions=row(card);
+        button(actions,e.mid?'Open original message':'Open conversation',async()=>{
+          get('return').hidden=false; get('return').style.display='inline-flex';
+          await openArchiveConversation(e.cid,e.mid||null,undefined,undefined,'Matching passage');
+          document.getElementById('archive-map-detail').scrollIntoView({block:'start'});
+          get('return').onclick=()=>{panel.open=true;card.scrollIntoView({block:'center'});};
+        });
+        const apart=get('mode').value==='separate';
+        if(!apart && e.mid){
+          const sel=node(actions,'select','');sel.setAttribute('aria-label','Label this passage');
+          sel.add(new Option('Add a label','clear'));
+          ['continues','revises','contradicts','implements','quotes','decision','question'].forEach(t=>sel.add(new Option(t,t)));
+          sel.value=e.label||'clear';sel.onchange=()=>update(sel.value,e);
+        }
+        button(actions,apart?'Restore thread':'Keep thread separate',()=>update(apart?'restore':'separate',e));
+      });
+      list.scrollTop=y;
+      const pages=get('pages');pages.replaceChildren();
+      if(offset)button(pages,'Previous',()=>{offset-=20;update();});
+      if(data.total)node(pages,'small',(offset+1)+'–'+(offset+data.items.length)+' of '+data.total);
+      if(offset+20<data.total)button(pages,'Next',()=>{offset+=20;update();});
+    }catch(e){if(n===seq){view.hidden=true;status.textContent=e.message;}}
+  }
+  get('form').onsubmit=ev=>{ev.preventDefault();start(get('query').value);};
+  get('browse').onclick=browse;
+  ['mode','role','platform','hide'].forEach(id=>get(id).onchange=()=>{offset=0;update();});
+  panel.ontoggle=()=>{if(panel.open&&!hasStarted)browse();};
+  return start;
+})();
 
 function _formatWpBytes(n) {
   var b = Number(n || 0);
@@ -7162,7 +7291,7 @@ function triggerAttachFilesToThread(conversationId, targetAttachmentId) {
 }
 
 var archiveReadSequence = 0;
-async function openArchiveConversation(conversationId, focusMessageId, msgOffset, selectedBranch) {
+async function openArchiveConversation(conversationId, focusMessageId, msgOffset, selectedBranch, focusLabel) {
   var readSequence = ++archiveReadSequence;
   if (msgOffset != null && !focusMessageId && selectedBranch === undefined &&
       activeWorkingThreadId === conversationId && activeWorkingThreadDetail) {
@@ -7284,7 +7413,7 @@ async function openArchiveConversation(conversationId, focusMessageId, msgOffset
     }
     if (focusMessageId && panel) {
       var hit = Array.prototype.find.call(panel.querySelectorAll('.archive-message'), function(el){ return el.getAttribute('data-message-id') === String(focusMessageId); });
-      if (hit) { hit.classList.add('archive-message-source'); hit.insertAdjacentHTML('afterbegin', '<div class="archive-source-flag">Where the idea came from</div>'); hit.scrollIntoView({block: 'center'}); }
+      if (hit) { hit.classList.add('archive-message-source'); hit.insertAdjacentHTML('afterbegin', '<div class="archive-source-flag">' + escHtml(focusLabel || 'Where the idea came from') + '</div>'); hit.scrollIntoView({block: 'center'}); }
     }
   } catch (error) {
     if (panel) panel.innerHTML = '<div class="archive-detail-empty">The source conversation could not be opened.</div>';

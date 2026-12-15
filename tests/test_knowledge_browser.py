@@ -1,0 +1,47 @@
+"""Exercise the actual Library without a provider account."""
+import pytest
+from scripts.archive_baseline import fixture
+from tests.test_unified_runtime import UnifiedRuntime
+
+
+def test_connected_work(tmp_path):
+    api=pytest.importorskip("playwright.sync_api")
+    runtime=UnifiedRuntime("local", {"SEED_REFLECTIONS_HOST":"127.0.0.1"}, fastapi=True)
+    try:
+        with api.sync_playwright() as pw:
+            browser=pw.chromium.launch(headless=True)
+            page=browser.new_page()
+            page.set_default_timeout(18000)
+            page.goto(f"http://127.0.0.1:{runtime.port}/consumer",wait_until="domcontentloaded")
+            path=tmp_path/"history.zip"
+            fixture(path)
+            page.locator('#workspace-agent-root input[type=file][multiple]').first.set_input_files(str(path))
+            api.expect(page.locator(".aw-import-receipts")).to_contain_text("Partial",timeout=30000)
+            page.evaluate("switchDashTab('map')")
+            page.locator('#archive-map-search').fill('Discarded draft | Approved draft')
+            page.locator('#correlate-topic-btn').click()
+            api.expect(page.locator('#k-status')).to_contain_text('2 matching messages',timeout=15000)
+            page.locator('#k-mode').select_option('timeline')
+            cards=page.locator('#k-list article')
+            api.expect(cards).to_have_count(2)
+            card=cards.filter(has_text='Discarded draft')
+            card.locator('select').select_option('decision')
+            api.expect(page.locator('#k-status')).to_contain_text('2 matching')
+            page.locator('#k-mode').select_option('marked')
+            api.expect(cards).to_have_count(1)
+            card.get_by_text('Open original message').click()
+            api.expect(page.locator('#archive-map-detail .archive-source-flag')).to_have_text('Matching passage')
+            api.expect(page.locator('#archive-branch-choice')).to_have_value('old')
+            page.set_viewport_size({'width':390,'height':844})
+            page.locator('#k-return').click()
+            assert page.locator('#knowledge').evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+            page.locator('#k-save').click()
+            api.expect(page.locator('#k-save')).to_have_text('Unsave topic')
+            page.reload(wait_until="domcontentloaded")
+            page.evaluate("switchDashTab('map')")
+            page.locator('#knowledge summary').click()
+            page.locator('#k-groups').get_by_text('discarded draft | approved draft').click()
+            api.expect(page.locator('#k-status')).to_contain_text('2 matching messages',timeout=15000)
+            browser.close()
+    finally:
+        runtime.close()
