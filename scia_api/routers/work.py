@@ -165,16 +165,19 @@ BASE_TOOLS = [
     {
         "name": "correlate_across_threads",
         "description": (
-            "Trace how a concept, product, project, or architecture evolved across ALL platforms "
-            "(ChatGPT, Claude, Codex, Gemini, Antigravity) in chronological order. Returns exact cross-platform "
-            "spread, co-occurring concepts, and strictly verbatim cited passages with message ordinals in one call. "
-            "Use this whenever the user asks to connect ideas, synthesize across conversations, or trace evolution."
+            "Trace matching messages across source apps. Use | between alternate names. "
+            "Pages include roles, dates, repeat flags and exact quotes. Keep filters unchanged for next_offset. "
+            "Check user corrections and later statements before inferring intent. Source apps do not identify models."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "topic": {"type": "string", "description": "Concept, project, product, or architecture name to correlate across threads."},
-                "max_threads": {"type": "integer", "minimum": 1, "maximum": 30, "default": 16},
+                "topic": {"type": "string", "description": "One to five literal names separated by |."},
+                "max_threads": {"type": "integer", "minimum": 1, "maximum": 30, "default": 12},
+                "offset": {"type": "integer", "minimum": 0},
+                "platform": {"type": "string", "description": "Exact archive source label, not a model name."},
+                "role": {"type": "string"},
+                "newest": {"type": "boolean"},
             },
             "required": ["topic"],
         },
@@ -1192,6 +1195,8 @@ def _prepare_work_turn(
     )
     archive_search_calls = 0
 
+    trace_cache = {}
+
     def execute_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         nonlocal archive_search_calls
         if isinstance(args, dict) and args.get("__tool_args_error__"):
@@ -1217,16 +1222,25 @@ def _prepare_work_turn(
                     ),
                 }
             topic_str = str(args.get("topic") or "").strip()
-            corr = archive_bridge.correlate_concept_across_archive(
-                runtime,
-                ws_id,
-                topic_str,
-                allowed_ids=project_allowed_ids,
-                max_threads=min(30, max(1, int(args.get("max_threads") or 16))),
-            )
-            for entry in (corr.get("evolution_timeline") or [])[:12]:
-                ords = [int(p["message_ordinal"]) for p in (entry.get("verbatim_passages") or []) if "message_ordinal" in p]
-                note_source(str(entry.get("conversation_id") or ""), str(entry.get("title") or "Untitled"), ords[:5])
+            from scia_api import knowledge
+            from scia_api.routers.knowledge import marks
+            try:
+                topic = ' | '.join(knowledge.terms_for(topic_str))
+                if topic.startswith('sha256:'):
+                    return {"error":"Use Connected work to inspect file matches."}
+                if topic not in trace_cache:
+                    trace_cache.clear()
+                    trace_cache[topic] = knowledge.scan(runtime, ws_id, topic, project_allowed_ids)
+                tags = marks(runtime, (id(runtime), ws_id, session.user_id, active_project_id), topic)
+                corr = knowledge.evidence_page(trace_cache[topic], tags,
+                    offset=max(0,int(args.get('offset') or 0)),
+                    limit=min(30,max(1,int(args.get('max_threads') or 12))),
+                    budget=MAX_TOOL_RESULT_CHARS, platform=str(args.get('platform') or ''),
+                    role=str(args.get('role') or ''), newest=args.get('newest') is True)
+            except ValueError:
+                return {"error":"Narrow the topic to one to five specific names with fewer than 20,001 matching messages."}
+            for entry in corr.get('passages', []):
+                note_source(entry['conversation_id'], entry['title'] or 'Untitled', [entry['message_ordinal']])
             return corr
         if name == "search_archive":
             if strict_attached_only:

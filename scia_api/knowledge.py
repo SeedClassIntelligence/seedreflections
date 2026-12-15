@@ -154,3 +154,47 @@ def scan(runtime, ws, text, allowed=None, progress=None):
         e['shared'] = sorted({name for name, sha, status in files[e['cid']]
                               if status == 'recovered_bytes' and len(shared[sha]) > 1})[:3]
     return dict(events=events, scanned=scanned)
+
+
+def evidence_page(data, tags, *, offset=0, limit=12, budget=8000, platform='', role='', newest=False):
+    """Complete message records only. Every item carries the exact jump target."""
+    import json
+    excluded = {cid for (cid,mid),label in tags.items() if label == 'separate'}
+    platforms = defaultdict(set)
+    rows = []
+    for e in data['events']:
+        if e['cid'] in excluded or (platform and e['platform'] != platform) or (role and e['role'] != role):
+            continue
+        platforms[e['platform']].add(e['cid'])
+        rows.append(e)
+    dated = [e for e in rows if e['date']]
+    if newest:
+        rows = list(reversed(dated)) + [e for e in rows if not e['date']]
+    result = dict(scope="Stored branches and exact names. Platform identifies the source app only. "
+                  "An earliest dated mention cannot establish authorship, adoption or original intent. "
+                  "Labels are user annotations. Repeats are identical text. Follow next_offset for more.",
+                  total_matching_threads=len({e['cid'] for e in rows}), matching_messages=len(rows),
+                  undated=len(rows)-len(dated), repeated=sum(e['repeat'] for e in rows),
+                  platforms_represented={p:len(ids) for p,ids in platforms.items()},
+                  earliest_dated=dated[0]['date'] if dated else None, latest_dated=dated[-1]['date'] if dated else None,
+                  passages=[], offset=offset, next_offset=None)
+    def fits():
+        return len(json.dumps(result,ensure_ascii=False)) <= budget
+    if not fits():
+        result['platform_count'] = len(platforms)
+        result['platforms_represented'] = {}
+    for e in rows[offset:offset+limit]:
+        mark = tags.get((e['cid'],e['mid']), '')
+        result['passages'].append(dict(conversation_id=e['cid'], message_id=e['mid'],
+            message_ordinal=e['ordinal'], title=e['title'][:160], platform=e['platform'], role=e['role'],
+            date=e['date'], verbatim_excerpt=e['snippet'], repeated=e['repeat'],
+            personal_label='' if mark in ('clear','restore') else mark))
+        end = offset+len(result['passages'])
+        result['next_offset'] = end if end < len(rows) else None
+        if not fits():
+            result['passages'].pop()
+            if not result['passages']:
+                return {'error':'The message identifier or source metadata exceeds the tool budget. Open Connected work.'}
+            result['next_offset'] = end-1
+            break
+    return result

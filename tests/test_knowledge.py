@@ -64,3 +64,56 @@ def test_personal_choices_survive_rescan(runtime):
     with pytest.raises(HTTPException):
         api.trace(api.RequestView(job=job),other,runtime)
     assert api.suggestions('',other,runtime)['saved']==[]
+
+
+def test_paged_evidence(runtime):
+    import json
+    data = knowledge.scan(runtime,'w','MyProject | My Project')
+    tags = {('b',''):'separate',('a','m2'):'decision'}
+    offset = 0
+    items = []
+    while offset is not None:
+        page = knowledge.evidence_page(data,tags,offset=offset,budget=965)
+        assert len(json.dumps(page,ensure_ascii=False)) <= 965
+        assert page['matching_messages']==3 and page['undated']==1
+        items.extend(page['passages'])
+        offset = page['next_offset']
+    assert [x['message_id'] for x in items]==['m1','m2','m4']
+    assert items[1]['personal_label']=='decision'
+    assert knowledge.evidence_page(data,{},newest=True)['passages'][0]['message_id']=='m2'
+    assert knowledge.evidence_page(data,{},platform='codex')['matching_messages']==1
+
+
+def test_work_stream_correlates_with_valid_json_pages(tmp_path,monkeypatch):
+    import json
+    from fastapi.testclient import TestClient
+    from scia_api.app import create_app
+    from scia_api.model_gateway_v2 import ModelGatewayV2, GatewayEvent, ToolCall
+    pages=[]
+    def fake(route,messages,tools):
+        matches=[m['content'] for m in messages if isinstance(m.get('content'),str)
+                 and m['content'].startswith("TOOL RESULT (correlate_across_threads")]
+        if matches:
+            pages.append(json.loads(matches[-1].split("\n",1)[1]))
+        if len(pages)<2:
+            yield GatewayEvent(kind="tool_call",tool_call=ToolCall(id="call"+str(len(pages)),
+                name="correlate_across_threads",arguments={"topic":"RareName | NewAlias",
+                    "offset":pages[-1]["next_offset"] if pages else 0,"max_threads":30}))
+        else:
+            yield GatewayEvent(kind="delta",text="Found the matches")
+        yield GatewayEvent(kind="done",prompt_tokens=50,completion_tokens=10,cost_usd=0.0001,model="mock")
+    for store in (knowledge.archive_store,knowledge.tenant_archive_store):
+        monkeypatch.setattr(store,'DB_PATH',tmp_path/'archive.db')
+        store.initialize()
+    monkeypatch.setenv('OPENROUTER_API_KEY','sk-or-test-key-1234567890')
+    app=create_app(mode='local',data_dir=tmp_path/'app',gateway=ModelGatewayV2(monthly_budget_usd=10,transport_fn=fake))
+    app.state.runtime.repo.import_conversations("local",[dict(title="Report",messages=[
+        dict(role="user",content=f"RareName {i} "+("a"*220)) for i in range(35)])],
+        filename="test.json",platform="claude")
+    with TestClient(app) as client:
+        response=client.post('/api/v2/work/stream',json=dict(prompt='Trace RareName',provider='openrouter',
+                                                           model='auto',billed='platform'))
+    assert response.status_code==200 and len(pages)==2
+    assert pages[0]['matching_messages']==35 and pages[0]['next_offset']==pages[1]['offset']
+    ids=[e['message_id'] for page in pages for e in page['passages']]
+    assert len(set(ids))==len(ids)>1
