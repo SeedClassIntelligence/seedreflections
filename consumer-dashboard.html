@@ -2662,17 +2662,24 @@ body {
  #k-graph .kg-leaves{margin:7px 0 14px;padding-left:12px;border-left:2px solid var(--green)}
 }
 #knowledge [hidden]{display:none}
+#knowledge .kr button[aria-pressed=true]{color:var(--green);border-color:var(--green)}
+#knowledge .topic-passages article{padding:16px 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+#knowledge .topic-passages blockquote{white-space:pre-wrap;margin:12px 0;padding:0 16px;border-left:2px solid var(--green);line-height:1.55}
+#knowledge .topic-passages details{margin-top:12px}
+#knowledge .topic-passages summary{font-size:14px;color:var(--text-muted)}
+#k-groups button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 </style>
 <details id="knowledge">
   <summary>Connected work</summary>
   <p>Follow an idea across your Library. Add other names with | between them. All stored branches are included.</p>
   <form class="kr" id="k-form">
     <input type="text" id="k-query" aria-label="Topic and alternate names" placeholder="Project name | abbreviation | previous name" maxlength="610" required>
-    <button class="btn btn-primary">Trace topic</button>
+    <button type="submit" class="btn btn-primary" id="k-quick">Open topic</button>
+    <button type="submit" class="btn btn-ghost" id="k-full">Trace topic</button>
     <button type="submit" class="btn btn-ghost" id="k-discover">Find related ideas</button>
     <button type="button" class="btn btn-ghost" id="k-browse">Browse connections</button>
   </form>
-  <small>Find related ideas compares meaning locally. Large archives can take over an hour the first time. You can leave and return through Browse connections. Describe the idea in a sentence for better suggestions.</small>
+  <small>Open topic checks the index first. Trace topic refreshes the full history. Find related ideas compares meaning locally. Large archives can take over an hour the first time. You can leave and return through Browse connections. Describe the idea in a sentence for better suggestions.</small>
   <div id="k-groups"></div>
   <div role="status" id="k-status"></div>
   <button type="button" class="btn btn-ghost btn-sm" id="k-stop" hidden>Stop scan</button>
@@ -6986,6 +6993,9 @@ var traceLibrary = (function(){
     const el=node(parent,'div',''); el.className='kr'; return el;
   }
   async function request(body,suffix='') {
+    const project=document.getElementById('project-filter')?.value||'';
+    if(body)body={...body,project};
+    else suffix+=(suffix?'&':'?')+'project='+encodeURIComponent(project);
     const res=await productFetch('/archive/knowledge'+suffix,body ? {
       method:'POST', headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
     } : {});
@@ -7013,18 +7023,22 @@ var traceLibrary = (function(){
       button(filterBar,'Filter suggestions',()=>browse(0,field.value));
       if(filter)button(filterBar,'Reset',()=>browse());
       status.textContent='';
+      const auto=row(groups);
+      button(auto,'Organize recurring topics',organize);
+      node(auto,'small','Index up to 12 new names from cross-platform titles in one pass. Your originals stay in place.');
       function section(title,items){
         if(!items.length)return;
         node(groups,'h3',title);
         const bar=row(groups);
         let i=0;
         function more(){
-          items.slice(i,i+6).forEach(g=>button(bar,g.caption,()=>start(g.query,g.caption)));
+          items.slice(i,i+6).forEach(g=>button(bar,g.caption,()=>g.quick?openCards(g.query):start(g.query,g.caption)));
           i+=6;
           if(i<items.length)button(bar,'Show more',ev=>{ev.currentTarget.remove();more();});
         }
         more();
       }
+      section('Indexed topics',data.indexed.filter(t=>!data.saved.includes(t)).map(query=>({query,caption:query,quick:true})));
       section('Saved topics',data.saved.map(query=>({query,caption:query})));
       const format=g=>({...g, caption:g.label+' · '+g.threads+' threads · '+g.platforms.length+' sources'});
       section('Recurring names in titles across platforms ('+data.topic_count+')',data.topics.map(format));
@@ -7037,14 +7051,91 @@ var traceLibrary = (function(){
         'No repeated file or distinctive shared title found. Try a phrase from your messages.');
     } catch(e){ if(n===seq)status.textContent=e.message; }
   }
-  async function jump(e,card){
+  async function openCards(query, cue='', cursor=0) {
+    const n=++seq;
+    hasStarted=true;job='';view.hidden=true;groups.replaceChildren();
+    get('stop').hidden=true;get('query').value=query;
+    status.textContent='Checking indexed passages against their sources…';
+    try{
+      const {cards}=await request({mode:'cards',query,cue,offset:cursor});
+      if(n!==seq)return;
+      if(!cards || !cards.items.length){
+        await start(query);
+        return;
+      }
+      const stamp=new Date(cards.built).toLocaleString();
+      status.textContent='Indexed '+stamp+' · Showing '+(cursor+1)+'–'+(cursor+cards.items.length)+' of '+cards.total+
+        ' passages. Refresh the full history to include later imports.';
+      const tools=row(groups);
+      button(tools,'Refresh full history',()=>start(query));
+      button(tools,'Look beyond these words',()=>start(query,null,true));
+      const labels={purpose:'Purpose',revision:'Changes',decision:'Decisions',method:'Methods',
+        implementation:'Implementation',proposal:'Proposals',question:'Questions'};
+      const tabs=row(groups);
+      for(const [key,title] of Object.entries({'':'All passages',...labels})){
+        if(key&&!cards.counts[key])continue;
+        const tab=button(tabs,title+(key?' · '+cards.counts[key]:''),()=>openCards(query,key));
+        tab.setAttribute('aria-pressed',String(cue===key));
+      }
+      node(groups,'small','Grouped by wording and your labels. Check the original before treating a statement as a decision.');
+      const shelf=node(groups,'div','');
+      shelf.className='topic-passages';
+      for(const e of cards.items){
+        const card=node(shelf,'article','');
+        const heading=node(card,'div','');
+        heading.className='kr';
+        node(heading,'strong',e.title||'Untitled conversation');
+        node(heading,'small',[e.platform,e.role,e.date?e.date.slice(0,10):'Undated'].join(' · '));
+        if(e.label)node(card,'small','Your label · '+e.label);
+        else if(e.groups.length)node(card,'small',e.groups.map(g=>labels[g]).join(' · ')+' wording');
+        if(e.confirmed)node(card,'small',' · Confirmed connection');
+        if(e.repeat)node(card,'small',' · Repeated passage');
+        node(card,'blockquote',e.snippet);
+        button(card,'Open original message',()=>jump(e,card));
+        for(const turn of e.nearby){
+          const note=node(card,'details','');
+          node(note,'summary','Nearby user message · possible correction');
+          node(note,'blockquote',turn.snippet);
+          button(note,'Open nearby message',()=>jump(turn,card,'Nearby user message'));
+        }
+      }
+      const nav=row(groups);
+      if(cursor)button(nav,'Previous passages',()=>openCards(query,cue,Math.max(0,cursor-12)));
+      if(cards.next_offset!=null)button(nav,'Next passages',()=>openCards(query,cue,cards.next_offset));
+      if(cue || cursor)status.scrollIntoView({block:'nearest'});
+    }catch(e){if(n===seq)status.textContent=e.message;}
+  }
+  async function organize(){
+    const n=++seq;
+    hasStarted=true;job='';groups.replaceChildren();view.hidden=true;
+    get('stop').hidden=true;status.textContent='Finding recurring names…';
+    try{
+      while(n===seq){
+        const data=await request({mode:'organize',job});
+        if(n!==seq)return;
+        if(!data.running){
+          get('stop').hidden=true;
+          await browse();
+          if(n+1===seq)status.textContent=(data.organized.length?
+            'Indexed '+data.organized.length+' topics.':'No new recurring topics were indexed.')+
+            (data.skipped.length?' Too broad to index together: '+data.skipped.join(', ')+'. Use a narrower topic.':'');
+          return;
+        }
+        job=data.job||job;
+        get('stop').hidden=false;
+        status.textContent='Organizing topics · '+Number(data.scanned).toLocaleString()+' messages read';
+        await new Promise(resolve=>setTimeout(resolve,1200));
+      }
+    }catch(e){if(n===seq){get('stop').hidden=true;status.textContent=e.message;}}
+  }
+  async function jump(e,card,flag='Matching passage'){
     const back=get('return');
     back.hidden=false; back.style.display='inline-flex';
     back.onclick=()=>{
       panel.open=true;
       (card.isConnected?card:panel).scrollIntoView({block:'center'});
     };
-    await openArchiveConversation(e.cid,e.mid||null,undefined,undefined,'Matching passage');
+    await openArchiveConversation(e.cid,e.mid||null,undefined,undefined,flag);
     const detail=document.getElementById('archive-map-detail');
     (detail.querySelector('.archive-message-source')||detail).scrollIntoView({block:'center'});
   }
@@ -7110,6 +7201,7 @@ var traceLibrary = (function(){
         if(get('mode').value==='related')status.textContent=selected+' · '+data.threads+' possible connections. Check the passage before confirming.';
       }else get('counts').textContent=data.linked?data.linked+' confirmed':'';
       if(get('mode').value==='brief')status.textContent='Evidence brief · Dated passages only. Earliest user purpose and latest examples by category. Your labels take priority over wording clues. Check the original exchange before relying on a conclusion.';
+      if(data.catalog_error)status.textContent+=' The topic index could not be updated. These results are from the full trace.';
       drawMap(data);
       const sources=get('sources'),highlights=get('highlights');
       sources.replaceChildren();highlights.replaceChildren();
@@ -7243,7 +7335,17 @@ var traceLibrary = (function(){
       ()=>update(e.confirmed?'unlink':'link',e));
     button(actions,apart?'Restore thread':'Keep thread separate',()=>update(apart?'restore':'separate',e));
   }
-  get('form').onsubmit=ev=>{ev.preventDefault();start(get('query').value,null,ev.submitter===get('discover'));};
+  get('form').onsubmit=ev=>{
+    ev.preventDefault();
+    if(!ev.submitter||ev.submitter===get('quick'))openCards(get('query').value);
+    else start(get('query').value,null,ev.submitter===get('discover'));
+  };
+  document.getElementById('project-filter')?.addEventListener('change',()=>{
+    ++seq; job=''; hasStarted=false; view.hidden=true;get('stop').hidden=true;
+    groups.replaceChildren();status.textContent='';get('query').value='';
+    get('return').hidden=true;get('return').style.display='none';
+    if(panel.open)browse();
+  });
   get('stop').onclick=async()=>{
     const n=++seq;
     get('stop').hidden=true;

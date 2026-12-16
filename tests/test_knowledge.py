@@ -104,7 +104,8 @@ def test_paged_evidence(runtime):
     assert knowledge.evidence_page(data,{},platform='codex')['matching_messages']==1
 
 
-def test_work_stream_correlates_with_valid_json_pages(tmp_path,monkeypatch):
+@pytest.mark.parametrize('indexed',[False,True])
+def test_work_stream_correlates_with_valid_json_pages(tmp_path,monkeypatch,indexed):
     import json
     from fastapi.testclient import TestClient
     from scia_api.app import create_app
@@ -131,9 +132,15 @@ def test_work_stream_correlates_with_valid_json_pages(tmp_path,monkeypatch):
         dict(role="user",content=f"RareName {i} "+("a"*220)) for i in range(35)])],
         filename="test.json",platform="claude")
     with TestClient(app) as client:
+        if indexed:
+            res=client.post('/api/v2/archive/knowledge',json=dict(query='RareName | NewAlias'))
+            assert res.status_code==200, res.status_code
+            api._jobs[res.json()['job']]['future'].result(timeout=10)
+            monkeypatch.setattr(knowledge,'scan',lambda *args,**kw:pytest.fail('rescanned'))
         response=client.post('/api/v2/work/stream',json=dict(prompt='Trace RareName',provider='openrouter',
                                                            model='auto',billed='platform'))
     assert response.status_code==200 and len(pages)==2
+    assert ('indexed_at' in pages[0]) == indexed
     assert pages[0]['matching_messages']==35 and pages[0]['next_offset']==pages[1]['offset']
     ids=[e['message_id'] for page in pages for e in page['passages']]
     assert len(set(ids))==len(ids)>1
