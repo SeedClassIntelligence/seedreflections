@@ -139,7 +139,7 @@ def _scan(runtime, ws, text, allowed, progress, engine, pins):
     pattern = re.compile(r'(?<!\w)(?:'+'|'.join(map(re.escape, sorted(terms,key=len,reverse=True)))+r')(?!\w)', re.I)
     events, seen, files = [], set(), defaultdict(list)
     scanned = 0
-    for connect, prefix, scoped in sources(runtime, ws):
+    for store, (connect, prefix, scoped) in enumerate(sources(runtime, ws)):
         with connect() as db:
             schema = tables(db)
             if prefix+'messages' not in schema:
@@ -162,34 +162,8 @@ def _scan(runtime, ws, text, allowed, progress, engine, pins):
             if digest:
                 continue
 
-            def rows():
-                if not info:
-                    return
-                # Apply project membership before loading message bodies or parsing
-                # supplemental branches. Bind one JSON array even for large scopes.
-                args = [ws] if scoped else []
-                selection = where
-                branch_selection = " WHERE p.workspace_id=?"
-                branch_args = [ws]
-                if allowed is not None:
-                    members = json.dumps(list(info))
-                    predicate = "conversation_id IN (SELECT value FROM json_each(?))"
-                    selection += (" AND " if scoped else " WHERE ") + predicate
-                    args.append(members)
-                    branch_selection += " AND p." + predicate
-                    branch_args.append(members)
-                yield from db.execute(f"""SELECT conversation_id,id,ordinal,role,created_at,content
-                                           FROM {prefix}messages"""+selection, args)
-                if 'thread_paths' in schema:
-                    yield from db.execute("""SELECT conversation_id,json_extract(j.value,'$.id'),
-                        json_extract(j.value,'$.ordinal'),json_extract(j.value,'$.role'),
-                        json_extract(j.value,'$.created_at'),json_extract(j.value,'$.content')
-                        FROM thread_paths p JOIN json_each(p.graph,'$.supplemental') j"""
-                                          + branch_selection, branch_args)
-
-            for cid, mid, ordinal, role, when, body in rows():
-                if cid not in info or not body:
-                    continue
+            for branch, cid, mid, ordinal, role, when, body in message_rows(
+                    db,prefix,scoped,ws,schema,info,allowed):
                 scanned += 1
                 if progress and scanned % (25 if engine else 500) == 0:
                     progress(scanned)
@@ -200,10 +174,15 @@ def _scan(runtime, ws, text, allowed, progress, engine, pins):
                             title,platform = info[cid]
                             restored[cid] = dict(cid=cid,mid=mid,ordinal=ordinal,role=role,date=stamp(when),
                                 title=title,platform=platform,snippet=snippet,reason=text,offset=i*480,
-                                repeat=False,semantic=True,confirmed=True)
+                                repeat=False,semantic=True,confirmed=True,
+                                store=store, supplemental=branch, body_hash=hashlib.sha256(body.encode()).hexdigest())
                             break
                 if engine:
+                    previous = engine.best.get(cid)
                     engine.consider(cid,mid,ordinal,role,stamp(when),body,*info[cid])
+                    if previous is not engine.best.get(cid):
+                        engine.best[cid].update(store=store, supplemental=branch,
+                                                body_hash=hashlib.sha256(body.encode()).hexdigest())
                 lower = body.lower()
                 if not any(t in lower for t in terms):
                     continue
@@ -215,6 +194,8 @@ def _scan(runtime, ws, text, allowed, progress, engine, pins):
                 events.append(dict(cid=cid, mid=mid, title=title, platform=platform,
                     date=stamp(when), role=role or 'unknown', ordinal=ordinal,
                     snippet=body[max(0,hit.start()-100):hit.end()+200], reason=hit.group(),
+                    store=store, supplemental=branch, offset=max(0,hit.start()-100),
+                    body_hash=hashlib.sha256(body.encode()).hexdigest(),
                     fingerprint=hashlib.sha256(body.strip().encode()).digest()))
                 if len(events) > 20000:
                     raise ValueError("Over 20,000 matches. Narrow the subject or choose a project.")
@@ -346,3 +327,32 @@ def evidence_page(data, tags, *, offset=0, limit=12, budget=8000, platform='', r
             result['next_offset'] = end-1
             break
     return result
+
+
+def message_rows(db, prefix, scoped, ws, schema, info, allowed):
+    """Stream only permitted normal and recovered turns for tracing and cataloging."""
+    if not info:
+        return
+    selection = " WHERE workspace_id=?" if scoped else ""
+    args = [ws] if scoped else []
+    branch_selection = " WHERE p.workspace_id=?"
+    branch_args = [ws]
+    if allowed is not None:
+        members = json.dumps(list(info))
+        predicate = "conversation_id IN (SELECT value FROM json_each(?))"
+        selection += (" AND " if scoped else " WHERE ") + predicate
+        args.append(members)
+        branch_selection += " AND p." + predicate
+        branch_args.append(members)
+    for row in db.execute(f"""SELECT conversation_id,id,ordinal,role,created_at,content
+                               FROM {prefix}messages"""+selection, args):
+        if row[0] in info and row[5]:
+            yield (False,*row)
+    if 'thread_paths' in schema:
+        for row in db.execute("""SELECT conversation_id,json_extract(j.value,'$.id'),
+                json_extract(j.value,'$.ordinal'),json_extract(j.value,'$.role'),
+                json_extract(j.value,'$.created_at'),json_extract(j.value,'$.content')
+                FROM thread_paths p JOIN json_each(p.graph,'$.supplemental') j"""
+                              + branch_selection, branch_args):
+            if row[0] in info and row[5]:
+                yield (True,*row)

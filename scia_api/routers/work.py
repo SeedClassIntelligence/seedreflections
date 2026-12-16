@@ -167,12 +167,14 @@ BASE_TOOLS = [
         "description": (
             "Trace matching messages across source apps. Use | between alternate names. "
             "Pages include roles, dates, repeat flags and exact quotes. Keep filters unchanged for next_offset. "
-            "Check user corrections and later statements before inferring intent. Source apps do not identify models."
+            "Check user corrections and later statements before inferring intent. Source apps do not identify models. "
+            "Use full_history for comprehensive, current or chronological questions. Indexed previews may omit new material."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "topic": {"type": "string", "description": "One to five literal names separated by |."},
+                "full_history": {"type": "boolean", "description": "Refresh the full authorized trace instead of the indexed preview."},
                 "max_threads": {"type": "integer", "minimum": 1, "maximum": 30, "default": 12},
                 "offset": {"type": "integer", "minimum": 0},
                 "platform": {"type": "string", "description": "Exact archive source label, not a model name."},
@@ -1229,6 +1231,23 @@ def _prepare_work_turn(
                 if topic.startswith('sha256:'):
                     return {"error":"Use Connected work to inspect file matches."}
                 tags = marks(runtime, (id(runtime), ws_id, session.user_id, active_project_id), topic)
+                if (not args.get("full_history") and not args.get("newest") and
+                        not explicit_attached_ids and topic not in trace_cache):
+                    import sqlite3
+                    import logging
+                    from scia_api import topic_catalog
+                    try:
+                        preview = topic_catalog.packet(runtime,(id(runtime),ws_id,session.user_id,active_project_id),
+                            project_allowed_ids,topic,tags,MAX_TOOL_RESULT_CHARS,
+                            limit=int(args.get("max_threads") or 12),offset=max(0,int(args.get("offset") or 0)),
+                            platform=str(args.get("platform") or ""),role=str(args.get("role") or ""))
+                    except (OSError,sqlite3.Error):
+                        logging.exception("Catalog unavailable; tracing original messages")
+                        preview=None
+                    if preview:
+                        for entry in preview['passages']:
+                            note_source(entry['conversation_id'],entry['title'] or 'Untitled',[entry['message_ordinal']])
+                        return preview
                 if topic not in trace_cache:
                     trace_cache.clear()
                     trace_cache[topic] = knowledge.scan(runtime, ws_id, topic, project_allowed_ids, tags=tags)

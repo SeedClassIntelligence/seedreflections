@@ -1,4 +1,6 @@
 """Personal Library views. No prompt, external provider or write to original evidence."""
+import sqlite3
+import logging
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock, Timer, Event
@@ -8,7 +10,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from scia_api import knowledge
+from scia_api import knowledge, topic_catalog
 from scia_api.deps import get_runtime, require_authenticated
 from scia_api.routers.projects import get_project_store
 
@@ -74,7 +76,12 @@ def suggestions(project: str = '', session=Depends(require_authenticated), runti
                        if j['key']==key and j['allowed']==allowed and j['semantic']
                        and not j['cancel'].is_set() and (not j['future'].done() or
                        (monotonic()-j['last']<=900 and j['future'].exception() is None))), None)
-    return dict(recent=recent, saved=marks(runtime,key), topics=topics[start:start+24], files=files[start:start+24],
+    try:
+        indexed = topic_catalog.recent(runtime,key,allowed,search,start)
+    except (OSError,sqlite3.Error):
+        logging.exception("Could not list indexed topics")
+        indexed = []
+    return dict(recent=recent, indexed=indexed, saved=marks(runtime,key), topics=topics[start:start+24], files=files[start:start+24],
                 topic_count=len(topics), file_count=len(files), more=max(len(topics),len(files))>start+24)
 
 
@@ -92,7 +99,7 @@ def expire(jid):
         timer.start()
 
 
-def submit(runtime, key, allowed, topic, semantic=False):
+def submit(runtime, key, allowed, topic, semantic=False, organize=False):
     with _lock:
         for jid, job in list(_jobs.items()):
             if job['future'].done() and monotonic()-job['last'] > 900:
@@ -101,7 +108,7 @@ def submit(runtime, key, allowed, topic, semantic=False):
             if job['key'] == key and job['semantic'] == semantic:
                 if job['future'].done():
                     del _jobs[jid]
-                elif topic == job['topic'] and allowed == job['allowed'] and not job['cancel'].is_set():
+                elif organize == job['organize'] and topic == job['topic'] and allowed == job['allowed'] and not job['cancel'].is_set():
                     job['last'] = monotonic()
                     return jid
                 else:
@@ -113,7 +120,7 @@ def submit(runtime, key, allowed, topic, semantic=False):
         if len(_jobs) >= 6:
             raise HTTPException(429, "Library is busy. Try again in a few minutes.")
         jid = uuid4().hex
-        job = dict(key=key, semantic=semantic, topic=topic, last=monotonic(), allowed=allowed, scanned=0)
+        job = dict(key=key, organize=organize, semantic=semantic, topic=topic, last=monotonic(), allowed=allowed, scanned=0)
         tags = marks(runtime,key,topic)
         job['cancel'] = Event()
 
@@ -123,7 +130,21 @@ def submit(runtime, key, allowed, topic, semantic=False):
                 raise InterruptedError('Trace stopped')
 
         pool = _semantic_pool if semantic else _pool
-        job['future'] = pool.submit(knowledge.scan, runtime, key[1], topic, allowed, progress, semantic, tags)
+        def run():
+            if organize:
+                names = [g['query'].lower() for g in knowledge.catalog(runtime,key[1],allowed)
+                         if not g['file']]
+                previous = set(topic_catalog.recent(runtime,key,allowed,limit=-1))
+                names = [name for name in names if name not in previous]
+                return topic_catalog.organize(runtime,key,allowed,names,progress)
+            result=knowledge.scan(runtime,key[1],topic,allowed,progress,semantic,tags)
+            if not job['cancel'].is_set() and not result.get('catalog_error'):
+                topic_catalog.remember(runtime,key,allowed,topic,result)
+            for e in result['events'] + result.get('candidates',[]):
+                e.pop('body_hash',None)
+            return result
+
+        job['future'] = pool.submit(run)
         # Allow a reader to return after a long first index, even if the tab closed.
         def completed(_):
             job['last'] = monotonic()
@@ -137,10 +158,22 @@ def submit(runtime, key, allowed, topic, semantic=False):
 def trace(body: RequestView, session=Depends(require_authenticated), runtime=Depends(get_runtime)):
     key, allowed = scope(runtime,session,body.project)
     if not body.job:
+        if body.mode == 'organize':
+            return dict(job=submit(runtime,key,allowed,'',organize=True),running=True,scanned=0)
         try:
             topic = ' | '.join(knowledge.terms_for(body.query))
         except ValueError as exc:
             raise HTTPException(422,str(exc)) from None
+        if body.mode == 'cards':
+            if body.cue and body.cue not in topic_catalog.GROUPS:
+                raise HTTPException(422,'Unknown topic group')
+            try:
+                cards=topic_catalog.page(runtime,key,allowed,topic,marks(runtime,key,topic),
+                                         group=body.cue,offset=body.offset)
+            except (sqlite3.Error,OSError):
+                logging.exception('Index unavailable. Use the full trace.')
+                cards=None
+            return dict(cards=cards)
         return dict(job=submit(runtime,key,allowed,topic,body.semantic), running=True, scanned=0)
     with _lock:
         job = _jobs.get(body.job)
@@ -163,6 +196,8 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
         if isinstance(exc,(ImportError,FileNotFoundError)) and job['semantic']:
             raise HTTPException(503,"Local semantic encoder missing. Use Trace topic for exact matches.") from None
         raise HTTPException(503,"Trace failed. No partial results shown. Retry the search.") from None
+    if job['organize']:
+        return dict(running=False,**data)
     topic = job['topic']
     candidates = data.get('candidates', [])
     def identity(e):
@@ -245,7 +280,7 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
         history = knowledge.history(rows)
         rows = [(dict(x['passage'],section=x['category'],personal=x['personal']),
                  x['category'] if x['personal'] else '') for x in history]
-    return dict(running=False, categories=dict(categories), semantic='index' in data, index=data.get('index',{}),
+    return dict(running=False, catalog_error=data.get('catalog_error',False), categories=dict(categories), semantic='index' in data, index=data.get('index',{}),
                 suggested=len(suggestions), weaker=weaker, linked=len(linked), highlights=highlights, distribution={k:len(v) for k,v in visible.items()}, topic=topic, scanned=data['scanned'], matches=sum(counts.values()),
                 threads=len(counts), undated=undated, repeats=repeats, total=len(rows), saved=tags.get(('',''))=='saved',
                 platforms={p:len(ids) for p,ids in platforms.items()}, roles=sorted(roles),
