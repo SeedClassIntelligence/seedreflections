@@ -6,6 +6,14 @@
 # Keeps 30 days.
 set -euo pipefail
 APP=/opt/seedreflections
+# Explicit opt-in only. Never fill a small disk or prune old snapshots when
+# the configured remote backup fails. Pre-deploy checks take a full set too.
+if [ -f /opt/sr-r2/enabled ]; then
+  umask 077
+  cd /opt/sr-r2
+  /usr/bin/python3 -B /opt/sr-r2/r2_nightly.py nightly | tee -a /var/backups/seedreflections/r2-receipts.jsonl
+  exit 0
+fi
 OUT=/var/backups/seedreflections
 DB_ONLY=0
 STALE_HOURS=0
