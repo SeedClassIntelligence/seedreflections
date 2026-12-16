@@ -2,6 +2,18 @@
 
 This is the knowledge organization phase requested after thread reconstruction. It addresses parts of Releases 3 and 4 of the build plan. Adapter conformance in Release 2 remains separate.
 
+## Automatic organization after import (Phase 3)
+
+Open **Library > Conversations > Connected work > Browse connections** with all projects selected. **From your imports** shows names found automatically. Select one to open source passages, then filter by source or type of evidence. A particular project has its own narrower catalog. If the name you want is missing, use **Trace topic** with alternate spellings or **Find related ideas** with a description.
+
+The organizer checks committed imports on app startup and every 30 seconds between runs. Upload and sync notifications can wake it sooner. Imports finish independently. While the organizer works, the Library shows its status and an untouched list can refresh automatically. **Check progress** refreshes it on demand. Delayed indexing retries automatically. Full traces remain available.
+
+- The organizer considers up to 12 distinctive names from titles, preferring those shared across apps and then across conversations. It looks for acronyms and names with internal capitals. It can miss lowercase names, other scripts and ideas absent from titles. A title alone does not establish a connection.
+- An automatic topic contains literal matches in messages and recovered text, with up to 20,000 distinct matching messages per name. Oversized names are set aside while they remain selected. Try a more specific phrase. File contents outside recovered text still need separate review.
+- Topics are shared only within the unrestricted workspace. Personal traces, saved searches, confirmations and exclusions remain scoped to the member and project. A change in the top names can rotate a topic out of this list. Save an important search to keep it accessible. Nothing here renames, merges or moves an original conversation.
+- A new name needs a historical pass. Established names update from new or changed conversations based on import IDs and conversation metadata. Changes made outside the import process can require a manual trace. A new import invalidates older preview generations. If another import arrives mid-scan, the worker retains progress under the earlier revision and catches up before serving it. An unchanged workspace requires no message scan.
+- The organizer uses the existing topic database and a background thread in the API process. It records a workspace import fingerprint, per-thread metadata fingerprints and passage addresses. No external model, scheduler or new cloud service is required. Leave room for transaction files and backups. If the database reaches its size limit, check available space and server logs before retrying.
+
 ## Open indexed topics (Phase 3)
 
 In **Library > Conversations > Connected work**, enter a topic and choose **Open topic**. The first lookup can take time because it traces the original messages. Later visits can open a page of up to 12 passages directly from the catalog. The date above the results shows when the index was built. **Refresh full history** or **Trace topic** includes subsequent imports and edits. Use **Find related ideas** for a new search by meaning.
@@ -10,7 +22,7 @@ In **Library > Conversations > Connected work**, enter a topic and choose **Open
 - Choose a source app or explore purpose, changes, decisions, methods, implementation, proposals and questions. A passage can belong to several groups. Wording gives clues and a personal label can override the grouping. The preview makes room for an early dated user statement of purpose, later changes and different apps. It can still miss an important passage. Use the full timeline for chronology.
 - Open the original message to check who said it and read the surrounding exchange. A possible correction from the next two turns in the main transcript is shown separately. Recovered alternate turns do not borrow context from that transcript. An app name cannot establish which model wrote a reply. An early mention cannot establish who originated an idea.
 
-The catalog links a topic to passages across conversations. One passage can be reached through multiple topics without moving or merging files or conversations. The current implementation uses topics and evidence groups inside Connected work. It does not build a complete project hierarchy or assign every incoming message automatically.
+The catalog links a topic to passages across conversations. One passage can be reached through multiple topics without moving or merging files or conversations. Connected work uses topics and evidence groups. The automatic list is a starting point. A complete project hierarchy and classification of every message remain outside this feature.
 
 ### Retrieval and storage
 
@@ -77,4 +89,4 @@ Run `python scripts/check_knowledge.py /path/to/archive.db "Orchid Harbor | OHX"
 
 Add `--semantic` to also check suggestion origins and confirmation/undo using a temporary vector cache. A successful source check proves the excerpt exists. Relevance requires separate judgment.
 
-Run `python -m pytest tests/test_topic_catalog.py tests/test_knowledge.py tests/test_knowledge_browser.py tests/test_semantic_discovery.py` for synthetic tests with the encoder installed. The browser test needs Playwright Chromium and the built workspace embed.
+Run `python -m pytest tests/test_auto_topics.py tests/test_topic_catalog.py tests/test_knowledge.py tests/test_knowledge_browser.py tests/test_semantic_discovery.py` for synthetic tests with the encoder installed. The browser test needs Playwright Chromium and the built workspace embed.

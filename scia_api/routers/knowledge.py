@@ -59,28 +59,7 @@ class RequestView(BaseModel):
     mid: str = Field('', max_length=512)
 
 
-@router.get("")
-def suggestions(project: str = '', session=Depends(require_authenticated), runtime=Depends(get_runtime),
-                search: str = '', start: int = 0):
-    key, allowed = scope(runtime, session, project)
-    groups = knowledge.catalog(runtime, session.workspace_id, allowed)
-    if len(search) > 180 or start < 0:
-        raise HTTPException(422, 'Invalid suggestion filter')
-    if search.strip():
-        groups = [g for g in groups if search.strip().casefold() in str(g['label']).casefold()]
-    topics = [g for g in groups if not g['file']]
-    files = [g for g in groups if g['file']]
-    with _lock:
-        recent = next((dict(job=jid, topic=j['topic'], scanned=j['scanned'], done=j['future'].done())
-                       for jid,j in _jobs.items()
-                       if j['key']==key and j['allowed']==allowed and j['semantic']
-                       and not j['cancel'].is_set() and (not j['future'].done() or
-                       (monotonic()-j['last']<=900 and j['future'].exception() is None))), None)
-    try:
-        indexed = topic_catalog.recent(runtime,key,allowed,search,start,limit=25)
-    except (OSError,sqlite3.Error):
-        logging.exception("Could not list indexed topics")
-        indexed = []
+def automatic_status(runtime, session, project, allowed):
     automatic = None
     organizer = getattr(runtime,'import_organizer',None)
     if organizer and not project and allowed is None:
@@ -98,6 +77,34 @@ def suggestions(project: str = '', session=Depends(require_authenticated), runti
         except (OSError,sqlite3.Error):
             logging.exception('Could not read automatic topic status')
             automatic = dict(status='retrying')
+    return automatic
+
+
+@router.get("")
+def suggestions(project: str = '', session=Depends(require_authenticated), runtime=Depends(get_runtime),
+                search: str = '', start: int = 0, status_only: bool = False):
+    key, allowed = scope(runtime, session, project)
+    automatic = automatic_status(runtime,session,project,allowed)
+    if status_only:
+        return dict(automatic=automatic)
+    groups = knowledge.catalog(runtime, session.workspace_id, allowed)
+    if len(search) > 180 or start < 0:
+        raise HTTPException(422, 'Invalid suggestion filter')
+    if search.strip():
+        groups = [g for g in groups if search.strip().casefold() in str(g['label']).casefold()]
+    topics = [g for g in groups if not g['file']]
+    files = [g for g in groups if g['file']]
+    with _lock:
+        recent = next((dict(job=jid, topic=j['topic'], scanned=j['scanned'], done=j['future'].done())
+                       for jid,j in _jobs.items()
+                       if j['key']==key and j['allowed']==allowed and j['semantic']
+                       and not j['cancel'].is_set() and (not j['future'].done() or
+                       (monotonic()-j['last']<=900 and j['future'].exception() is None))), None)
+    try:
+        indexed = topic_catalog.recent(runtime,key,allowed,search,start,limit=25,personal_only=automatic is not None)
+    except (OSError,sqlite3.Error):
+        logging.exception("Could not list indexed topics")
+        indexed = []
     return dict(recent=recent, automatic=automatic, indexed=indexed[:24], saved=marks(runtime,key), topics=topics[start:start+24], files=files[start:start+24],
                 topic_count=len(topics), file_count=len(files), more=len(indexed)>24 or max(len(topics),len(files))>start+24)
 

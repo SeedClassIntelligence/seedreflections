@@ -141,9 +141,7 @@ def test_uploaded_archive_organizes_without_a_manual_trace(tmp_path):
             page.evaluate("switchDashTab('map')")
             page.locator('#knowledge summary').click()
             api.expect(page.locator('#k-organizer')).to_be_visible()
-            if page.get_by_text('Check progress',exact=True).is_visible():
-                page.get_by_text('Check progress',exact=True).click()
-            api.expect(page.locator('#k-organizer')).to_contain_text('1 automatic topic')
+            api.expect(page.locator('#k-organizer')).to_contain_text('1 automatic topic',timeout=15000)
             page.locator('#k-groups').get_by_text('rosegarden',exact=True).click()
             api.expect(page.locator('.topic-passages article')).to_have_count(2)
             assert page.locator('#knowledge').evaluate("e=>e.scrollWidth<=e.clientWidth+1")

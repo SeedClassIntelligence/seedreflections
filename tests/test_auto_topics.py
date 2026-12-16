@@ -113,3 +113,50 @@ def test_concurrent_import_defers_publication(runtime):
     runtime.import_organizer.reconcile()
     assert auto.state(runtime,'work')['scanned']==1
     assert read(runtime)['total']==2
+
+
+def test_automatic_topics_do_not_compete_for_a_shared_match_limit(runtime,monkeypatch):
+    cid=ingest(runtime,'Synthetic archive')
+    def simulated(*args):
+        for i in range(20001):
+            text='TooBroad'
+            if i<17000:
+                text+=' AlphaTeam BetaTeam OtherTeam'
+            yield False,cid,str(i),i,'user','2025-01-01',text
+    monkeypatch.setattr(knowledge,'message_rows',simulated)
+    names=['toobroad','alphateam','betateam','otherteam']
+    groups,count,skipped=catalog.collect(runtime,'work',None,names,compact=True)
+    assert count==20001
+    assert skipped==['toobroad']
+    assert not groups['toobroad']
+    assert sum(map(len,groups.values()))==51000
+
+
+def test_automatic_status_is_private_and_worker_catches_up_without_notification(runtime):
+    import time
+    rt=runtime
+    runner=auto.ImportOrganizer(rt,interval=0.1)
+    rt.import_organizer=runner
+    ingest(rt,'RoseGarden from an earlier import')
+    def wait_for_index():
+        stop=time.monotonic()+10
+        while time.monotonic()<stop:
+            if auto.state(rt,'work').get('revision')==catalog.current_revision(rt,'work'):
+                return
+            time.sleep(.05)
+        pytest.fail('Automatic import check did not finish')
+    runner.start()
+    try:
+        wait_for_index()
+        ingest(rt,'RoseGarden from an import without a notification')
+        wait_for_index()
+        s=NS(user_id='one',workspace_id='work')
+        result=api.suggestions(runtime=rt,session=s)
+        assert result['automatic']['topics']==['rosegarden']
+        assert result['indexed']==[]
+        assert api.suggestions(runtime=rt,session=s,status_only=True)=={'automatic':result['automatic']}
+        assert read(rt)['total']==2
+        assert not api.suggestions(runtime=rt,session=NS(user_id='other',workspace_id='other'))['automatic']
+    finally:
+        runner.close()
+    assert not runner.thread.is_alive()

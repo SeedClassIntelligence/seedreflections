@@ -151,13 +151,14 @@ def current_revision(runtime,ws):
     return import_revisions(runtime,ws).get(ws,'')
 
 
-def recent(runtime, key, allowed, search='', start=0, limit=24):
+def recent(runtime, key, allowed, search='', start=0, limit=24, *, personal_only=False):
     with connect(runtime) as db:
         if db is None:
             return []
+        personal,shared = owners(key,allowed)
         return [r[0] for r in db.execute("""SELECT topic FROM topics WHERE owner IN (?,?) AND access=?
             AND instr(topic,?)>0 GROUP BY topic ORDER BY max(built) DESC,topic LIMIT ? OFFSET ?""",
-            (*owners(key,allowed),access(allowed),search.strip().lower(),limit,start))]
+            (personal,personal if personal_only else shared,access(allowed),search.strip().lower(),limit,start))]
 
 
 def _read(conn, prefix, scoped, ws, row):

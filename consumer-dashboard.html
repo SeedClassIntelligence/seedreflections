@@ -7039,6 +7039,20 @@ var traceLibrary = (function(){
             'Your imports are saved. Topic indexing is delayed and will retry automatically. You can still trace a topic.':
             'Organizing imported conversations in the background. You can keep working.');
           button(line,'Check progress',()=>browse(startAt,filter));
+          // Refresh an untouched list once indexing finishes. Never replace a reader's
+          // search, expanded section or selection while they are using it.
+          let engaged=false;
+          groups.onpointerdown=()=>{engaged=true;};
+          const watch=async()=>{
+            if(n!==seq||!panel.open||engaged||field.value!==filter||groups.contains(document.activeElement))return;
+            try{
+              const current=await request(null,'?status_only=true');
+              if(n!==seq||!panel.open||engaged||field.value!==filter||groups.contains(document.activeElement))return;
+              if(current.automatic?.status!==sync.status)browse(startAt,filter);
+              else setTimeout(watch,5000);
+            }catch(_){ /* Check progress remains available after a connection failure. */ }
+          };
+          if(sync.status==='organizing')setTimeout(watch,2500);
         }
       }
       const auto=row(groups);
