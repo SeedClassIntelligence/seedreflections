@@ -7085,15 +7085,21 @@ var traceLibrary = (function(){
       else if(!automatic.size&&!data.indexed.length&&!sync)node(groups,'small','No repeated file or distinctive shared title found. Try a phrase from your messages.');
     } catch(e){ if(n===seq)status.textContent=e.message; }
   }
-  async function openCards(query, cue='', cursor=0, platform='') {
+  async function openCards(query, cue='', cursor=0, platform='', folder='', module='', chronological=false) {
     const n=++seq;
     hasStarted=true;job='';view.hidden=true;groups.replaceChildren();
     get('stop').hidden=true;get('query').value=query;
     status.textContent='Checking indexed passages against their sources…';
     try{
-      const {cards}=await request({mode:'cards',query,cue,offset:cursor,platform});
+      const options={mode:'cards',query,cue,offset:cursor,platform,folder,module,chronological};
+      const {cards}=await request(options);
       if(n!==seq)return;
       if(!cards || !cards.items.length){
+        if(folder||module||platform||cue||cursor){
+          status.textContent='This selection has changed. Choose a wider view or refresh the history.';
+          button(row(groups),'Reopen subject',()=>openCards(query));
+          return;
+        }
         await start(query);
         return;
       }
@@ -7103,23 +7109,64 @@ var traceLibrary = (function(){
       const tools=row(groups);
       button(tools,'Refresh full history',()=>start(query));
       button(tools,'Look beyond these words',()=>start(query,null,true));
-      const picker=node(tools,'select','');
+      const historyButton=button(tools,chronological?'Show highlights':'Intellectual history',
+        ()=>openCards(query,'',0,platform,folder,'',!chronological));
+      historyButton.setAttribute('aria-pressed',String(chronological));
+      const heading=node(groups,'h3',query);
+      heading.style.overflowWrap='anywhere';
+      const path=row(groups);
+      const project=node(path,'select','');
+      project.setAttribute('aria-label','Projects containing this subject');
+      const names=new Map([...document.getElementById('project-filter').options].map(o=>['project:'+o.value,o.text]));
+      project.add(new Option('All accessible projects',''));
+      for(const [id,count] of Object.entries(cards.projects)){
+        const label=id==='unassigned'?'Unassigned conversations':names.get(id)||id.slice(8);
+        project.add(new Option(label+' ('+count+')',id));
+      }
+      project.value=folder;
+      project.onchange=()=>openCards(query,'',0,'',project.value,'',chronological);
+      const picker=node(path,'select','');
       picker.setAttribute('aria-label','Indexed source app');
       picker.add(new Option('All source apps',''));
       for(const [app,count] of Object.entries(cards.platforms)){
         picker.add(new Option(app+' ('+count+')',app));
       }
       picker.value=platform;
-      picker.onchange=()=>openCards(query,'',0,picker.value);
+      picker.onchange=()=>openCards(query,'',0,picker.value,folder,'',chronological);
       const labels={purpose:'Purpose',revision:'Changes',decision:'Decisions',method:'Methods',
-        implementation:'Implementation',proposal:'Proposals',question:'Questions'};
+        implementation:'Implementation',proposal:'Proposals',question:'Open questions',
+        correction:'Corrections',rejected:'Rejected proposals',evolution:'Evolution',
+        origin:'Original intent',final:'Final decisions',other:'Other mentions'};
+      const moduleNames={intent:'Intent and proposals',development:'Development',decisions:'Decisions',
+        delivery:'Methods and delivery',context:'Other mentions'};
+      const select=node(path,'select','');
+      select.setAttribute('aria-label','Subject module');
+      select.add(new Option('All modules',''));
+      for(const [key,info] of Object.entries(cards.modules)){
+        select.add(new Option(moduleNames[key]+' ('+info.count+')',key));
+      }
+      select.value=module;
+      select.onchange=()=>openCards(query,'',0,platform,folder,select.value,chronological);
+      for(const field of [select,picker,project]){
+        field.style.maxWidth='100%';field.style.minWidth='0';
+      }
       const tabs=row(groups);
+      tabs.setAttribute('aria-label','Submodules');
       for(const [key,title] of Object.entries({'':'All passages',...labels})){
-        if(key&&!cards.counts[key])continue;
-        const tab=button(tabs,title+(key?' · '+cards.counts[key]:''),()=>openCards(query,key,0,platform));
+        if(key&&(!module||!cards.modules[module]?.children.includes(key)||!cards.counts[key]))continue;
+        const tab=button(tabs,title+(key?' · '+cards.counts[key]:''),()=>openCards(query,key,0,platform,folder,module,chronological));
         tab.setAttribute('aria-pressed',String(cue===key));
       }
-      node(groups,'small','Grouped by wording and your labels. Check the original before treating a statement as a decision.');
+      if(cards.history){
+        const h=cards.history;
+        node(groups,'h4','Intellectual history');
+        node(groups,'small','Oldest first. Undated passages follow. Wording suggests a stage. Only your labels confirm it.');
+        node(groups,'p',(h.marked_origins?'Original intent marked by you: '+h.marked_origins:
+          h.first_dated_user_purpose?'Earliest dated user purpose in this view: '+h.first_dated_user_purpose.slice(0,10)+'. Origin unconfirmed.':
+          'No original intent marked in this view.')+' '+(h.marked_finals?'Final decisions marked by you: '+h.marked_finals:
+          'No final decision marked in this view.'));
+        if(h.later_change)node(groups,'strong','A later user message suggests a change. Review it before relying on the earlier decision.');
+      }else node(groups,'small','Select a module for its submodules. A passage can appear under several headings. Wording is a clue, not a confirmed decision.');
       const shelf=node(groups,'div','');
       shelf.className='topic-passages';
       for(const e of cards.items){
@@ -7128,12 +7175,31 @@ var traceLibrary = (function(){
         heading.className='kr';
         node(heading,'strong',e.title||'Untitled conversation');
         node(heading,'small',[e.platform,e.role,e.date?e.date.slice(0,10):'Undated'].join(' · '));
-        if(e.label)node(card,'small','Your label · '+e.label);
+        if(e.label)node(card,'small','Your label · '+(labels[e.label]||e.label));
         else if(e.groups.length)node(card,'small',e.groups.map(g=>labels[g]).join(' · ')+' wording');
         if(e.confirmed)node(card,'small',' · Confirmed connection');
         if(e.repeat)node(card,'small',' · Repeated passage');
         node(card,'blockquote',e.snippet);
-        button(card,'Open original message',()=>jump(e,card));
+        const actions=row(card);
+        button(actions,'Open original message',()=>jump(e,card));
+        if(chronological){
+          const mark=node(actions,'select','');
+          mark.setAttribute('aria-label','Mark history stage');
+          mark.add(new Option('Mark history stage',''));
+          for(const [id,label] of Object.entries(labels))mark.add(new Option(label,id));
+          if(e.label)mark.add(new Option('Remove label','clear'));
+          mark.value=labels[e.label]?e.label:'';
+          mark.onchange=async()=>{
+            if(!mark.value)return;
+            mark.disabled=true;
+            try{
+              const result=await request({...options,change:mark.value,cid:e.cid,mid:e.mid});
+              if(n!==seq)return;
+              if(!result.updated)throw Error('Could not save this label. Refresh the subject and retry.');
+              await openCards(query,'',cursor,platform,folder,'',true);
+            }catch(err){if(n===seq){mark.disabled=false;status.textContent=err.message;}}
+          };
+        }
         for(const turn of e.nearby){
           const note=node(card,'details','');
           node(note,'summary','Nearby user message · possible correction');
@@ -7142,8 +7208,8 @@ var traceLibrary = (function(){
         }
       }
       const nav=row(groups);
-      if(cursor)button(nav,'Previous passages',()=>openCards(query,cue,Math.max(0,cursor-12),platform));
-      if(cards.next_offset!=null)button(nav,'Next passages',()=>openCards(query,cue,cards.next_offset,platform));
+      if(cursor)button(nav,'Previous passages',()=>openCards(query,cue,Math.max(0,cursor-12),platform,folder,module,chronological));
+      if(cards.next_offset!=null)button(nav,'Next passages',()=>openCards(query,cue,cards.next_offset,platform,folder,module,chronological));
       if(cue || cursor)status.scrollIntoView({block:'nearest'});
     }catch(e){if(n===seq)status.textContent=e.message;}
   }
@@ -7278,7 +7344,7 @@ var traceLibrary = (function(){
         if(!apart && e.mid && (!e.semantic||e.confirmed)){
           const sel=node(actions,'select','');sel.setAttribute('aria-label','Label this passage');
           sel.add(new Option('Add a label','clear'));
-          ['purpose','proposal','decision','rejected','method','implementation','question','continues','revises','contradicts','implements','quotes'].forEach(t=>sel.add(new Option(t,t)));
+          ['origin','purpose','proposal','evolution','correction','decision','final','rejected','method','implementation','question','continues','revises','contradicts','implements','quotes'].forEach(t=>sel.add(new Option(t,t)));
           sel.value=e.label||'clear';sel.onchange=()=>update(sel.value,e);
         }
         feedback(actions,e);

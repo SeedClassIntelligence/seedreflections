@@ -51,6 +51,9 @@ class RequestView(BaseModel):
     role: str = Field('', max_length=120)
     mode: str = 'threads'
     cue: str = ''
+    folder: str = Field('',max_length=210)
+    module: str = Field('',max_length=40)
+    chronological: bool = False
     hide_repeats: bool = False
     semantic: bool = False
     broader: bool = False
@@ -194,11 +197,20 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
         except ValueError as exc:
             raise HTTPException(422,str(exc)) from None
         if body.mode == 'cards':
+            if body.module and body.module not in topic_catalog.MODULES:
+                raise HTTPException(422,'Unknown module')
             if body.cue and body.cue not in topic_catalog.GROUPS:
                 raise HTTPException(422,'Unknown topic group')
             try:
                 cards=topic_catalog.page(runtime,key,allowed,topic,marks(runtime,key,topic),
-                                         group=body.cue,offset=body.offset,platform=body.platform)
+                                         group=body.cue,offset=body.offset,platform=body.platform,
+                                         module=body.module,folder=body.folder,chronological=body.chronological)
+                if body.change:
+                    if body.change not in (*topic_catalog.GROUPS,'clear') or not body.mid or not cards or not any(
+                            r['cid']==body.cid and r['mid']==body.mid for r in cards['items']):
+                        raise HTTPException(422,'Select a visible passage before changing its label')
+                    marks(runtime,key,topic,(body.cid,body.mid,body.change))
+                    return dict(updated=True)
             except (sqlite3.Error,OSError):
                 logging.exception('Index unavailable. Use the full trace.')
                 cards=None
@@ -242,7 +254,7 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
                 raise HTTPException(422,'Select a suggested passage')
             change = (body.cid,'',identity(candidate) if body.change=='link' else 'restore')
         elif body.change in ('separate','restore','continues','revises','contradicts','implements',
-                             'quotes','decision','question','purpose','proposal','method','implementation','rejected','clear') and any(
+                             'quotes',*topic_catalog.GROUPS,'clear') and any(
                 e['cid']==body.cid and e['mid']==body.mid for e in data['events'] + candidates):
             change = (body.cid,'' if body.change in ('separate','restore') else body.mid,body.change)
         else:

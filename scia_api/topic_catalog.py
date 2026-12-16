@@ -11,7 +11,14 @@ from scia_api import knowledge, subject_index
 
 LOG = logging.getLogger(__name__)
 LIMIT = 128 * 1024**2
-GROUPS = subject_index.CATEGORIES + ('other',)
+GROUPS = subject_index.CATEGORIES + ('origin','other')
+MODULES = {
+    'intent': ('origin','purpose','proposal'),
+    'development': ('evolution','revision','correction','question'),
+    'decisions': ('decision','rejected','final'),
+    'delivery': ('method','implementation'),
+    'context': ('other',),
+}
 LABELS = {'revises':'revision', 'implements':'implementation', 'contradicts':'revision'}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS automatic(
@@ -207,7 +214,7 @@ def _context(conn,prefix,scoped,ws,e):
             and knowledge._RULES['revision'].search(body)]
 
 
-def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform='',role='',newest=False,chronological=False):
+def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform='',role='',newest=False,chronological=False,folder='',module=''):
     """Return None for a miss, stale address or changed scope so callers can widen safely."""
     with connect(runtime) as db:
         if db is None:
@@ -244,6 +251,19 @@ def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform=''
         counts={g:0 for g in GROUPS}
         ordered=[]
         platforms={}
+        memberships={}
+        project_counts={}
+        if not key[3] and allowed is None:
+            with runtime.repo.db.connect() as primary:
+                if 'project_conversations' in knowledge.tables(primary):
+                    for cid,pid in primary.execute("SELECT conversation_id,project_id FROM project_conversations WHERE workspace_id=?",(key[1],)):
+                        memberships.setdefault(cid,[]).append('project:'+pid)
+        module_counts={name:0 for name in MODULES}
+        first_purpose=None
+        latest_final=None
+        last_challenge=None
+        confirmed_origins=0
+        confirmed_finals=0
         for r in rows:
             cid=r['cid']
             if (allowed is not None and cid not in allowed) or tags.get((cid,''))=='separate':
@@ -254,6 +274,11 @@ def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform=''
                 pins.pop(cid)
             if role and role!=r['role']:
                 continue
+            projects=['project:'+key[3]] if key[3] else memberships.get(cid,['unassigned'])
+            for pid in projects:
+                project_counts[pid]=project_counts.get(pid,0)+1
+            if folder and folder not in projects:
+                continue
             platforms[r['app']]=platforms.get(r['app'],0)+1
             if platform and platform!=r['app']:
                 continue
@@ -262,11 +287,29 @@ def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform=''
                 label=''
             groups=[LABELS.get(label,label)] if label else r['cues'].split(',')
             groups=[g for g in groups if g in counts] or ['other']
+            for name,children in MODULES.items():
+                if any(g in children for g in groups):
+                    module_counts[name]+=1
+            if module and not any(g in MODULES[module] for g in groups):
+                continue
             for g in groups:
                 counts[g]+=1
             if group and group not in groups:
                 continue
             ordered.append((r,label,groups))
+            if chronological:
+                if label=='origin':
+                    confirmed_origins+=1
+                if label=='final':
+                    confirmed_finals+=1
+                if r['recorded'] and not r['repeated'] and r['role'] in ('user','human'):
+                    when=r['recorded']
+                    if 'purpose' in groups and (not first_purpose or when<first_purpose):
+                        first_purpose=when
+                    if 'final' in groups and (not latest_final or when>latest_final):
+                        latest_final=when
+                    if any(g in groups for g in ('rejected','revision','correction','evolution')):
+                        last_challenge=max(when,last_challenge or '')
         if pins or not ordered:
             return None
         # A seat for each kind of evidence before repeated or automated mentions.
@@ -325,8 +368,15 @@ def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform=''
                 record.update(label=label,groups=groups,nearby=_context(dbs[store],prefix,scoped,key[1],record))
                 items.append(record)
         end=offset+len(items)
+        timeline=None
+        if chronological:
+            timeline=dict(first_dated_user_purpose=first_purpose,marked_origins=confirmed_origins,
+                          marked_finals=confirmed_finals,latest_user_final_wording=latest_final,
+                          later_change=bool(latest_final and last_challenge and last_challenge>latest_final))
         return dict(topic=topic,built=meta['built'],total=len(ordered),counts=counts,platforms=platforms,
-                    items=items,next_offset=end if end<len(ordered) else None)
+                    projects=project_counts,modules={m:dict(count=module_counts[m],children=children)
+                                                     for m,children in MODULES.items() if module_counts[m]},
+                    history=timeline,items=items,next_offset=end if end<len(ordered) else None)
 
 
 def collect(runtime,ws,allowed,names,progress=None,*,compact=False):

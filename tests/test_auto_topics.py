@@ -205,3 +205,51 @@ def test_plain_phrase_across_turns_and_recovered_text(runtime):
     rt.import_organizer.reconcile()
     assert read(rt,topic='archival checksum')['total']==2
     assert read(rt,topic='RiverStone')['items'][0]['supplemental']
+
+
+def test_hierarchy_history_and_personal_review(runtime):
+    from fastapi import HTTPException
+    rt=runtime
+    notes=[
+        ("assistant","RiverStone original intent is to create a city."),
+        ("user","RiverStone was designed to grow crops."),
+        ("assistant","What if we build RiverStone stations?"),
+        ("user","We rejected the RiverStone stations."),
+        ("user","Final decision: RiverStone grows fruit."),
+        ("user","Correction, RiverStone evolved into a seed bank."),
+        ("user","RiverStone was not approved."),
+        ("assistant","I implemented RiverStone seed registration."),
+    ]
+    cid=rt.repo.import_conversations('work',[dict(title='General',messages=[
+        dict(role=r,content=t,created_at=f'2025-01-{n:02d}') for n,(r,t) in enumerate(notes,1)])])['conversation_ids'][0]
+    outside=ingest(rt,"We decided on RiverStone for something else",app="neon")
+    api.get_project_store(rt).add_conversations('work','farm',[cid])
+    rt.import_organizer.reconcile()
+    def page(user='one',**kw):
+        return api.trace(api.RequestView(mode='cards',query='riverstone',chronological=True,**kw),
+                         NS(workspace_id='work',user_id=user),rt)
+    first=page()['cards']
+    assert first['projects']=={'project:farm':8,'unassigned':1}
+    assert set(first['modules'])=={'delivery','decisions','intent','development','context'}
+    folder='project:farm'
+    history=page(folder=folder)['cards']
+    assert history['history']['later_change']
+    assert history['history']['first_dated_user_purpose'].startswith('2025-01-02')
+    assert history['history']['marked_origins']==history['history']['marked_finals']==0
+    assert 'rejected' in history['items'][3]['groups'] and 'decision' not in history['items'][3]['groups']
+    assert history['items'][6]['groups']==['other']
+    assert page(module='decisions',cue='final',folder=folder)['cards']['total']==1
+    assert page(module='development',cue='correction',folder=folder)['cards']['total']==1
+    assert page(folder='unassigned')['cards']['items'][0]['cid']==outside
+    assert page(project='farm')['cards']['total']==8
+    assert not page(project='farm',folder='unassigned')['cards']
+    assert not page(project='empty')['cards']
+    with pytest.raises(HTTPException):
+        page(folder=folder,cid=outside,mid='fake',change='origin')
+    for i,mark in [(1,'origin'),(4,'final')]:
+        assert page(folder=folder,cid=cid,mid=history['items'][i]['mid'],change=mark)['updated']
+    assert page(folder=folder)['cards']['history']['marked_origins']==1
+    assert page(folder=folder)['cards']['history']['marked_finals']==1
+    assert page(user='another')['cards']['history']['marked_origins']==0
+    assert page(folder=folder,cid=cid,mid=history['items'][1]['mid'],change='clear')['updated']
+    assert page(folder=folder)['cards']['history']['marked_origins']==0

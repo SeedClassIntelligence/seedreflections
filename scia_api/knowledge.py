@@ -327,6 +327,7 @@ def evidence_page(data, tags, *, offset=0, limit=12, budget=8000, platform='', r
             message_ordinal=e['ordinal'], title=e['title'][:160], platform=e['platform'], role=e['role'],
             match='confirmed connection' if e.get('semantic') else 'literal',
             date=e['date'], verbatim_excerpt=e['snippet'], repeated=e['repeat'],
+            wording_clues=e.get('cues',[]),
             personal_label='' if mark in ('clear','restore') else mark))
         end = offset+len(result['passages'])
         result['next_offset'] = end if end < len(rows) else None
