@@ -39,6 +39,8 @@ python -m scia_runtime.seedflow compile "inquiry" --depth standard
 python -m scia_runtime.seedflow run "inquiry" --cmd "ollama run llama3" --granularity phase
 ```
 
+Visual: `seedflow-filter.html` is an interactive three-layer map built from the registry.
+
 API (authenticated): `GET /api/v2/seedflow/layers`, `GET /api/v2/seedflow/methodologies/{SF-NN}`, `POST /api/v2/seedflow/compile`.
 
 ## What the code enforces
