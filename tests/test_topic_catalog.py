@@ -19,6 +19,8 @@ def test_topics_reopen_without_scan_and_stay_personal(runtime, monkeypatch):
     fresh=(0,'w','owner','')
     data=catalog.page(runtime,fresh,None,'myproject',{})
     assert data['total']==3
+    assert data['platforms']=={'claude':2,'codex':1}
+    assert catalog.page(runtime,key,None,'myproject',{},platform='codex')['items'][0]['mid']=='m3'
     assert {r['platform'] for r in data['items']}=={'claude','codex'}
     revision=catalog.page(runtime,fresh,None,'myproject',{},group='revision')
     assert [e['mid'] for e in revision['items']]==['m2']
@@ -85,3 +87,41 @@ def test_confirmed_links_are_checked_by_passage(runtime):
     with runtime.repo.db.connect() as db:
         db.execute("UPDATE messages SET content='Edited' WHERE id=?",(suggestion['mid'],))
     assert catalog.page(runtime,key,None,'myproject',tags) is None
+
+
+def test_priority_keeps_distinct_apps_and_paginates(runtime):
+    key=(2,'w','owner','')
+    with runtime.repo.db.connect() as db:
+        db.executemany("INSERT INTO messages VALUES('a',?,?,'user','2025-03-07',?,'w')",
+                       [(f'p{i}',10+i,f'MyProject we decided on route {i}') for i in range(30)])
+        db.execute("UPDATE messages SET content='MyProject another viewpoint' WHERE id='m3'")
+    catalog.organize(runtime,key,None,['myproject'])
+    first=catalog.page(runtime,key,None,'myproject',{})
+    assert first['next_offset']==12
+    assert {e['platform'] for e in first['items']}=={'claude','codex'}
+    ids=[]
+    cursor=0
+    while cursor is not None:
+        part=catalog.packet(runtime,key,None,'myproject',{},2500,offset=cursor)
+        assert len(json.dumps(part,ensure_ascii=False))<=2500
+        ids.extend(e['message_id'] for e in part['passages'])
+        cursor=part['next_offset']
+    assert len(ids)==len(set(ids))==33
+
+
+def test_recurring_names_route_and_unavailable_index(runtime,monkeypatch):
+    s=NS(workspace_id='w',user_id='owner')
+    def trace(**params):
+        return api.trace(api.RequestView(**params),s,runtime)
+    job=trace(mode='organize')['job']
+    api._jobs[job]['future'].result(timeout=10)
+    assert 'myproject' in trace(job=job)['organized']
+    assert trace(mode='cards',query='MyProject')['cards']['total']==3
+    def unavailable(*args,**kw):
+        raise OSError('disk unavailable')
+    monkeypatch.setattr(catalog,'connect',unavailable)
+    assert trace(mode='cards',query='MyProject')['cards'] is None
+    job=trace(query='MyProject')['job']
+    api._jobs[job]['future'].result(timeout=10)
+    result=trace(job=job)
+    assert result['catalog_error'] and result['matches']==3

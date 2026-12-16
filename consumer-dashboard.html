@@ -7051,13 +7051,13 @@ var traceLibrary = (function(){
         'No repeated file or distinctive shared title found. Try a phrase from your messages.');
     } catch(e){ if(n===seq)status.textContent=e.message; }
   }
-  async function openCards(query, cue='', cursor=0) {
+  async function openCards(query, cue='', cursor=0, platform='') {
     const n=++seq;
     hasStarted=true;job='';view.hidden=true;groups.replaceChildren();
     get('stop').hidden=true;get('query').value=query;
     status.textContent='Checking indexed passages against their sources…';
     try{
-      const {cards}=await request({mode:'cards',query,cue,offset:cursor});
+      const {cards}=await request({mode:'cards',query,cue,offset:cursor,platform});
       if(n!==seq)return;
       if(!cards || !cards.items.length){
         await start(query);
@@ -7069,12 +7069,20 @@ var traceLibrary = (function(){
       const tools=row(groups);
       button(tools,'Refresh full history',()=>start(query));
       button(tools,'Look beyond these words',()=>start(query,null,true));
+      const picker=node(tools,'select','');
+      picker.setAttribute('aria-label','Indexed source app');
+      picker.add(new Option('All source apps',''));
+      for(const [app,count] of Object.entries(cards.platforms)){
+        picker.add(new Option(app+' ('+count+')',app));
+      }
+      picker.value=platform;
+      picker.onchange=()=>openCards(query,'',0,picker.value);
       const labels={purpose:'Purpose',revision:'Changes',decision:'Decisions',method:'Methods',
         implementation:'Implementation',proposal:'Proposals',question:'Questions'};
       const tabs=row(groups);
       for(const [key,title] of Object.entries({'':'All passages',...labels})){
         if(key&&!cards.counts[key])continue;
-        const tab=button(tabs,title+(key?' · '+cards.counts[key]:''),()=>openCards(query,key));
+        const tab=button(tabs,title+(key?' · '+cards.counts[key]:''),()=>openCards(query,key,0,platform));
         tab.setAttribute('aria-pressed',String(cue===key));
       }
       node(groups,'small','Grouped by wording and your labels. Check the original before treating a statement as a decision.');
@@ -7100,8 +7108,8 @@ var traceLibrary = (function(){
         }
       }
       const nav=row(groups);
-      if(cursor)button(nav,'Previous passages',()=>openCards(query,cue,Math.max(0,cursor-12)));
-      if(cards.next_offset!=null)button(nav,'Next passages',()=>openCards(query,cue,cards.next_offset));
+      if(cursor)button(nav,'Previous passages',()=>openCards(query,cue,Math.max(0,cursor-12),platform));
+      if(cards.next_offset!=null)button(nav,'Next passages',()=>openCards(query,cue,cards.next_offset,platform));
       if(cue || cursor)status.scrollIntoView({block:'nearest'});
     }catch(e){if(n===seq)status.textContent=e.message;}
   }

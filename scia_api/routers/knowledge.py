@@ -169,7 +169,7 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
                 raise HTTPException(422,'Unknown topic group')
             try:
                 cards=topic_catalog.page(runtime,key,allowed,topic,marks(runtime,key,topic),
-                                         group=body.cue,offset=body.offset)
+                                         group=body.cue,offset=body.offset,platform=body.platform)
             except (sqlite3.Error,OSError):
                 logging.exception('Index unavailable. Use the full trace.')
                 cards=None

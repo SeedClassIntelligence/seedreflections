@@ -169,6 +169,7 @@ def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform=''
         pins={cid:v for (cid,mid),v in tags.items() if not mid and v.startswith('linked:')}
         counts={g:0 for g in GROUPS}
         ordered=[]
+        platforms={}
         for r in rows:
             cid=r['cid']
             if (allowed is not None and cid not in allowed) or tags.get((cid,''))=='separate':
@@ -177,7 +178,10 @@ def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform=''
                 if pins.get(cid)!=r['pin']:
                     continue
                 pins.pop(cid)
-            if (platform and platform!=r['app']) or (role and role!=r['role']):
+            if role and role!=r['role']:
+                continue
+            platforms[r['app']]=platforms.get(r['app'],0)+1
+            if platform and platform!=r['app']:
                 continue
             label=tags.get((cid,r['mid']),'')
             if label in ('clear','restore'):
@@ -202,17 +206,31 @@ def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform=''
             if human and groups:
                 return 1
             return 2 if human else 3 if r['role'] in ('assistant','model') else 4
-        ordered.sort(key=lambda item:(priority(item),not item[0]['recorded']))
-        if not group and not newest:
+        if not newest:
+            # Preserve the first dated purpose and latest correction before ranking by source.
+            landmarks={}
+            for item in ordered:
+                r,label,groups=item
+                if not r['recorded'] or r['repeated'] or r['role'] not in ('human','user'):
+                    continue
+                for g in groups:
+                    if g!='purpose' or g not in landmarks:
+                        landmarks[g]=item
+            ordered.sort(key=lambda item:(priority(item),not item[0]['recorded']))
             front=[]
             for g in GROUPS:
-                choices=sorted(ordered,key=lambda item:item[0]['recorded'],reverse=g!='purpose')
-                chosen=next((item for item in choices if g in item[2]
-                             and item[0]['role'] in ('user','human') and item[0]['recorded']
-                             and not item[0]['repeated']),None)
+                chosen=landmarks.get(g)
                 if chosen and chosen not in front:
                     front.append(chosen)
-            ordered=front+[item for item in ordered if item not in front]
+            # Prevent one prolific app from occupying the entire first page.
+            apps={item[0]['app'] for item in front}
+            for item in ordered:
+                r=item[0]
+                if r['app'] not in apps and priority(item)<4:
+                    front.append(item)
+                    apps.add(r['app'])
+            seen={(item[0]['cid'],item[0]['mid']) for item in front}
+            ordered=front+[item for item in ordered if (item[0]['cid'],item[0]['mid']) not in seen]
         selected=ordered[offset:offset+limit]
         sources=list(knowledge.sources(runtime,key[1]))
         items=[]
@@ -231,7 +249,7 @@ def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform=''
                 record.update(label=label,groups=groups,nearby=_context(dbs[store],prefix,scoped,key[1],record))
                 items.append(record)
         end=offset+len(items)
-        return dict(topic=topic,built=meta['built'],total=len(ordered),counts=counts,
+        return dict(topic=topic,built=meta['built'],total=len(ordered),counts=counts,platforms=platforms,
                     items=items,next_offset=end if end<len(ordered) else None)
 
 
