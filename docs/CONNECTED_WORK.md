@@ -2,6 +2,24 @@
 
 This is the knowledge organization phase requested after thread reconstruction. It addresses parts of Releases 3 and 4 of the build plan. Adapter conformance in Release 2 remains separate.
 
+## Open indexed topics (Phase 3)
+
+In **Library > Conversations > Connected work**, enter a topic and choose **Open topic**. The first lookup can take time because it traces the original messages. Later visits can open a page of up to 12 passages directly from the catalog. The date above the results shows when the index was built. **Refresh full history** or **Trace topic** includes subsequent imports and edits. Use **Find related ideas** for a new search by meaning.
+
+- Use **Browse connections > Organize recurring topics** to index up to 12 new names from titles that recur across source apps in one pass. Open a name under **Indexed topics** or **Saved topics**. A title alone does not count as a matching passage. A batch skips names that exceed the 20,000 matches per topic or 50,000 total limit. Use a narrower phrase if a name is too broad.
+- Choose a source app or explore purpose, changes, decisions, methods, implementation, proposals and questions. A passage can belong to several groups. Wording gives clues and a personal label can override the grouping. The preview makes room for an early dated user statement of purpose, later changes and different apps. It can still miss an important passage. Use the full timeline for chronology.
+- Open the original message to check who said it and read the surrounding exchange. A possible correction from the next two turns in the main transcript is shown separately. Recovered alternate turns do not borrow context from that transcript. An app name cannot establish which model wrote a reply. An early mention cannot establish who originated an idea.
+
+The catalog links a topic to passages across conversations. One passage can be reached through multiple topics without moving or merging files or conversations. The current implementation uses topics and evidence groups inside Connected work. It does not build a complete project hierarchy or assign every incoming message automatically.
+
+### Retrieval and storage
+
+The workspace assistant can use the same catalog through `correlate_across_threads`. A preview contains bounded excerpts, source IDs, positions, dates, speaker roles, match types and a continuation offset. Only literal matches and personally confirmed connections qualify. A nearby possible correction is marked unconfirmed. For comprehensive or current evidence request `full_history`. Newest-first requests also use the full trace. Attached-only mode disables archive correlation. No model is needed to organize or browse indexed topics.
+
+The app stores topic names, source addresses, labels derived from wording and hashes in `topic-catalog/<database filename>.addresses-v1.sqlite3` beside the unified database. Protect this metadata with the same care as the archive. Each lookup checks the member, workspace, project and allowed conversation set. The app rereads selected passages and verifies source metadata and content hashes before returning them. Counts reflect the indexed snapshot. A missing or stale preview can fall back to the full trace. A successful Library trace can refresh the addresses. Personal marks remain in the main database.
+
+The catalog database has a 128 MiB page limit. Allow extra space for transaction journals and backups. If the catalog cannot be written the full trace remains available. The catalog is separate from the local semantic index below. A quick preview does not accelerate an exhaustive search by meaning.
+
 ## Find a subject
 
 In Library → Conversations, expand **Connected work**. Browse names that recur in titles on multiple platforms or files with identical SHA-256 digests in several conversations. Filter these suggestions by name or filename. A file group identifies equal contents even when filenames differ. Different files can share a name.
@@ -59,4 +77,4 @@ Run `python scripts/check_knowledge.py /path/to/archive.db "Orchid Harbor | OHX"
 
 Add `--semantic` to also check suggestion origins and confirmation/undo using a temporary vector cache. A successful source check proves the excerpt exists. Relevance requires separate judgment.
 
-Run `python -m pytest tests/test_knowledge.py tests/test_knowledge_browser.py tests/test_semantic_discovery.py` for synthetic tests with the encoder installed. The browser test needs Playwright Chromium and the built workspace embed.
+Run `python -m pytest tests/test_topic_catalog.py tests/test_knowledge.py tests/test_knowledge_browser.py tests/test_semantic_discovery.py` for synthetic tests with the encoder installed. The browser test needs Playwright Chromium and the built workspace embed.

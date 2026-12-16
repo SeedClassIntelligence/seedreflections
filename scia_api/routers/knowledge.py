@@ -77,12 +77,12 @@ def suggestions(project: str = '', session=Depends(require_authenticated), runti
                        and not j['cancel'].is_set() and (not j['future'].done() or
                        (monotonic()-j['last']<=900 and j['future'].exception() is None))), None)
     try:
-        indexed = topic_catalog.recent(runtime,key,allowed,search,start)
+        indexed = topic_catalog.recent(runtime,key,allowed,search,start,limit=25)
     except (OSError,sqlite3.Error):
         logging.exception("Could not list indexed topics")
         indexed = []
-    return dict(recent=recent, indexed=indexed, saved=marks(runtime,key), topics=topics[start:start+24], files=files[start:start+24],
-                topic_count=len(topics), file_count=len(files), more=max(len(topics),len(files))>start+24)
+    return dict(recent=recent, indexed=indexed[:24], saved=marks(runtime,key), topics=topics[start:start+24], files=files[start:start+24],
+                topic_count=len(topics), file_count=len(files), more=len(indexed)>24 or max(len(topics),len(files))>start+24)
 
 
 def expire(jid):

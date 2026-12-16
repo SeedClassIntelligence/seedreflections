@@ -125,3 +125,17 @@ def test_recurring_names_route_and_unavailable_index(runtime,monkeypatch):
     api._jobs[job]['future'].result(timeout=10)
     result=trace(job=job)
     assert result['catalog_error'] and result['matches']==3
+
+
+def test_catalog_has_pages_even_without_title_suggestions(runtime):
+    s=NS(workspace_id='w',user_id='owner')
+    key,allowed=api.scope(runtime,s,'')
+    events=knowledge.scan(runtime,'w','MyProject')['events']
+    with catalog.connect(runtime,True) as db:
+        for i in range(25):
+            catalog.replace(db,key,allowed,f'item{i} | myproject',events)
+    first=api.suggestions(session=s,runtime=runtime,search='item')
+    last=api.suggestions(session=s,runtime=runtime,search='item',start=24)
+    assert len(first['indexed'])==24 and first['more']
+    assert len(last['indexed'])==1 and not last['more']
+    assert not set(first['indexed']).intersection(last['indexed'])

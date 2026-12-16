@@ -49,6 +49,8 @@ def test_connected_work(tmp_path):
             page.evaluate("switchDashTab('map')")
             page.locator('#knowledge summary').click()
             page.locator('#k-groups').get_by_text('discarded draft | approved draft').click()
+            api.expect(page.locator('.topic-passages article')).to_have_count(2)
+            page.get_by_text('Refresh full history',exact=True).click()
             api.expect(page.locator('#k-status')).to_contain_text('2 matching messages',timeout=15000)
             page.locator('#k-quick').click()
             indexed=page.locator('.topic-passages article')

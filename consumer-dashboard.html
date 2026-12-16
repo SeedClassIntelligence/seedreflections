@@ -7039,7 +7039,7 @@ var traceLibrary = (function(){
         more();
       }
       section('Indexed topics',data.indexed.filter(t=>!data.saved.includes(t)).map(query=>({query,caption:query,quick:true})));
-      section('Saved topics',data.saved.map(query=>({query,caption:query})));
+      section('Saved topics',data.saved.map(query=>({query,caption:query,quick:true})));
       const format=g=>({...g, caption:g.label+' · '+g.threads+' threads · '+g.platforms.length+' sources'});
       section('Recurring names in titles across platforms ('+data.topic_count+')',data.topics.map(format));
       section('Same file in different conversations ('+data.file_count+')',data.files.map(format));
