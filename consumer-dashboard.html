@@ -2389,6 +2389,7 @@ body {
 
 <div class="library-subnav" id="library-subnav" aria-label="Library views">
   <button class="library-view-tab" data-library="map" onclick="switchDashTab('map')">Conversations</button>
+  <button class="library-view-tab" data-library="modules" onclick="switchDashTab('modules')">Module Sets</button>
   <button class="library-view-tab" data-library="review" onclick="switchDashTab('review')">Findings <span id="lib-review-badge" style="margin-left:4px;opacity:.85"></span></button>
   <button class="library-view-tab" data-library="browser" onclick="switchDashTab('browser')">Ideas & decisions</button>
   <button class="library-view-tab" data-library="artifacts" onclick="switchDashTab('artifacts')">Work artifacts</button>
@@ -2943,6 +2944,78 @@ body {
   </div>
 </div>
 
+<div class="section" id="section-modules" style="display:none">
+  <div class="journey-shell">
+    <div class="section-head" style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap">
+      <div>
+        <div class="journey-kicker">Library · Standalone Module System</div>
+        <div class="section-title">Organize first, dissect MI / MKH / MIKH / MIE on demand.</div>
+        <p class="workspace-intro">Archive threads locally at $0 tokens, classify compact Conversation Cards into 10 Module Sets &amp; named Project Modules with an LLM, pull compact Context Packets, and trigger 4-layer dissection only on what you choose.</p>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <select id="sms-classify-slot" aria-label="Classifier provider slot" style="font-size:12px;padding:6px 8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-card);color:var(--text)"></select>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="syncSmsArchive()">1. Sync Archive ($0)</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="startSmsClassification(false)">2. Classify Cards (LLM)</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="buildSmsContextPacket()">Context Packet</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="exportSmsQwenJsonl()">Export Qwen JSONL</button>
+      </div>
+    </div>
+
+    <div id="sms-stats-strip" style="display:flex;gap:10px;flex-wrap:wrap;font-size:12.5px;color:var(--text-muted);margin-bottom:12px"></div>
+    <div id="sms-job-banner" style="display:none;padding:10px 14px;border-radius:10px;border:1px solid var(--green);background:var(--green-glow);margin-bottom:12px;font-size:12.5px"></div>
+    <div id="sms-errors-banner" style="display:none;padding:10px 14px;border-radius:10px;border:1px solid rgba(245,158,11,0.45);background:rgba(245,158,11,0.1);margin-bottom:12px;font-size:12.5px"></div>
+
+    <div id="sms-module-sets-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin-bottom:16px"></div>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-bottom:16px">
+      <div style="padding:12px 14px;border:1px solid var(--border);border-radius:10px;background:var(--bg-card)">
+        <div style="font-size:12.5px;font-weight:700;margin-bottom:6px">Portfolio Ask (across organized Module Sets)</div>
+        <div style="display:flex;gap:6px">
+          <input id="sms-portfolio-q" type="text" placeholder="e.g. What are my top ideas viable for the data economy?" style="flex:1;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text);font-size:12.5px">
+          <button type="button" class="btn btn-primary btn-sm" onclick="askSmsPortfolio()">Ask</button>
+        </div>
+        <div id="sms-portfolio-answer" style="display:none;margin-top:10px;padding:10px;border-radius:8px;background:var(--bg-elevated);border:1px solid var(--border)"></div>
+      </div>
+      <div style="padding:12px 14px;border:1px solid var(--border);border-radius:10px;background:var(--bg-card)">
+        <div style="font-size:12.5px;font-weight:700;margin-bottom:6px">Merge Project Modules (1-click human review)</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <input id="sms-merge-src" type="text" placeholder="Source project (e.g. Biznetiks)" style="flex:1;min-width:120px;padding:6px 8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text);font-size:12px">
+          <input id="sms-merge-dst" type="text" placeholder="Target project (e.g. Bionetiks)" style="flex:1;min-width:120px;padding:6px 8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text);font-size:12px">
+          <button type="button" class="btn btn-ghost btn-sm" onclick="mergeSmsProjects()">Merge</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="sms-packet-output" style="display:none;padding:12px 14px;border:1px solid var(--border);border-radius:10px;background:var(--bg-card);margin-bottom:16px"></div>
+
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+      <input id="sms-filter-q" type="search" oninput="onSmsFilterChanged()" placeholder="Filter sessions by title, project module, or core ideal…" style="flex:1;min-width:220px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-card);color:var(--text);font-size:12.5px">
+      <select id="sms-filter-tier" onchange="onSmsFilterChanged()" style="padding:6px 8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-card);color:var(--text);font-size:12px">
+        <option value="">All Value Tiers</option>
+        <option value="CORE_PROJECT">CORE_PROJECT</option>
+        <option value="PRODUCT_IDEA">PRODUCT_IDEA</option>
+        <option value="RESEARCH">RESEARCH</option>
+        <option value="PERSONAL_LIFE">PERSONAL_LIFE</option>
+        <option value="ONE_OFF_UTILITY">ONE_OFF_UTILITY</option>
+      </select>
+      <select id="sms-filter-status" onchange="onSmsFilterChanged()" style="padding:6px 8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-card);color:var(--text);font-size:12px">
+        <option value="">All Statuses</option>
+        <option value="classified">Classified</option>
+        <option value="manual">Manual Override</option>
+        <option value="pending">Pending</option>
+        <option value="error">Error</option>
+      </select>
+    </div>
+
+    <div id="sms-sessions-list"></div>
+
+    <div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--border)">
+      <div style="font-size:14px;font-weight:700;margin-bottom:8px">Verified On-Demand SCIA 4-Layer Dissections (MI / MKH / MIKH / MIE)</div>
+      <div id="sms-dissections-list"></div>
+    </div>
+  </div>
+</div>
+
 <div class="section" id="section-artifacts" style="display:none">
   <div class="journey-shell">
     <div class="section-head" style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap"><div><div class="journey-kicker">Library · Work artifacts</div><div class="section-title">Documents saved from your Workspace.</div><p class="workspace-intro">Every plan, brief, report, or note you draft and save in the Workspace lands here—ready to revise, sign with Seed Signature, or export.</p></div><button class="btn btn-primary btn-sm" onclick="switchDashTab('workspace')">Draft in Workspace →</button></div>
@@ -3189,6 +3262,20 @@ body {
         </div>
 
         <div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="btn btn-primary btn-sm" onclick="saveAccLLMConfig()">Save AI Configuration</button></div>
+
+        <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border)">
+          <div style="font-size:13px;font-weight:700;margin-bottom:4px">Per-Provider Saved Config Slots (No URL/Key Mismatches)</div>
+          <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px">Each provider keeps its own saved endpoint URL, model ID, and encrypted API key so switching between Groq Qwen3, OpenAI, Gemini, or Ollama never overwrites another slot.</div>
+          <div class="setting-row"><label for="sms-slot-select">Saved Slot</label><select id="sms-slot-select" onchange="onSmsSlotSelectChange()"></select></div>
+          <div class="setting-row"><label for="sms-slot-url">Slot Endpoint URL</label><input id="sms-slot-url" type="url" placeholder="https://api.groq.com/openai/v1"></div>
+          <div class="setting-row"><label for="sms-slot-model">Slot Model ID</label><input id="sms-slot-model" placeholder="qwen/qwen3.8-27b"></div>
+          <div class="setting-row"><label for="sms-slot-key">Slot API Key</label><input id="sms-slot-key" type="password" autocomplete="new-password" placeholder="Enter API key for this slot"></div>
+          <div id="sms-slot-status" role="status" style="font-size:12px;color:var(--text-muted);margin-top:6px"></div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px">
+            <button type="button" class="btn btn-ghost btn-sm" onclick="testSmsProviderSlot()">Test Connection</button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="saveSmsProviderSlot()">Save Provider Slot</button>
+          </div>
+        </div>
 
         <div id="platform-ai-note" style="display:none;align-items:center;gap:12px;padding:14px 16px;background:var(--bg-elevated);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:8px;margin-top:12px;">
           <span aria-hidden="true" style="display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:9px;background:var(--pg-green-dim);color:var(--pg-green);"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/></svg></span>
@@ -10162,10 +10249,10 @@ function switchDashTab(tabId) {
   if (tabId === 'library') tabId='map';
   if (tabId === 'garden') tabId='overview';
   if (tabId === 'intelligence') tabId='workspace';
-  var libraryViews=['intake','map','browser','artifacts','review'];
+  var libraryViews=['intake','map','modules','browser','artifacts','review'];
   var primary=libraryViews.indexOf(tabId)>=0 ? 'library' : (tabId==='projects' ? 'projects' : (tabId==='overview' ? 'overview' : (tabId==='workspace' ? 'workspace' : (tabId==='tools' ? 'tools' : (tabId==='prompt' ? 'prompt' : 'settings')))));
   document.querySelectorAll('.app-primary-tab').forEach(function(tab){ tab.classList.toggle('active',tab.dataset.primary===primary); if(tab.dataset.primary===primary)tab.setAttribute('aria-current','page'); else tab.removeAttribute('aria-current'); });
-  var ph=document.getElementById('page-heading'); if(ph) ph.textContent=({workspace:'Workspace',projects:'Projects',review:'Library: needs review',map:'Library',intake:'Library: sources',browser:'Library: ideas & decisions',artifacts:'Library: artifacts',overview:'Overview',tools:'Tools',prompt:'Prompt Engine',account:'Settings'})[tabId]||'SeedReflections';
+  var ph=document.getElementById('page-heading'); if(ph) ph.textContent=({workspace:'Workspace',projects:'Projects',review:'Library: needs review',map:'Library',modules:'Library: Module Sets',intake:'Library: sources',browser:'Library: ideas & decisions',artifacts:'Library: artifacts',overview:'Overview',tools:'Tools',prompt:'Prompt Engine',account:'Settings'})[tabId]||'SeedReflections';
   var librarySubnav=document.getElementById('library-subnav');
   librarySubnav.classList.toggle('visible',primary==='library');
   document.querySelectorAll('.library-view-tab').forEach(function(tab){ tab.classList.toggle('active',tab.dataset.library===tabId); if(tab.dataset.library===tabId)tab.setAttribute('aria-current','page'); else tab.removeAttribute('aria-current'); });
@@ -10174,6 +10261,8 @@ function switchDashTab(tabId) {
   if (projSec) projSec.style.display = (tabId === 'projects') ? 'block' : 'none';
   document.getElementById('section-intake').style.display = (tabId === 'intake') ? 'block' : 'none';
   document.getElementById('section-map').style.display = (tabId === 'map') ? 'block' : 'none';
+  var modSec = document.getElementById('section-modules');
+  if (modSec) modSec.style.display = (tabId === 'modules') ? 'block' : 'none';
   document.getElementById('section-artifacts').style.display = (tabId === 'artifacts') ? 'block' : 'none';
   document.getElementById('section-workspace').style.display = (tabId === 'workspace') ? 'block' : 'none';
   document.body.classList.toggle('workspace-tab-active', tabId === 'workspace');
@@ -10205,6 +10294,8 @@ function switchDashTab(tabId) {
   if (tabId === 'projects') loadProjectsSpace();
   if (tabId === 'intake') loadWorkspaceStorageQuota();
   if (tabId === 'map') renderArchiveMap();
+  if (tabId === 'modules') { if (typeof loadSmsProviderSlots === 'function') loadSmsProviderSlots(); if (typeof loadModuleSystemView === 'function') loadModuleSystemView(); }
+  if (tabId === 'account') { if (typeof loadSmsProviderSlots === 'function') loadSmsProviderSlots(); }
   if (tabId === 'review') loadCandidateQueue();
   if (tabId === 'artifacts') loadArtifacts();
   if (tabId === 'tools') loadWorkspaceTools();
@@ -10934,6 +11025,7 @@ function checkPendingClipperApproval() {
 }
 </script>
 <script src="assets/prompt-engine.js?v=20261214-04"></script>
+<script src="assets/module-system.js?v=20261216-01"></script>
 <script src="assets/a11y.js"></script>
 <script src="assets/dialogs.js"></script>
 </body>

@@ -27,7 +27,8 @@ from scia_api.event_bus import WorkspaceEventBus
 from scia_api.legacy_bridge import proxy_to_legacy
 from scia_api.model_gateway_v2 import ModelGatewayV2
 from scia_api.model_router import WorkspaceRateLimiter
-from scia_api.routers import archive, artifacts, companion, connectors, mcp, projects, review, seedbridge, srt1 as srt1_router, system, work
+from scia_api.module_system import ModuleSystemStore
+from scia_api.routers import archive, artifacts, companion, connectors, mcp, modules as modules_router, projects, review, seedbridge, srt1 as srt1_router, system, work
 from scia_api.srt1_bridge import SRT1Manager
 from scia_api.work_jobs import DeepWorkJobStore
 from scia_api.worker import BackgroundJobWorker
@@ -89,6 +90,7 @@ def create_app(
     generated_files = GeneratedFileStore(base_dir / "working_memory.db", base_dir / "blobs")
     deep_jobs = DeepWorkJobStore(db)
     srt1_mgr = SRT1Manager(base_dir)
+    module_sys = ModuleSystemStore(base_dir / "module_system.db")
     resolved_connectors = connector_adapters if connector_adapters is not None else default_connectors()
 
     runtime = AppRuntime(
@@ -104,6 +106,7 @@ def create_app(
         generated_files=generated_files,
         deep_jobs=deep_jobs,
         srt1=srt1_mgr,
+        module_system=module_sys,
         companion_enabled=(
             companion_enabled
             if companion_enabled is not None
@@ -223,6 +226,7 @@ def create_app(
     api.include_router(system.router)
     api.include_router(archive.router)
     api.include_router(projects.router)
+    api.include_router(modules_router.router)
     api.include_router(review.router)
     api.include_router(srt1_router.router)
     api.include_router(artifacts.router)
