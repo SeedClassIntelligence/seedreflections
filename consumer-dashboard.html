@@ -7023,9 +7023,27 @@ var traceLibrary = (function(){
       button(filterBar,'Filter suggestions',()=>browse(0,field.value));
       if(filter)button(filterBar,'Reset',()=>browse());
       status.textContent='';
+      const sync=data.automatic;
+      if(sync){
+        const line=row(groups);
+        line.id='k-organizer';
+        line.setAttribute('role','status');
+        if(sync.status==='ready'){
+          const count=sync.topics.length;
+          node(line,'small',count?
+            'From your imports · '+count+' automatic '+(count===1?'topic':'topics')+' across an archive of '+sync.threads.toLocaleString()+' conversations.':
+            'No distinctive title names matched a passage. Trace a phrase from a conversation to start a topic.');
+          if(sync.skipped.length)node(line,'small','Too broad to include automatically: '+sync.skipped.join(', ')+'. Try a narrower phrase.');
+        }else{
+          node(line,'small',sync.status==='retrying'?
+            'Your imports are saved. Topic indexing is delayed and will retry automatically. You can still trace a topic.':
+            'Organizing imported conversations in the background. You can keep working.');
+          button(line,'Check progress',()=>browse(startAt,filter));
+        }
+      }
       const auto=row(groups);
       button(auto,'Organize recurring topics',organize);
-      node(auto,'small','Index up to 12 new names from cross-platform titles in one pass. Your originals stay in place.');
+      node(auto,'small','Add up to 12 more cross-platform names to your personal index.');
       function section(title,items){
         if(!items.length)return;
         node(groups,'h3',title);
@@ -7038,7 +7056,10 @@ var traceLibrary = (function(){
         }
         more();
       }
-      section('Indexed topics',data.indexed.filter(t=>!data.saved.includes(t)).map(query=>({query,caption:query,quick:true})));
+      const automatic=new Set(sync?.topics||[]);
+      const cards=names=>names.map(query=>({query,caption:query,quick:true}));
+      if(!startAt)section('From your imports',cards([...automatic].filter(t=>t.includes(filter.trim().toLowerCase())&&!data.saved.includes(t))));
+      section('Indexed topics',cards(data.indexed.filter(t=>!data.saved.includes(t)&&!automatic.has(t))));
       section('Saved topics',data.saved.map(query=>({query,caption:query,quick:true})));
       const format=g=>({...g, caption:g.label+' · '+g.threads+' threads · '+g.platforms.length+' sources'});
       section('Recurring names in titles across platforms ('+data.topic_count+')',data.topics.map(format));
@@ -7046,9 +7067,8 @@ var traceLibrary = (function(){
       const pages=row(groups);
       if(startAt)button(pages,'Previous groups',()=>browse(startAt-24,filter));
       if(data.more)button(pages,'Next groups',()=>browse(startAt+24,filter));
-      node(groups,'small',data.files.length||data.topics.length?
-        'Showing up to 24 suggestions per group on this page. Trace a name to check actual messages.':
-        'No repeated file or distinctive shared title found. Try a phrase from your messages.');
+      if(data.files.length||data.topics.length)node(groups,'small','Showing up to 24 suggestions per group on this page. Trace a name to check actual messages.');
+      else if(!automatic.size&&!data.indexed.length&&!sync)node(groups,'small','No repeated file or distinctive shared title found. Try a phrase from your messages.');
     } catch(e){ if(n===seq)status.textContent=e.message; }
   }
   async function openCards(query, cue='', cursor=0, platform='') {
@@ -7065,7 +7085,7 @@ var traceLibrary = (function(){
       }
       const stamp=new Date(cards.built).toLocaleString();
       status.textContent='Indexed '+stamp+' · Showing '+(cursor+1)+'–'+(cursor+cards.items.length)+' of '+cards.total+
-        ' passages. Refresh the full history to include later imports.';
+        ' passages. Refresh full history for a complete trace.';
       const tools=row(groups);
       button(tools,'Refresh full history',()=>start(query));
       button(tools,'Look beyond these words',()=>start(query,null,true));

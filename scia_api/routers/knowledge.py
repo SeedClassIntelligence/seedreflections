@@ -10,7 +10,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from scia_api import knowledge, topic_catalog
+from scia_api import knowledge, topic_catalog, auto_topics
 from scia_api.deps import get_runtime, require_authenticated
 from scia_api.routers.projects import get_project_store
 
@@ -81,7 +81,24 @@ def suggestions(project: str = '', session=Depends(require_authenticated), runti
     except (OSError,sqlite3.Error):
         logging.exception("Could not list indexed topics")
         indexed = []
-    return dict(recent=recent, indexed=indexed[:24], saved=marks(runtime,key), topics=topics[start:start+24], files=files[start:start+24],
+    automatic = None
+    organizer = getattr(runtime,'import_organizer',None)
+    if organizer and not project and allowed is None:
+        ws = session.workspace_id
+        try:
+            current = topic_catalog.current_revision(runtime,ws)
+            last = auto_topics.state(runtime,ws)
+            if current:
+                if current == last.get('revision'):
+                    automatic = dict(status='ready', topics=last['topics'], skipped=last['skipped'],
+                                     threads=last['threads'], built=last['built'])
+                else:
+                    organizer.wake.set()
+                    automatic = dict(status='retrying' if organizer.status(ws)=='retrying' else 'organizing')
+        except (OSError,sqlite3.Error):
+            logging.exception('Could not read automatic topic status')
+            automatic = dict(status='retrying')
+    return dict(recent=recent, automatic=automatic, indexed=indexed[:24], saved=marks(runtime,key), topics=topics[start:start+24], files=files[start:start+24],
                 topic_count=len(topics), file_count=len(files), more=len(indexed)>24 or max(len(topics),len(files))>start+24)
 
 
@@ -137,9 +154,10 @@ def submit(runtime, key, allowed, topic, semantic=False, organize=False):
                 previous = set(topic_catalog.recent(runtime,key,allowed,limit=-1))
                 names = [name for name in names if name not in previous]
                 return topic_catalog.organize(runtime,key,allowed,names,progress)
+            revision=topic_catalog.current_revision(runtime,key[1])
             result=knowledge.scan(runtime,key[1],topic,allowed,progress,semantic,tags)
             if not job['cancel'].is_set() and not result.get('catalog_error'):
-                topic_catalog.remember(runtime,key,allowed,topic,result)
+                topic_catalog.remember(runtime,key,allowed,topic,result,revision)
             for e in result['events'] + result.get('candidates',[]):
                 e.pop('body_hash',None)
             return result

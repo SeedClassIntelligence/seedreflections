@@ -1,0 +1,115 @@
+"""Exercise the actual import repository and the automatic catalog reader."""
+from types import SimpleNamespace as NS
+
+import pytest
+from scia_api import auto_topics as auto, knowledge, topic_catalog as catalog
+from scia_api.routers import knowledge as api
+from scia_store import SQLiteDatabase, UnifiedArchiveRepository
+
+
+@pytest.fixture
+def runtime(tmp_path):
+    repo = UnifiedArchiveRepository(SQLiteDatabase(tmp_path/"test.db"))
+    rt = NS(repo=repo,legacy_data_bridge=False,mode='hosted')
+    rt.import_organizer = auto.ImportOrganizer(rt)
+    return rt
+
+
+def ingest(rt, body, *, ws="work", title="Plan for RoseGarden", app="claude"):
+    return rt.repo.import_conversations(ws, [dict(title=title,platform=app,source_platform=app,
+             messages=[dict(role="user",content=body)])],platform=app)['conversation_ids'][0]
+
+
+def read(rt, member="one", ws="work", topic="RoseGarden"):
+    return api.trace(api.RequestView(query=topic,mode='cards'),
+                     NS(workspace_id=ws,user_id=member),rt)['cards']
+
+
+def test_automatic_index_is_incremental_restartable_and_isolated(runtime,monkeypatch):
+    rt = runtime
+    first = ingest(rt,"I want RoseGarden to thrive")
+    ingest(rt,"RoseGarden private",ws="other")
+    runner = rt.import_organizer
+    runner.reconcile()
+    assert read(rt)['total']==1
+    assert read(rt,ws="other")['items'][0]['snippet']=="RoseGarden private"
+    assert not read(rt,ws="missing")
+    assert not catalog.recent(rt,(1,'work','one','project'),{first})
+    assert not catalog.page(rt,(1,'work','one','project'),{first},'rosegarden',{})
+    key=(id(rt),'work','one','')
+    api.marks(rt,key,'rosegarden',(first,'','separate'))
+    assert not read(rt)
+    assert read(rt,member='two')['total']==1
+    catalog.remember(rt,key,None,'rosegarden',knowledge.scan(rt,'work','rosegarden'))
+    second = ingest(rt,"RoseGarden correction",app="codex")
+    # No fresh result until a new generation commits, even with a personal trace.
+    assert not read(rt,member='two')
+    rows = knowledge.message_rows
+    seen=[]
+    def check(*a,**kw):
+        for row in rows(*a,**kw):
+            seen.append(row[1])
+            yield row
+    monkeypatch.setattr(knowledge,'message_rows',check)
+    auto.ImportOrganizer(rt).reconcile()
+    assert seen==[second]
+    assert read(rt)['total']==1
+    assert read(rt)['items'][0]['mid']
+    assert read(rt)['items'][0]['cid']==second
+    assert read(rt,member='two')['total']==2
+    assert len(read(rt,member='two')['platforms'])==2
+    assert auto.state(rt,'work')['scanned']==1
+    auto.ImportOrganizer(rt).reconcile()
+    assert seen==[second]
+
+
+def test_new_topic_backfills_and_updated_import_replaces_addresses(runtime):
+    rt = runtime
+    first = ingest(rt,'RoseGarden and DeepForest')
+    rt.import_organizer.reconcile()
+    assert not read(rt,topic='deepforest')
+    ingest(rt,'DeepForest and RoseGarden',title='DeepForest',app='neon')
+    rt.import_organizer.reconcile()
+    assert read(rt,topic='deepforest')['total']==2
+    with rt.repo.db.connect() as db:
+        db.execute("INSERT INTO imports SELECT 'changed',workspace_id,filename,platform,sha256,conversation_count,message_count,coverage_json,created_at FROM imports LIMIT 1")
+        db.execute("UPDATE conversations SET import_id='changed' WHERE id=?",(first,))
+        db.execute("UPDATE messages SET content='RoseGarden new' WHERE conversation_id=?",(first,))
+    rt.import_organizer.reconcile()
+    assert read(rt,topic='deepforest')['total']==1
+    assert read(rt)['total']==2
+    assert any(e['snippet']=='RoseGarden new' for e in read(rt)['items'])
+    assert auto.state(rt,'work')['scanned']==1
+
+
+def test_failed_catalog_does_not_damage_import_or_publish_partial_results(runtime,monkeypatch):
+    ingest(runtime,'RoseGarden first')
+    runtime.import_organizer.reconcile()
+    previous=auto.state(runtime,'work')
+    ingest(runtime,'RoseGarden second')
+    with monkeypatch.context() as m:
+        def fail(*_,**kwargs):
+            raise OSError('out of space')
+        m.setattr(catalog,'insert_cards',fail)
+        runtime.import_organizer.reconcile()
+        assert runtime.import_organizer.status('work')=='retrying'
+        assert auto.state(runtime,'work')==previous
+        assert not read(runtime)
+        assert len(knowledge.scan(runtime,'work','rosegarden')['events'])==2
+    runtime.import_organizer.reconcile()
+    assert read(runtime)['total']==2
+
+
+def test_concurrent_import_defers_publication(runtime):
+    ingest(runtime,'RoseGarden first')
+    def interrupt(_):
+        if not getattr(interrupt,'done',False):
+            interrupt.done=True
+            ingest(runtime,'RoseGarden second')
+    with pytest.raises(InterruptedError):
+        auto.refresh(runtime,'work',catalog.current_revision(runtime,'work'),interrupt)
+    assert auto.state(runtime,'work')['revision']!=catalog.current_revision(runtime,'work')
+    assert not read(runtime)
+    runtime.import_organizer.reconcile()
+    assert auto.state(runtime,'work')['scanned']==1
+    assert read(runtime)['total']==2

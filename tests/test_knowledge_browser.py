@@ -116,3 +116,39 @@ def test_paraphrase_graph_and_confirm(tmp_path):
             browser.close()
     finally:
         runtime.close()
+
+
+def test_uploaded_archive_organizes_without_a_manual_trace(tmp_path):
+    import zipfile
+    api=pytest.importorskip("playwright.sync_api")
+    runtime=UnifiedRuntime("local", {"SEED_REFLECTIONS_HOST":"127.0.0.1"}, fastapi=True)
+    try:
+        with api.sync_playwright() as pw:
+            browser=pw.chromium.launch(headless=True)
+            page=browser.new_page(viewport={"width":390,"height":844})
+            page.set_default_timeout(20000)
+            page.goto(f"http://127.0.0.1:{runtime.port}/consumer",wait_until="domcontentloaded")
+            source=tmp_path/"original.zip"
+            fixture(source)
+            archive=tmp_path/"history.zip"
+            with zipfile.ZipFile(source) as src, zipfile.ZipFile(archive,'w') as out:
+                for name in src.namelist():
+                    out.writestr(name,src.read(name).replace(b"Orchard",b"RoseGarden")
+                                 .replace(b"Discarded draft",b"RoseGarden first draft")
+                                 .replace(b"Approved draft",b"RoseGarden correction"))
+            page.locator('#workspace-agent-root input[type=file][multiple]').first.set_input_files(str(archive))
+            api.expect(page.locator(".aw-import-receipts")).to_contain_text("Partial",timeout=30000)
+            page.evaluate("switchDashTab('map')")
+            page.locator('#knowledge summary').click()
+            api.expect(page.locator('#k-organizer')).to_be_visible()
+            if page.get_by_text('Check progress',exact=True).is_visible():
+                page.get_by_text('Check progress',exact=True).click()
+            api.expect(page.locator('#k-organizer')).to_contain_text('1 automatic topic')
+            page.locator('#k-groups').get_by_text('rosegarden',exact=True).click()
+            api.expect(page.locator('.topic-passages article')).to_have_count(2)
+            assert page.locator('#knowledge').evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+            page.locator('.topic-passages article').filter(has_text='first draft').get_by_text('Open original message').click()
+            api.expect(page.locator('#archive-branch-choice')).to_have_value('old')
+            browser.close()
+    finally:
+        runtime.close()

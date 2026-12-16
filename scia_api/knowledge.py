@@ -39,7 +39,7 @@ def tables(db):
     return {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 
 
-def catalog(runtime, ws, allowed=None):
+def catalog(runtime, ws, allowed=None, *, include_single_app=False):
     """Discover recurring named subjects and identical files without reading message bodies."""
     groups = defaultdict(dict)
     names = {}
@@ -74,7 +74,7 @@ def catalog(runtime, ws, allowed=None):
     for key, hits in groups.items():
         platforms = sorted(set(hits.values()))
         file = key.startswith('sha256:')
-        if len(hits) >= 2 and (file or len(platforms) >= 2):
+        if (include_single_app and not file) or (len(hits) >= 2 and (file or len(platforms) >= 2)):
             out.append(dict(label=names[key], query=key if file else names[key], file=file,
                             threads=len(hits), platforms=platforms))
     return sorted(out, key=lambda x: (-len(x['platforms']), -x['threads'], x['query']))

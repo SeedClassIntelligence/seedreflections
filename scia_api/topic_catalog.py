@@ -14,6 +14,9 @@ LIMIT = 128 * 1024**2
 GROUPS = ('purpose', 'revision', 'decision', 'method', 'implementation', 'proposal', 'question')
 LABELS = {'revises':'revision', 'implements':'implementation', 'contradicts':'revision'}
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS automatic(
+    owner BLOB PRIMARY KEY, revision TEXT, built TEXT, inventory TEXT, report TEXT);
+CREATE TABLE IF NOT EXISTS topic_stamps(topic_id INTEGER PRIMARY KEY, revision TEXT);
 CREATE TABLE IF NOT EXISTS topics(
     id INTEGER PRIMARY KEY, owner BLOB, topic TEXT, access BLOB, built TEXT,
     UNIQUE(owner,topic));
@@ -63,7 +66,7 @@ def connect(runtime, write=False):
         db.close()
 
 
-def replace(db, key, allowed, topic, events, *, auto=False):
+def replace(db, key, allowed, topic, events, *, auto=False, revision=""):
     """Publish a complete generation atomically. Never change source records or marks."""
     ident = owner(key)
     # An automatic name pass must not replace a curated trace or confirmed connections.
@@ -75,37 +78,86 @@ def replace(db, key, allowed, topic, events, *, auto=False):
                 ON CONFLICT(owner,topic) DO UPDATE SET access=excluded.access,built=excluded.built""",
                (ident,topic,access(allowed),built))
     tid = db.execute("SELECT id FROM topics WHERE owner=? AND topic=?", (ident,topic)).fetchone()[0]
+    db.execute('INSERT OR REPLACE INTO topic_stamps VALUES(?,?)',(tid,revision))
     db.execute('DELETE FROM cards WHERE topic_id=?', (tid,))
+    insert_cards(db,tid,events)
+    return True
+
+
+def insert_cards(db,tid,events,*,compact=False):
     def rows():
         for e in events:
+            if compact:
+                yield (tid,*e)
+                continue
             pin = knowledge.link_identity(e['mid'],e['snippet']) if e.get('semantic') else ''
             yield (tid,e['cid'],e['mid'],e['store'],int(e['supplemental']),e['ordinal'],
                    e['role'],e['date'],e['platform'],e['offset'],len(e['snippet']),
                    bytes.fromhex(e['body_hash']),','.join(e['cues']),int(e['repeat']),pin)
     db.executemany("INSERT INTO cards VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows())
-    return True
 
 
-def remember(runtime, key, allowed, topic, result):
+def remember(runtime, key, allowed, topic, result, revision=None):
     if not result.get('events') and not result.get('candidates'):
         return
     if topic.startswith('sha256:'):
         return
     try:
         with connect(runtime,True) as db:
-            replace(db,key,allowed,topic,result['events']+result.get('candidates',[]))
+            replace(db,key,allowed,topic,result['events']+result.get('candidates',[]),
+                    revision=current_revision(runtime,key[1]) if revision is None else revision)
     except (sqlite3.Error,OSError):
         LOG.warning('Topic catalog unavailable; keeping the full trace.', exc_info=True)
         result['catalog_error'] = True
+
+
+def workspace_owner(ws):
+    # A domain distinct from every personal key. Only literal, archive-derived names.
+    return sha256(b"workspace-topics/"+ws.encode()).digest()
+
+
+def owners(key, allowed):
+    personal = owner(key)
+    shared = workspace_owner(key[1]) if allowed is None and not key[3] else personal
+    return personal,shared
+
+
+def import_revisions(runtime, only=None):
+    """A committed import row is the durable notification, including after restart."""
+    revisions = {}
+    def collect(factory, table, scoped, store):
+        with factory() as db:
+            if table not in knowledge.tables(db):
+                return
+            where = ' WHERE workspace_id=?' if scoped and only else ''
+            params = (only,) if scoped and only else ()
+            scope = 'workspace_id' if scoped else "'local'"
+            # SQLite returns the ID from the unique maximum rowid in each group.
+            sql = f'SELECT {scope},count(*),max(rowid),id FROM {table}{where} GROUP BY 1'
+            for ws,count,last,uid in db.execute(sql,params):
+                if ws and (not only or ws==only):
+                    revisions.setdefault(ws,[]).append((store,count,last,uid))
+    collect(runtime.repo.db.connect, 'imports', True, 'unified')
+    if runtime.legacy_data_bridge:
+        if only=='local' or (not only and getattr(runtime,'mode',None)=='local'):
+            collect(knowledge.archive_store._connect, 'imports', False, 'local')
+        else:
+            collect(getattr(runtime,'tenant_archive_connect',knowledge.tenant_archive_store._connect),
+                    'tenant_imports',True,'hosted')
+    return {ws:sha256(json.dumps(rows).encode()).hexdigest() for ws,rows in revisions.items()}
+
+
+def current_revision(runtime,ws):
+    return import_revisions(runtime,ws).get(ws,'')
 
 
 def recent(runtime, key, allowed, search='', start=0, limit=24):
     with connect(runtime) as db:
         if db is None:
             return []
-        return [r[0] for r in db.execute("""SELECT topic FROM topics WHERE owner=? AND access=?
-            AND instr(topic,?)>0 ORDER BY built DESC,topic LIMIT ? OFFSET ?""",
-            (owner(key),access(allowed),search.strip().lower(),limit,start))]
+        return [r[0] for r in db.execute("""SELECT topic FROM topics WHERE owner IN (?,?) AND access=?
+            AND instr(topic,?)>0 GROUP BY topic ORDER BY max(built) DESC,topic LIMIT ? OFFSET ?""",
+            (*owners(key,allowed),access(allowed),search.strip().lower(),limit,start))]
 
 
 def _read(conn, prefix, scoped, ws, row):
@@ -159,8 +211,14 @@ def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform=''
     with connect(runtime) as db:
         if db is None:
             return None
-        meta=db.execute('SELECT * FROM topics WHERE owner=? AND topic=? AND access=?',
-                        (owner(key),topic,access(allowed))).fetchone()
+        personal,shared=owners(key,allowed)
+        if 'topic_stamps' not in knowledge.tables(db):
+            return None
+        revision=current_revision(runtime,key[1])
+        meta=db.execute('''SELECT t.* FROM topics t JOIN topic_stamps s ON s.topic_id=t.id
+                           WHERE owner IN (?,?) AND topic=? AND access=? AND s.revision=?
+                           ORDER BY owner=? DESC LIMIT 1''',
+                        (personal,shared,topic,access(allowed),revision,personal)).fetchone()
         if not meta:
             return None
         direction = 'DESC' if newest else 'ASC'
@@ -253,17 +311,16 @@ def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform=''
                     items=items,next_offset=end if end<len(ordered) else None)
 
 
-def organize(runtime,key,allowed,names,progress=None):
+def collect(runtime,ws,allowed,names,progress=None,*,compact=False):
     """One pass over the permitted corpus, with bounded, reversible topic projections."""
     import re
-    ws=key[1]
     rules={name:re.compile(r'(?<!\w)'+re.escape(name)+r'(?!\w)',re.I)
            for name in names[:12] if 2<=len(name)<=120}
     items={name:{} for name in rules}
     scanned=total=0
     skipped=[]
     if not rules:
-        return dict(organized=[],scanned=0,skipped=[])
+        return {},0,[]
     for store,(factory,prefix,scoped) in enumerate(knowledge.sources(runtime,ws)):
         with factory() as db:
             schema=knowledge.tables(db)
@@ -285,7 +342,7 @@ def organize(runtime,key,allowed,names,progress=None):
                     hit=rule.search(body)
                     if not hit:
                         continue
-                    if len(items[name])>=20000 or total>=50000:
+                    if len(items[name])>=20000 or (not compact and total>=50000):
                         skipped.append(name)
                         total-=len(items[name])
                         items[name].clear()
@@ -296,10 +353,23 @@ def organize(runtime,key,allowed,names,progress=None):
                            platform=info[cid],role=role or 'unknown',date=knowledge.stamp(date),
                            offset=start,body_hash=digest,snippet=body[start:hit.end()+200])
                     e['cues']=knowledge.cues(e)
-                    items[name][cid,mid]=e
+                    if compact:
+                        # Store only the address while collecting automatic topics. The
+                        # 12 x 20k ceiling is independent of manual trace batch limits.
+                        items[name][cid,mid]=(cid,mid,store,int(branch),num,e['role'],e['date'],
+                                              info[cid],start,len(e['snippet']),bytes.fromhex(digest),
+                                              ','.join(e['cues']),0,'')
+                    else:
+                        items[name][cid,mid]=e
                     total+=1
     if progress:
         progress(scanned)
+    return items,scanned,skipped
+
+
+def organize(runtime,key,allowed,names,progress=None):
+    revision=current_revision(runtime,key[1])
+    items,scanned,skipped=collect(runtime,key[1],allowed,names,progress)
     saved=[]
     with connect(runtime,True) as db:
         for name,events in items.items():
@@ -309,7 +379,7 @@ def organize(runtime,key,allowed,names,progress=None):
             for e in sorted(events.values(),key=lambda x:(x['date'] or '9999Z',x['cid'],x['ordinal'])):
                 e['repeat']=e['body_hash'] in seen
                 seen.add(e['body_hash'])
-            if replace(db,key,allowed,name,events.values(),auto=True):
+            if replace(db,key,allowed,name,events.values(),auto=True,revision=revision):
                 saved.append(name)
     return dict(organized=saved,scanned=scanned,skipped=skipped)
 

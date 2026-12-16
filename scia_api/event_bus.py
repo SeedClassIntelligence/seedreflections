@@ -45,6 +45,7 @@ class WorkspaceEventBus:
     """In-process pub/sub fan-out scoped by workspace_id with ring history."""
 
     def __init__(self, max_queue_size: int = 256, history_limit: int = 50):
+        self.import_wakeup: threading.Event | None = None
         self._max_queue_size = max_queue_size
         self._history_limit = history_limit
         self._lock = threading.Lock()
@@ -66,6 +67,8 @@ class WorkspaceEventBus:
                 del hist[:-self._history_limit]
             targets = list(self._subscribers.get(workspace_id, ()))
 
+        if self.import_wakeup is not None and event_type in ("archive.updated", "import.completed"):
+            self.import_wakeup.set()
         for loop, queue in targets:
             if loop.is_closed():
                 continue

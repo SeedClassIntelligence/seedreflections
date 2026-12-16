@@ -144,8 +144,17 @@ def create_app(
         if resolved_legacy_data_bridge and data_dir is None:
             import import_queue
             import_queue.resume(event_bus)
-        yield
-        worker.shutdown()
+        from scia_api.auto_topics import ImportOrganizer
+        organizer = ImportOrganizer(runtime)
+        runtime.import_organizer = organizer
+        event_bus.import_wakeup = organizer.wake
+        organizer.start()
+        try:
+            yield
+        finally:
+            event_bus.import_wakeup = None
+            organizer.close()
+            worker.shutdown()
 
     api = FastAPI(
         title="SeedReflections Control Plane",
