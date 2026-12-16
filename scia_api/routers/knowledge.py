@@ -80,7 +80,8 @@ def automatic_status(runtime, session, project, allowed, search='', start=0):
                                      threads=last['threads'] if allowed is None else len(allowed), built=last['built'])
                 else:
                     organizer.wake.set()
-                    automatic = dict(status='retrying' if organizer.status(ws)=='retrying' else 'organizing')
+                    automatic = dict(status='retrying' if organizer.status(ws)=='retrying' else 'organizing',
+                                     checked=organizer.records_checked(ws) if allowed is None else None)
         except (OSError,sqlite3.Error):
             logging.exception('Could not read automatic topic status')
             automatic = dict(status='retrying')

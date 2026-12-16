@@ -104,6 +104,7 @@ class ImportOrganizer:
         self.stop = Event()
         self.lock = Lock()
         self.statuses = {}
+        self.progress = {}
         self.thread = Thread(target=self._run, name='library-imports', daemon=True)
 
     def start(self):
@@ -122,7 +123,13 @@ class ImportOrganizer:
         with self.lock:
             self.statuses[ws] = status
 
-    def _progress(self, _):
+    def records_checked(self, ws):
+        with self.lock:
+            return self.progress.get(ws, 0)
+
+    def _progress(self, ws, n):
+        with self.lock:
+            self.progress[ws] = n
         if self.stop.is_set():
             raise InterruptedError('Stopping organizer')
 
@@ -133,7 +140,8 @@ class ImportOrganizer:
             try:
                 if state(self.runtime, ws).get('revision') != revision:
                     self._set(ws, 'organizing')
-                    refresh(self.runtime, ws, revision, self._progress)
+                    self._progress(ws,0)
+                    refresh(self.runtime, ws, revision, lambda n:self._progress(ws,n))
                 self._set(ws, 'ready')
             except InterruptedError:
                 self._set(ws, 'waiting')

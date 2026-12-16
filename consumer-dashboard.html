@@ -2691,6 +2691,7 @@ body {
       <select id="k-cue" aria-label="Filter by wording"></select>
       <label class="kr" id="k-broad-label" hidden><input id="k-broad" type="checkbox"> Include weaker suggestions</label>
       <label class="kr"><input id="k-hide" type="checkbox"> Hide identical repeats</label>
+      <button type="button" class="btn btn-ghost" id="k-history">Intellectual history</button>
       <button type="button" class="btn btn-ghost" id="k-save">Save topic</button>
     </div>
     <small>Matches show shared wording or identical files. Dates come from messages. A match alone cannot establish authorship or intent. Labels and exclusions are personal.</small>
@@ -7038,6 +7039,7 @@ var traceLibrary = (function(){
           node(line,'small',sync.status==='retrying'?
             'Your imports are saved. Topic indexing is delayed and will retry automatically. You can still trace a topic.':
             'Organizing imported conversations in the background. You can keep working.');
+          const progress=node(line,'small',sync.checked?sync.checked.toLocaleString()+' messages checked':'');
           button(line,'Check progress',()=>browse(startAt,filter));
           // Refresh an untouched list once indexing finishes. Never replace a reader's
           // search, expanded section or selection while they are using it.
@@ -7049,7 +7051,10 @@ var traceLibrary = (function(){
               const current=await request(null,'?status_only=true');
               if(n!==seq||!panel.open||engaged||field.value!==filter||groups.contains(document.activeElement))return;
               if(current.automatic?.status!==sync.status)browse(startAt,filter);
-              else setTimeout(watch,5000);
+              else {
+                if(current.automatic?.checked)progress.textContent=current.automatic.checked.toLocaleString()+' messages checked';
+                setTimeout(watch,5000);
+              }
             }catch(_){ /* Check progress remains available after a connection failure. */ }
           };
           if(sync.status==='organizing')setTimeout(watch,2500);
@@ -7085,7 +7090,7 @@ var traceLibrary = (function(){
       else if(!automatic.size&&!data.indexed.length&&!sync)node(groups,'small','No repeated file or distinctive shared title found. Try a phrase from your messages.');
     } catch(e){ if(n===seq)status.textContent=e.message; }
   }
-  async function openCards(query, cue='', cursor=0, platform='', folder='', module='', chronological=false) {
+  async function openCards(query, cue='', cursor=0, platform='', folder='', module='', chronological=false, target=null) {
     const n=++seq;
     hasStarted=true;job='';view.hidden=true;groups.replaceChildren();
     get('stop').hidden=true;get('query').value=query;
@@ -7166,11 +7171,23 @@ var traceLibrary = (function(){
           'No original intent marked in this view.')+' '+(h.marked_finals?'Final decisions marked by you: '+h.marked_finals:
           'No final decision marked in this view.'));
         if(h.later_change)node(groups,'strong','A later user message suggests a change. Review it before relying on the earlier decision.');
+        if(h.milestones.length){
+          node(groups,'small','Jump to dated evidence. Earliest purpose and latest examples by stage. Your labels take priority.');
+          const jumps=row(groups);
+          for(const m of h.milestones){
+            const caption=(m.marked?'Your label':'User wording')+' \u00b7 '+labels[m.stage]+' \u00b7 '+m.date.slice(0,10);
+            button(jumps,caption,()=>openCards(query,cue,12*Math.floor(m.offset/12),platform,folder,module,true,m));
+          }
+        }
       }else node(groups,'small','Select a module for its submodules. A passage can appear under several headings. Wording is a clue, not a confirmed decision.');
       const shelf=node(groups,'div','');
       shelf.className='topic-passages';
+      let focusCard=null;
       for(const e of cards.items){
         const card=node(shelf,'article','');
+        if(target&&e.cid===target.cid&&e.mid===target.mid){
+          focusCard=card;card.tabIndex=-1;card.style.outline='2px solid var(--accent,#3fb950)';
+        }
         const heading=node(card,'div','');
         heading.className='kr';
         node(heading,'strong',e.title||'Untitled conversation');
@@ -7202,7 +7219,7 @@ var traceLibrary = (function(){
         }
         for(const turn of e.nearby){
           const note=node(card,'details','');
-          node(note,'summary','Nearby user message · possible correction');
+          node(note,'summary','Nearby user message \u00b7 '+turn.signals.map(g=>labels[g]).join(', ')+' wording (connection unconfirmed)');
           node(note,'blockquote',turn.snippet);
           button(note,'Open nearby message',()=>jump(turn,card,'Nearby user message'));
         }
@@ -7210,7 +7227,9 @@ var traceLibrary = (function(){
       const nav=row(groups);
       if(cursor)button(nav,'Previous passages',()=>openCards(query,cue,Math.max(0,cursor-12),platform,folder,module,chronological));
       if(cards.next_offset!=null)button(nav,'Next passages',()=>openCards(query,cue,cards.next_offset,platform,folder,module,chronological));
-      if(cue || cursor)status.scrollIntoView({block:'nearest'});
+      if(focusCard){focusCard.focus({preventScroll:true});focusCard.scrollIntoView({block:'center'});}
+      else if(target)status.textContent='This passage moved. Refresh history to check the latest position.';
+      else if(cue || cursor)status.scrollIntoView({block:'nearest'});
     }catch(e){if(n===seq)status.textContent=e.message;}
   }
   async function organize(){
@@ -7295,6 +7314,8 @@ var traceLibrary = (function(){
       for(const opt of get('cue').options)if(opt.value)opt.textContent=opt.value+' wording · '+data.categories[opt.value];
       status.textContent=selected+' · '+data.threads+' conversations · '+data.matches+
         (data.topic.startsWith('sha256:')?' file links':' matching messages · '+data.undated+' undated · '+data.repeats+' repeated');
+      get('history').hidden=data.topic.startsWith('sha256:')||data.catalog_error||!data.matches;
+      get('history').onclick=()=>openCards(data.topic,'',0,'','','',true);
       get('save').hidden=data.topic.startsWith('sha256:');
       get('save').textContent=data.saved?'Unsave topic':'Save topic';
       get('save').onclick=()=>update(data.saved?'unsave':'saved');

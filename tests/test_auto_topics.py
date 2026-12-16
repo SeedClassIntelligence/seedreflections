@@ -116,21 +116,25 @@ def test_concurrent_import_defers_publication(runtime):
     assert read(runtime)['total']==2
 
 
-def test_automatic_topics_do_not_compete_for_a_shared_match_limit(runtime,monkeypatch):
-    cid=ingest(runtime,'Synthetic archive')
-    def simulated(*args):
+def test_automatic_subjects_do_not_compete_for_a_shared_match_limit():
+    from scia_api import subject_index
+    def simulated():
         for i in range(20001):
-            text='TooBroad'
+            text='WideSubject'
             if i<17000:
                 text+=' AlphaTeam BetaTeam OtherTeam'
-            yield False,cid,str(i),i,'user','2025-01-01',text
-    monkeypatch.setattr(knowledge,'message_rows',simulated)
-    names=['toobroad','alphateam','betateam','otherteam']
-    groups,count,skipped=catalog.collect(runtime,'work',None,names,compact=True)
+            yield 0,False,'thread',str(i),i,'user','2025-01-01',text
+    _,groups,count=subject_index.encode(simulated(),set())
     assert count==20001
-    assert skipped==['toobroad']
-    assert not groups['toobroad']
-    assert sum(map(len,groups.values()))==51000
+    assert len(groups['widesubject'])//subject_index.REF.size==20001
+    assert sum(map(len,groups.values()))//subject_index.REF.size==71001
+
+
+def test_personal_organizer_reads_all_requested_names(runtime):
+    names=['project'+str(i) for i in range(35)]
+    ingest(runtime,' '.join(names))
+    report=catalog.organize(runtime,(1,'work','one',''),None,names)
+    assert set(report['organized'])==set(names)
 
 
 def test_automatic_status_is_private_and_worker_catches_up_without_notification(runtime):
@@ -250,6 +254,46 @@ def test_hierarchy_history_and_personal_review(runtime):
         assert page(folder=folder,cid=cid,mid=history['items'][i]['mid'],change=mark)['updated']
     assert page(folder=folder)['cards']['history']['marked_origins']==1
     assert page(folder=folder)['cards']['history']['marked_finals']==1
+    milestones=page(folder=folder)['cards']['history']['milestones']
+    assert next(m for m in milestones if m['stage']=='origin')['offset']==1
+    assert next(m for m in milestones if m['stage']=='final')['marked']
+    assert not next(m for m in milestones if m['stage']=='correction')['marked']
     assert page(user='another')['cards']['history']['marked_origins']==0
     assert page(folder=folder,cid=cid,mid=history['items'][1]['mid'],change='clear')['updated']
     assert page(folder=folder)['cards']['history']['marked_origins']==0
+
+
+def test_offline_verifier_catches_bad_offsets_and_edited_sources(runtime):
+    from scripts.verify_subject_index import verify
+    from scia_api import subject_index
+    ingest(runtime,'RoseGarden first')
+    ingest(runtime,'Unrelated note',ws='other')
+    runtime.import_organizer.reconcile()
+    result=verify(runtime,'work')
+    assert result['addresses']==result['referenced_messages']==result['source_messages']==1
+    assert result['invalid_addresses']==0
+    with catalog.connect(runtime,True) as db:
+        db.execute("UPDATE subject_terms SET refs=? WHERE name='rosegarden'",
+                   (subject_index.REF.pack(0,9999,10,0),))
+    assert verify(runtime,'work')['invalid_addresses']==1
+    with catalog.connect(runtime,True) as db:
+        db.execute("UPDATE subject_terms SET refs=? WHERE name='rosegarden'",
+                   (subject_index.REF.pack(0,0,16,0),))
+    with runtime.repo.db.connect() as db:
+        db.execute("UPDATE messages SET content='RoseGarden edited' WHERE workspace_id='work'")
+    assert verify(runtime,'work')['invalid_addresses']==1
+
+
+def test_nearby_rejection_not_mistaken_for_direct_match(runtime):
+    rt=runtime
+    rt.repo.import_conversations('work',[dict(title='General',messages=[
+        dict(role='assistant',content='What if we try RiverStone?'),
+        dict(role='user',content='We decided against that.'),
+        dict(role='assistant',content='I approved the plan.'),
+    ])])
+    rt.import_organizer.reconcile()
+    page=read(rt,topic='riverstone')
+    assert page['total']==1
+    assert page['counts']['decision']==page['counts']['rejected']==0
+    assert len(page['items'][0]['nearby'])==1
+    assert page['items'][0]['nearby'][0]['signals']==['rejected']

@@ -4,25 +4,35 @@ This is the knowledge organization phase requested after thread reconstruction. 
 
 ## Automatic organization after import (Phase 3)
 
-Open **Library > Conversations > Connected work > Browse connections** with all projects selected. **From your imports** shows names found automatically. Select one to open source passages, then filter by source or type of evidence. A particular project has its own narrower catalog. If the name you want is missing, use **Trace topic** with alternate spellings or **Find related ideas** with a description.
+Open **Library > Conversations > Connected work > Browse connections**. The **From your imports** list includes suggestions from message text and recovered alternate branches. Search by name or use **Next groups**. Pages show 24 subjects at a time. The number of subjects in the archive is independent of the page size.
 
-The organizer checks committed imports on app startup and every 30 seconds between runs. Upload and sync notifications can wake it sooner. Imports finish independently. While the organizer works, the Library shows its status and an untouched list can refresh automatically. **Check progress** refreshes it on demand. Delayed indexing retries automatically. Full traces remain available.
+**How discovery works.** The app looks for acronyms, distinctive mixed-case names, names found in titles that also occur in messages, and phrases introduced by people with wording such as “I want to build” or “working on”. It also looks for adjacent words repeated in different human turns in the same thread. This last heuristic applies to messages up to 5,000 characters to reduce noise from large pasted documents. Name and explicit phrase detection continue through larger messages. Results are ranked by source apps, conversations and mentions. A repeated term can be boilerplate, a quote or an unrelated use of a name. The directory is a discovery aid. It cannot prove that two projects are the same.
 
-- The organizer considers up to 12 distinctive names from titles, preferring those shared across apps and then across conversations. It looks for acronyms and names with internal capitals. It can miss lowercase names, other scripts and ideas absent from titles. A title alone does not establish a connection.
-- An automatic topic contains literal matches in messages and recovered text, with up to 20,000 distinct matching messages per name. Oversized names are set aside while they remain selected. Try a more specific phrase. File contents outside recovered text still need separate review.
-- Topics are shared only within the unrestricted workspace. Personal traces, saved searches, confirmations and exclusions remain scoped to the member and project. A change in the top names can rotate a topic out of this list. Save an important search to keep it accessible. Nothing here renames, merges or moves an original conversation.
-- A new name needs a historical pass. Established names update from new or changed conversations based on import IDs and conversation metadata. Changes made outside the import process can require a manual trace. A new import invalidates older preview generations. If another import arrives mid-scan, the worker retains progress under the earlier revision and catches up before serving it. An unchanged workspace requires no message scan.
-- The organizer uses the existing topic database and a background thread in the API process. It records a workspace import fingerprint, per-thread metadata fingerprints and passage addresses. No external model, scheduler or new cloud service is required. Leave room for transaction files and backups. If the database reaches its size limit, check available space and server logs before retrying.
+Use **Trace topic** for an exhaustive literal search including spelling variants, particularly for lower-case names, brief mentions, other languages and words the discovery rules miss. Use **Find related ideas** for paraphrases. Binary file contents outside recovered text are excluded. Identical attachments have a separate file view.
+
+### From a subject to the original exchange
+
+1. Select a subject. Choose an assigned project or **Unassigned conversations**. These are existing assignments. Selecting a project in the dashboard restricts the directory and its results to that project. A conversation in two projects counts in both. Browsing never changes assignments.
+2. Choose a module. **Intent and proposals** separates marked origins, purpose and proposals. **Development** covers evolution, changes, corrections and questions. **Decisions** separates decisions, rejected proposals and final decisions. **Methods and delivery** covers methods and implementation. **Other mentions** keeps the remaining evidence accessible.
+3. Select a submodule to narrow the results. These are views over the same passages. A passage may appear under more than one heading. Filter by source app if useful. Use **Open original message** to check the source branch and surrounding conversation.
+4. Choose **Intellectual history** for chronological evidence. Dated milestones jump to the underlying passages. The earliest dated human purpose is a clue. Only a personal label can mark original intent. Later changes after apparent final decisions are flagged for review. The app cannot know whether a change actually supersedes an earlier decision. Undated passages come last.
+5. Use **Mark history stage** to classify a passage, change your label or remove it. Labels take priority over wording and belong to the member and current project scope. They do not approve a formal project decision or change the source.
+
+### Background behavior
+
+The API checks committed imports at startup and every 30 seconds between runs. Upload and sync notifications can wake it sooner. It checks changed conversations incrementally and records progress. The initial build or an index format change reads every stored conversation. A concurrent import leaves the older generation unavailable for previews until the worker catches up. The progress counter shows records read in the current pass. If the job fails, the source remains intact and the worker retries. Full traces remain available.
+
+The automatic directory stores compressed message metadata, content hashes, locations of terms, and subject names alongside the personal topic catalog. No full message bodies are copied into that index. No additional service or model is required. Protect it like the source database. For an offline restored copy, run `python scripts/verify_subject_index.py --data DATA_DIRECTORY --workspace WORKSPACE_ID` to verify coverage and addresses. Use a copy containing the derived database alongside the source databases. The verifier checks integrity, not whether a suggested topic is meaningful.
 
 ## Open indexed topics (Phase 3)
 
 In **Library > Conversations > Connected work**, enter a topic and choose **Open topic**. The first lookup can take time because it traces the original messages. Later visits can open a page of up to 12 passages directly from the catalog. The date above the results shows when the index was built. **Refresh full history** or **Trace topic** includes subsequent imports and edits. Use **Find related ideas** for a new search by meaning.
 
-- Use **Browse connections > Organize recurring topics** to index up to 12 new names from titles that recur across source apps in one pass. Open a name under **Indexed topics** or **Saved topics**. A title alone does not count as a matching passage. A batch skips names that exceed the 20,000 matches per topic or 50,000 total limit. Use a narrower phrase if a name is too broad.
+- Use **Browse connections > Organize recurring topics** to create personal traces for names recurring in titles across source apps in one pass. Open a name under **Indexed topics** or **Saved topics**. A title alone does not count as a matching passage. The optional personal batch skips names that exceed the 20,000 matches per topic or 50,000 total limit. Use a narrower phrase if a name is too broad.
 - Choose a source app or explore purpose, changes, decisions, methods, implementation, proposals and questions. A passage can belong to several groups. Wording gives clues and a personal label can override the grouping. The preview makes room for an early dated user statement of purpose, later changes and different apps. It can still miss an important passage. Use the full timeline for chronology.
 - Open the original message to check who said it and read the surrounding exchange. A possible correction from the next two turns in the main transcript is shown separately. Recovered alternate turns do not borrow context from that transcript. An app name cannot establish which model wrote a reply. An early mention cannot establish who originated an idea.
 
-The catalog links a topic to passages across conversations. One passage can be reached through multiple topics without moving or merging files or conversations. Connected work uses topics and evidence groups. The automatic list is a starting point. A complete project hierarchy and classification of every message remain outside this feature.
+The catalog links a topic to passages across conversations. One passage can be reached through multiple topics without moving or merging files or conversations. Connected work uses topics and evidence groups. The hierarchy follows existing project assignments and groups evidence by stage without assigning ownership or changing the original conversations.
 
 ### Retrieval and storage
 
@@ -34,7 +44,7 @@ The catalog database has a 128 MiB page limit. Allow extra space for transaction
 
 ## Find a subject
 
-In Library → Conversations, expand **Connected work**. Browse names that recur in titles on multiple platforms or files with identical SHA-256 digests in several conversations. Filter these suggestions by name or filename. A file group identifies equal contents even when filenames differ. Different files can share a name.
+In Library â†’ Conversations, expand **Connected work**. Browse names that recur in titles on multiple platforms or files with identical SHA-256 digests in several conversations. Filter these suggestions by name or filename. A file group identifies equal contents even when filenames differ. Different files can share a name.
 
 To follow an idea, enter its name and any alternate spellings separated by a vertical bar. For example, use `Orchid Harbor | Orchid-Harbor | OHX`. The Correlate topic button also opens this view. Suggestions based on titles can produce no message matches when a name appears only in a title.
 

@@ -91,12 +91,9 @@ def replace(db, key, allowed, topic, events, *, auto=False, revision=""):
     return True
 
 
-def insert_cards(db,tid,events,*,compact=False):
+def insert_cards(db,tid,events):
     def rows():
         for e in events:
-            if compact:
-                yield (tid,*e)
-                continue
             pin = knowledge.link_identity(e['mid'],e['snippet']) if e.get('semantic') else ''
             yield (tid,e['cid'],e['mid'],e['store'],int(e['supplemental']),e['ordinal'],
                    e['role'],e['date'],e['platform'],e['offset'],len(e['snippet']),
@@ -209,9 +206,16 @@ def _context(conn,prefix,scoped,ws,e):
     rows = conn.execute(f"""SELECT id,ordinal,role,created_at,substr(content,1,600)
             FROM {prefix}messages WHERE conversation_id=? AND ordinal BETWEEN ? AND ?"""
             +where+" ORDER BY ordinal LIMIT 2",(e['cid'],e['ordinal']+1,e['ordinal']+2)+args)
-    return [dict(cid=e['cid'],mid=mid,ordinal=num,role=role,date=knowledge.stamp(date),snippet=body)
-            for mid,num,role,date,body in rows if role in ('user','human') and body
-            and knowledge._RULES['revision'].search(body)]
+    nearby=[]
+    for mid,num,role,date,body in rows:
+        if role not in ('user','human') or not body:
+            continue
+        signals=[g for g in knowledge.cues(dict(role=role,snippet=body))
+                 if g in ('revision','evolution','correction','rejected','final','decision')]
+        if signals:
+            nearby.append(dict(cid=e['cid'],mid=mid,ordinal=num,role=role,date=knowledge.stamp(date),
+                               snippet=body,signals=signals))
+    return nearby
 
 
 def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform='',role='',newest=False,chronological=False,folder='',module=''):
@@ -320,7 +324,7 @@ def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform=''
                 return 0
             if r['repeated']:
                 return 5
-            if human and groups:
+            if human and groups!=['other']:
                 return 1
             return 2 if human else 3 if r['role'] in ('assistant','model') else 4
         if not newest and not chronological:
@@ -331,7 +335,9 @@ def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform=''
                 if not r['recorded'] or r['repeated'] or r['role'] not in ('human','user'):
                     continue
                 for g in groups:
-                    if g!='purpose' or g not in landmarks:
+                    if g=='other':
+                        continue
+                    if g not in ('purpose','origin') or g not in landmarks:
                         landmarks[g]=item
             ordered.sort(key=lambda item:(priority(item),not item[0]['recorded']))
             front=[]
@@ -370,7 +376,22 @@ def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform=''
         end=offset+len(items)
         timeline=None
         if chronological:
-            timeline=dict(first_dated_user_purpose=first_purpose,marked_origins=confirmed_origins,
+            # Links into this exact filtered order. Suggestions never overrule member labels.
+            milestones={}
+            for index,(r,label,categories) in enumerate(ordered):
+                if not r['recorded'] or (not label and (r['repeated'] or r['role'] not in ('user','human'))):
+                    continue
+                for category in categories:
+                    if category=='other':
+                        continue
+                    prior=milestones.get(category)
+                    if prior and ((prior['marked'] and not label) or
+                                  (category in ('purpose','origin') and prior['marked']==bool(label))):
+                        continue
+                    milestones[category]=dict(stage=category,marked=bool(label),date=r['recorded'],
+                                              offset=index,cid=r['cid'],mid=r['mid'])
+            timeline=dict(milestones=sorted(milestones.values(),key=lambda m:m['offset']),
+                          first_dated_user_purpose=first_purpose,marked_origins=confirmed_origins,
                           marked_finals=confirmed_finals,latest_user_final_wording=latest_final,
                           later_change=bool(latest_final and last_challenge and last_challenge>latest_final))
         return dict(topic=topic,built=meta['built'],total=len(ordered),counts=counts,platforms=platforms,
@@ -379,12 +400,15 @@ def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform=''
                     history=timeline,items=items,next_offset=end if end<len(ordered) else None)
 
 
-def collect(runtime,ws,allowed,names,progress=None,*,compact=False):
+def collect(runtime,ws,allowed,names,progress=None):
     """One pass over the permitted corpus, with bounded, reversible topic projections."""
     import re
     rules={name:re.compile(r'(?<!\w)'+re.escape(name)+r'(?!\w)',re.I)
-           for name in names[:12] if 2<=len(name)<=120}
+           for name in names if 2<=len(name)<=120}
     items={name:{} for name in rules}
+    singles={name for name in rules if re.fullmatch(r'\w+',name)}
+    multi=rules.keys()-singles
+    words=re.compile(r'\w+')
     scanned=total=0
     skipped=[]
     if not rules:
@@ -404,13 +428,17 @@ def collect(runtime,ws,allowed,names,progress=None,*,compact=False):
                     progress(scanned)
                 lowered=body.lower()
                 digest=None
-                for name,rule in rules.items():
+                candidates=rules
+                if len(singles)>20:
+                    candidates=sorted(multi | {m[0] for m in words.finditer(lowered) if m[0] in singles})
+                for name in candidates:
+                    rule=rules[name]
                     if name in skipped or name not in lowered or (cid,mid) in items[name]:
                         continue
                     hit=rule.search(body)
                     if not hit:
                         continue
-                    if len(items[name])>=20000 or (not compact and total>=50000):
+                    if len(items[name])>=20000 or total>=50000:
                         skipped.append(name)
                         total-=len(items[name])
                         items[name].clear()
@@ -421,14 +449,7 @@ def collect(runtime,ws,allowed,names,progress=None,*,compact=False):
                            platform=info[cid],role=role or 'unknown',date=knowledge.stamp(date),
                            offset=start,body_hash=digest,snippet=body[start:hit.end()+200])
                     e['cues']=knowledge.cues(e)
-                    if compact:
-                        # Store only the address while collecting automatic topics. The
-                        # 12 x 20k ceiling is independent of manual trace batch limits.
-                        items[name][cid,mid]=(cid,mid,store,int(branch),num,e['role'],e['date'],
-                                              info[cid],start,len(e['snippet']),bytes.fromhex(digest),
-                                              ','.join(e['cues']),0,'')
-                    else:
-                        items[name][cid,mid]=e
+                    items[name][cid,mid]=e
                     total+=1
     if progress:
         progress(scanned)
