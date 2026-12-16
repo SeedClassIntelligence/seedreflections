@@ -1,0 +1,65 @@
+"""SeedFlow filter from the command line.
+
+    python -m scia_runtime.seedflow list
+    python -m scia_runtime.seedflow show SF-31
+    python -m scia_runtime.seedflow compile "inquiry text" [--depth lean|standard|full] [--json]
+    python -m scia_runtime.seedflow run "inquiry text" --cmd "ollama run llama3" [--granularity stage|phase] [--json]
+
+`run --cmd` pipes each filter prompt to any command on stdin and reads its stdout, so any
+local or hosted model CLI can be the examiner.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shlex
+import subprocess
+import sys
+
+from scia_runtime.seedflow import SeedFlowFilter, StageFrame, load_registry
+
+
+def _command_examiner(cmd: str, timeout: int):
+    argv = shlex.split(cmd)
+
+    def examine(prompt: str) -> str:
+        done = subprocess.run(argv, input=prompt, capture_output=True, text=True, timeout=timeout)
+        if done.returncode != 0:
+            raise RuntimeError(done.stderr.strip()[:400] or f"exit {done.returncode}")
+        return done.stdout
+    return examine
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="seedflow", description="SeedFlow pre-model cognitive filter")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("list")
+    s = sub.add_parser("show"); s.add_argument("id")
+    c = sub.add_parser("compile"); c.add_argument("inquiry"); c.add_argument("--depth", default="lean", choices=["lean", "standard", "full"]); c.add_argument("--json", action="store_true")
+    r = sub.add_parser("run"); r.add_argument("inquiry"); r.add_argument("--cmd", required=True)
+    r.add_argument("--granularity", default="stage", choices=["stage", "phase"]); r.add_argument("--timeout", type=int, default=600); r.add_argument("--json", action="store_true")
+    a = ap.parse_args(argv)
+    reg = load_registry()
+
+    if a.cmd == "list":
+        for phase in reg.phases:
+            print(f"Layer {phase.number} — {phase.name}: {phase.responsibility}")
+            for m in phase.methodologies:
+                print(f"  {m.id}  {m.name:<32} ops {len(m.operations):>3}  checks {len(m.reflexive_examinations):>3}  {m.cite()}")
+        return 0
+    if a.cmd == "show":
+        m = reg.get(a.id)
+        print(StageFrame(m).render("full")); print(f"\nCore identity: {m.core_identity}\nSource: {m.cite()}")
+        return 0
+    f = SeedFlowFilter(reg)
+    if a.cmd == "compile":
+        out = f.compile(a.inquiry, depth=a.depth)
+    else:
+        out = f.run(a.inquiry, _command_examiner(a.cmd, a.timeout), granularity=a.granularity,
+                    on_stage=lambda rec: print(f"{rec.id} {rec.status} {rec.elapsed_ms}ms", file=sys.stderr))
+    print(json.dumps(out.to_dict(), indent=1, ensure_ascii=False) if a.json else out.to_prompt())
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

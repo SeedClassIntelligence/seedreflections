@@ -28,7 +28,7 @@ from scia_api.legacy_bridge import proxy_to_legacy
 from scia_api.model_gateway_v2 import ModelGatewayV2
 from scia_api.model_router import WorkspaceRateLimiter
 from scia_api.module_system import ModuleSystemStore
-from scia_api.routers import archive, artifacts, companion, connectors, mcp, modules as modules_router, projects, review, seedbridge, srt1 as srt1_router, system, work
+from scia_api.routers import archive, artifacts, companion, connectors, mcp, modules as modules_router, projects, review, seedbridge, seedflow as seedflow_router, srt1 as srt1_router, system, work
 from scia_api.srt1_bridge import SRT1Manager
 from scia_api.work_jobs import DeepWorkJobStore
 from scia_api.worker import BackgroundJobWorker
@@ -235,6 +235,7 @@ def create_app(
     api.include_router(connectors.router)
     api.include_router(mcp.router)
     api.include_router(seedbridge.router)
+    api.include_router(seedflow_router.router)
 
     web_dist = (ROOT / "web" / "dist").resolve()
     embed_dist = (ROOT / "web" / "dist-embed").resolve()
