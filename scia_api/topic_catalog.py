@@ -7,11 +7,11 @@ import logging
 from pathlib import Path
 import sqlite3
 
-from scia_api import knowledge
+from scia_api import knowledge, subject_index
 
 LOG = logging.getLogger(__name__)
 LIMIT = 128 * 1024**2
-GROUPS = ('purpose', 'revision', 'decision', 'method', 'implementation', 'proposal', 'question')
+GROUPS = subject_index.CATEGORIES + ('other',)
 LABELS = {'revises':'revision', 'implements':'implementation', 'contradicts':'revision'}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS automatic(
@@ -56,7 +56,7 @@ def connect(runtime, write=False):
         if write:
             size = db.execute('PRAGMA page_size').fetchone()[0]
             db.execute(f'PRAGMA max_page_count={LIMIT//size}')
-            db.executescript(SCHEMA)
+            db.executescript(SCHEMA + subject_index.SCHEMA)
             db.execute('BEGIN IMMEDIATE')
         else:
             db.execute('BEGIN')
@@ -207,7 +207,7 @@ def _context(conn,prefix,scoped,ws,e):
             and knowledge._RULES['revision'].search(body)]
 
 
-def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform='',role='',newest=False):
+def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform='',role='',newest=False,chronological=False):
     """Return None for a miss, stale address or changed scope so callers can widen safely."""
     with connect(runtime) as db:
         if db is None:
@@ -220,11 +220,26 @@ def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform=''
                            WHERE owner IN (?,?) AND topic=? AND access=? AND s.revision=?
                            ORDER BY owner=? DESC LIMIT 1''',
                         (personal,shared,topic,access(allowed),revision,personal)).fetchone()
-        if not meta:
-            return None
-        direction = 'DESC' if newest else 'ASC'
-        rows=db.execute(f"""SELECT * FROM cards WHERE topic_id=?
-            ORDER BY recorded {direction},cid,ordinal,mid""",(meta['id'],))
+        if meta:
+            direction = 'DESC' if newest else 'ASC'
+            rows=db.execute(f"""SELECT * FROM cards WHERE topic_id=?
+                ORDER BY recorded {direction},cid,ordinal,mid""",(meta['id'],))
+        else:
+            if 'subject_terms' not in knowledge.tables(db):
+                return None
+            ws_owner=workspace_owner(key[1])
+            meta=db.execute('SELECT built FROM automatic WHERE owner=? AND revision=?',
+                            (ws_owner,revision)).fetchone()
+            if not meta:
+                return None
+            rows=sorted(subject_index.addresses(db,ws_owner,allowed,topic),
+                        key=lambda r:(r['recorded'] or '9999Z',r['cid'],r['ordinal'],r['mid']))
+            seen=set()
+            for r in rows:
+                r['repeated']=r['digest'] in seen
+                seen.add(r['digest'])
+            if newest:
+                rows.reverse()
         pins={cid:v for (cid,mid),v in tags.items() if not mid and v.startswith('linked:')}
         counts={g:0 for g in GROUPS}
         ordered=[]
@@ -246,7 +261,7 @@ def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform=''
             if label in ('clear','restore'):
                 label=''
             groups=[LABELS.get(label,label)] if label else r['cues'].split(',')
-            groups=[g for g in groups if g in counts]
+            groups=[g for g in groups if g in counts] or ['other']
             for g in groups:
                 counts[g]+=1
             if group and group not in groups:
@@ -265,7 +280,7 @@ def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform=''
             if human and groups:
                 return 1
             return 2 if human else 3 if r['role'] in ('assistant','model') else 4
-        if not newest:
+        if not newest and not chronological:
             # Preserve the first dated purpose and latest correction before ranking by source.
             landmarks={}
             for item in ordered:
@@ -290,6 +305,8 @@ def page(runtime,key,allowed,topic,tags,*,group='',offset=0,limit=12,platform=''
                     apps.add(r['app'])
             seen={(item[0]['cid'],item[0]['mid']) for item in front}
             ordered=front+[item for item in ordered if (item[0]['cid'],item[0]['mid']) not in seen]
+        elif chronological:
+            ordered.sort(key=lambda item:(item[0]['recorded'] or '9999Z',item[0]['cid'],item[0]['ordinal'],item[0]['mid']))
         selected=ordered[offset:offset+limit]
         sources=list(knowledge.sources(runtime,key[1]))
         items=[]

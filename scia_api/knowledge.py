@@ -85,6 +85,10 @@ CUES = {
     'purpose': r"\b(?:original intent|purpose|goal|designed to|objective|we want|i want|reason (?:for|why))\b",
     'proposal': r"\b(?:suggest|propose|proposal|could we|what if|we should|recommend)\b",
     'decision': r"\b(?:we decided|i decided|agreed to|we chose|i chose|approved|final decision|let's go with)\b",
+    'rejected': r"\b(?:we rejected|i rejected|we ruled out|i ruled out|do not proceed|don't proceed|we abandoned|we declined|was rejected|rejected (?:the|this|that)|decided against)\b",
+    'final': r"\b(?:final decision|final choice|final approval|we settled on|i settled on|approved for release|we have finalized|we finalized)\b",
+    'correction': r"\b(?:correction|i meant|what i meant|that is wrong|that's wrong|should have been|to clarify|i was wrong|incorrect)\b",
+    'evolution': r"\b(?:evolved|grew into|changed from|originally|expanded to|we pivoted|renamed|now includes|we switched|no longer|replaced by)\b",
     'revision': r"\b(?:correction|instead of|change[ds]? (?:the|our)|replace[ds]?|supersedes?|revised|no longer|rejected)\b",
     'question': r"\?|\b(?:unresolved|open question|still need to|remains unclear)\b",
     'method': r"\b(?:framework|methodolog(?:y|ies)|procedure|step.by.step|workflow|algorithm|protocol)\b",
@@ -96,7 +100,13 @@ _RULES = {name:re.compile(rule,re.I) for name,rule in CUES.items()}
 def cues(event):
     if event['role'] not in ('user','human','assistant','model'):
         return []
-    return [name for name,pattern in _RULES.items() if pattern.search(event['snippet'])]
+    text=event['snippet']
+    found=[name for name,pattern in _RULES.items() if pattern.search(text)]
+    if re.search(r"\b(?:not|never|wasn't|isn't|haven't|didn't) (?:yet )?(?:a |the )?(?:final|approved|decided|rejected|settled|finalized)",text,re.I):
+        found=[name for name in found if name not in ('decision','final','rejected')]
+    if 'rejected' in found:
+        found=[name for name in found if name not in ('decision','final')]
+    return found
 
 
 def history(rows):

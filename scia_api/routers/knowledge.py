@@ -10,7 +10,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from scia_api import knowledge, topic_catalog, auto_topics
+from scia_api import knowledge, topic_catalog, auto_topics, subject_index
 from scia_api.deps import get_runtime, require_authenticated
 from scia_api.routers.projects import get_project_store
 
@@ -59,18 +59,22 @@ class RequestView(BaseModel):
     mid: str = Field('', max_length=512)
 
 
-def automatic_status(runtime, session, project, allowed):
+def automatic_status(runtime, session, project, allowed, search='', start=0):
     automatic = None
     organizer = getattr(runtime,'import_organizer',None)
-    if organizer and not project and allowed is None:
+    if organizer:
         ws = session.workspace_id
         try:
             current = topic_catalog.current_revision(runtime,ws)
             last = auto_topics.state(runtime,ws)
             if current:
                 if current == last.get('revision'):
-                    automatic = dict(status='ready', topics=last['topics'], skipped=last['skipped'],
-                                     threads=last['threads'], built=last['built'])
+                    with topic_catalog.connect(runtime) as db:
+                        rows=subject_index.subjects(db,topic_catalog.workspace_owner(ws),allowed,search,start,25)
+                    automatic = dict(status='ready',topics=[r['name'] for r in rows[:24]],
+                                     subjects=rows[:24],more=len(rows)>24,
+                                     count=last['subject_count'] if allowed is None else None,
+                                     threads=last['threads'] if allowed is None else len(allowed), built=last['built'])
                 else:
                     organizer.wake.set()
                     automatic = dict(status='retrying' if organizer.status(ws)=='retrying' else 'organizing')
@@ -84,7 +88,7 @@ def automatic_status(runtime, session, project, allowed):
 def suggestions(project: str = '', session=Depends(require_authenticated), runtime=Depends(get_runtime),
                 search: str = '', start: int = 0, status_only: bool = False):
     key, allowed = scope(runtime, session, project)
-    automatic = automatic_status(runtime,session,project,allowed)
+    automatic = automatic_status(runtime,session,project,allowed,search,start)
     if status_only:
         return dict(automatic=automatic)
     groups = knowledge.catalog(runtime, session.workspace_id, allowed)
@@ -106,7 +110,7 @@ def suggestions(project: str = '', session=Depends(require_authenticated), runti
         logging.exception("Could not list indexed topics")
         indexed = []
     return dict(recent=recent, automatic=automatic, indexed=indexed[:24], saved=marks(runtime,key), topics=topics[start:start+24], files=files[start:start+24],
-                topic_count=len(topics), file_count=len(files), more=len(indexed)>24 or max(len(topics),len(files))>start+24)
+                topic_count=len(topics), file_count=len(files), more=bool(automatic and automatic.get("more")) or len(indexed)>24 or max(len(topics),len(files))>start+24)
 
 
 def expire(jid):

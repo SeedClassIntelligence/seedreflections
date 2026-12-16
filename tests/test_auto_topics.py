@@ -35,7 +35,8 @@ def test_automatic_index_is_incremental_restartable_and_isolated(runtime,monkeyp
     assert read(rt,ws="other")['items'][0]['snippet']=="RoseGarden private"
     assert not read(rt,ws="missing")
     assert not catalog.recent(rt,(1,'work','one','project'),{first})
-    assert not catalog.page(rt,(1,'work','one','project'),{first},'rosegarden',{})
+    assert not catalog.page(rt,(1,'work','one','project'),set(),'rosegarden',{})
+    assert catalog.page(rt,(1,'work','one','project'),{first},'rosegarden',{})['total']==1
     key=(id(rt),'work','one','')
     api.marks(rt,key,'rosegarden',(first,'','separate'))
     assert not read(rt)
@@ -67,7 +68,7 @@ def test_new_topic_backfills_and_updated_import_replaces_addresses(runtime):
     rt = runtime
     first = ingest(rt,'RoseGarden and DeepForest')
     rt.import_organizer.reconcile()
-    assert not read(rt,topic='deepforest')
+    assert read(rt,topic='deepforest')['total']==1  # The name occurs only in the body.
     ingest(rt,'DeepForest and RoseGarden',title='DeepForest',app='neon')
     rt.import_organizer.reconcile()
     assert read(rt,topic='deepforest')['total']==2
@@ -90,7 +91,7 @@ def test_failed_catalog_does_not_damage_import_or_publish_partial_results(runtim
     with monkeypatch.context() as m:
         def fail(*_,**kwargs):
             raise OSError('out of space')
-        m.setattr(catalog,'insert_cards',fail)
+        m.setattr(auto,'_store_thread',fail)
         runtime.import_organizer.reconcile()
         assert runtime.import_organizer.status('work')=='retrying'
         assert auto.state(runtime,'work')==previous
@@ -160,3 +161,47 @@ def test_automatic_status_is_private_and_worker_catches_up_without_notification(
     finally:
         runner.close()
     assert not runner.thread.is_alive()
+
+
+def test_body_subjects_are_searchable_past_first_page_and_scoped(runtime):
+    rt=runtime
+    cid=ingest(rt,' '.join('DataHub'+str(i) for i in range(55)),title='Regular notes')
+    ingest(rt,'I want to build a neighborhood water exchange for the city.',title='Notes',app='codex')
+    ingest(rt,'I want to build a private thought ledger',title='Same',ws='private')
+    rt.import_organizer.reconcile()
+    s=NS(user_id='one', workspace_id='work')
+    def browse(**kw):
+        return api.suggestions(session=s,runtime=rt,**kw)
+    first=browse()
+    assert first['more'] and first['automatic']['count']>54
+    all_names=set()
+    start=0
+    while True:
+        page=browse(start=start)
+        all_names.update(page['automatic']['topics'])
+        if not page['more']:
+            break
+        start+=24
+    assert {f'datahub{i}' for i in range(55)}<=all_names
+    assert 'neighborhood water exchange' in all_names and 'private thought ledger' not in all_names
+    assert read(rt,topic='neighborhood water exchange')['items'][0]['platform']=='codex'
+    assert browse(search='water')['automatic']['topics']==['neighborhood water exchange']
+    api.get_project_store(rt).add_conversations('work','test',[cid])
+    assert browse(project='test',search='water')['automatic']['topics']==[]
+    assert not api.trace(api.RequestView(project='test',mode='cards',query='neighborhood water exchange'),s,rt)['cards']
+
+
+def test_plain_phrase_across_turns_and_recovered_text(runtime):
+    rt=runtime
+    cid=rt.repo.import_conversations('work',[dict(title='Ordinary chat',messages=[
+        dict(role='user',content='Try the archival checksum tomorrow.'),
+        dict(role='user',content='Does the archival checksum match?')])])['conversation_ids'][0]
+    import json
+    with rt.repo.db.connect() as db:
+        db.execute('CREATE TABLE IF NOT EXISTS thread_paths(workspace_id,conversation_id,graph)')
+        db.execute("INSERT INTO thread_paths(workspace_id,conversation_id,graph) VALUES(?,?,?)",
+                   ('work',cid,json.dumps(dict(supplemental=[dict(id='branch',role='user',ordinal=3,
+                   content='RiverStone was our original intent',created_at='2024-02-04')]))))
+    rt.import_organizer.reconcile()
+    assert read(rt,topic='archival checksum')['total']==2
+    assert read(rt,topic='RiverStone')['items'][0]['supplemental']

@@ -3,9 +3,10 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import logging
+import zlib
 from threading import Event, Lock, Thread
 
-from scia_api import knowledge, topic_catalog as catalog
+from scia_api import knowledge, subject_index, topic_catalog as catalog
 
 LOG = logging.getLogger(__name__)
 
@@ -34,71 +35,18 @@ def state(runtime, ws, *, details=False):
         if not row:
             return {}
         result = dict(json.loads(row['report']), revision=row['revision'], built=row['built'])
+        if result.get('version') != subject_index.VERSION:
+            result['revision']=''
         if details:
             result['inventory'] = json.loads(row['inventory'])
         return result
 
 
-def _drop(db, tid):
-    # Only disposable automatic addresses. Personal topics, marks and sources live elsewhere.
-    db.execute('DELETE FROM cards WHERE topic_id=?', (tid,))
-    db.execute('DELETE FROM topic_stamps WHERE topic_id=?', (tid,))
-    db.execute('DELETE FROM topics WHERE id=?', (tid,))
-
-
-def _publish(db, ws, revision, before, current, names, batches, changed, scanned, skipped):
-    shared = catalog.workspace_owner(ws)
-    prior = db.execute('SELECT revision FROM automatic WHERE owner=?', (shared,)).fetchone()
-    if (prior[0] if prior else None) != before.get('revision'):
-        raise InterruptedError('Another organizer already advanced this workspace')
-    built = datetime.now(timezone.utc).isoformat(timespec='seconds')
-    old = dict(db.execute('SELECT topic,id FROM topics WHERE owner=?', (shared,)))
-    # A new name needs history. An established name only needs updated conversations.
-    for topic, tid in old.items():
-        if topic not in names or topic in skipped:
-            _drop(db, tid)
-        elif changed:
-            db.execute("""DELETE FROM cards WHERE topic_id=? AND cid IN
-                        (SELECT value FROM json_each(?))""", (tid,json.dumps(sorted(changed))))
-    total = 0
-    indexed = []
-    for topic in names:
-        if topic in skipped:
-            continue
-        tid = old.get(topic)
-        rows = batches.get(topic, {})
-        kept = db.execute('SELECT count(*) FROM cards WHERE topic_id=?', (tid,)).fetchone()[0]
-        count = kept + len(rows)
-        if not count or count > 20000:
-            if count:
-                skipped.append(topic)
-            if tid:
-                _drop(db, tid)
-            continue
-        if not tid:
-            tid = db.execute('INSERT INTO topics(owner,topic,access,built) VALUES(?,?,?,?)',
-                             (shared,topic,catalog.access(None),built)).lastrowid
-        else:
-            db.execute('UPDATE topics SET built=? WHERE id=?', (built,tid))
-        db.execute('INSERT OR REPLACE INTO topic_stamps VALUES(?,?)', (tid,revision))
-        catalog.insert_cards(db, tid, rows.values(), compact=True)
-        if rows or changed:
-            # Only digests and positions are read here, never the historical message bodies.
-            seen = set()
-            updates = []
-            for digest,cid,mid,repeat in db.execute("""SELECT digest,cid,mid,repeated FROM cards
-                    WHERE topic_id=? ORDER BY recorded='',recorded,cid,ordinal,mid""", (tid,)):
-                if repeat != (digest in seen):
-                    updates.append((int(digest in seen),tid,cid,mid))
-                seen.add(digest)
-            db.executemany('UPDATE cards SET repeated=? WHERE topic_id=? AND cid=? AND mid=?', updates)
-        total += count
-        indexed.append(topic)
-    report = dict(topics=indexed, skipped=skipped, names=names, addresses=total,
-                  scanned=scanned, changed=len(changed), threads=len(current))
-    db.execute('INSERT OR REPLACE INTO automatic VALUES(?,?,?,?,?)',
-               (shared,revision,built,json.dumps(current),json.dumps(report)))
-    return report
+def _store_thread(db, shared, cid, app, turns, refs):
+    tid=db.execute('INSERT INTO subject_threads(owner,cid,app,turns) VALUES(?,?,?,?)',
+                   (shared,cid,app,turns)).lastrowid
+    db.executemany("INSERT INTO subject_terms VALUES(?,?,?)",
+                   ((name,tid,bytes.fromhex(data)) for name,data in refs.items()))
 
 
 def refresh(runtime, ws, revision, progress=None):
@@ -106,28 +54,42 @@ def refresh(runtime, ws, revision, progress=None):
     if before.get('revision') == revision:
         return None
     current = inventory(runtime, ws)
-    prior = before.get('inventory', {})
+    prior = before.get('inventory', {}) if before.get('revision') else {}
     changed = {cid for cid in prior.keys() | current.keys() if prior.get(cid) != current.get(cid)}
-    groups = knowledge.catalog(runtime, ws, include_single_app=True)
-    names = [g['query'].lower() for g in groups if not g['file']][:12]
-    # A previously oversized term must not force another full read on every sync.
-    previous = set(before.get('names', ()))
-    oversized = [name for name in names if name in before.get('skipped', ())]
-    new = [name for name in names if name not in previous]
-    existing = [name for name in names if name in previous and name not in oversized]
-    batches, scanned, skipped = catalog.collect(runtime, ws, None, new, progress, compact=True)
-    skipped.extend(oversized)
-    if changed and existing:
-        delta, n, broad = catalog.collect(runtime, ws, changed, existing, progress, compact=True)
-        batches.update(delta)
-        scanned += n
-        skipped.extend(broad)
+    shared = catalog.workspace_owner(ws)
+    # No writer lock on the catalog during the potentially long source read.
+    staged=[]
+    scanned=0
+    for cid,app,turns,refs,n in subject_index.stage(runtime,ws,changed,progress):
+        staged.append((cid,app,turns,zlib.compress(json.dumps(
+            {k:v.hex() for k,v in refs.items()}).encode(),1)))
+        scanned+=n
     if progress:
         progress(scanned)
-    # Keep work under the revision it started with even if another import arrived.
-    # Readers require the current revision. The next pass catches up by delta.
+    built = datetime.now(timezone.utc).isoformat(timespec='seconds')
     with catalog.connect(runtime, True) as db:
-        report = _publish(db,ws,revision,before,current,names,batches,changed,scanned,skipped)
+        old=db.execute('SELECT built FROM automatic WHERE owner=?',(shared,)).fetchone()
+        if (old[0] if old else None)!=before.get('built'):
+            raise InterruptedError('Concurrent update')
+        # Retire only the previous automatic cache. Personal indexes and marks
+        # are stored under separate owners and are never rewritten here.
+        if not before.get('revision'):
+            for table in ('cards','topic_stamps'):
+                db.execute(f'DELETE FROM {table} WHERE topic_id IN (SELECT id FROM topics WHERE owner=?)',(shared,))
+            db.execute('DELETE FROM topics WHERE owner=?',(shared,))
+            changed.update(r[0] for r in db.execute('SELECT cid FROM subject_threads WHERE owner=?',(shared,)))
+        for cid in changed:
+            db.execute('DELETE FROM subject_terms WHERE tid IN (SELECT tid FROM subject_threads WHERE owner=? AND cid=?)',(shared,cid))
+            db.execute('DELETE FROM subject_threads WHERE owner=? AND cid=?',(shared,cid))
+        for cid,app,turns,refs in staged:
+            _store_thread(db,shared,cid,app,turns,json.loads(zlib.decompress(refs)))
+        addresses,subjects=db.execute("""SELECT coalesce(sum(length(s.refs)),0),count(DISTINCT s.name)
+            FROM subject_threads t JOIN subject_terms s ON s.tid=t.tid WHERE t.owner=?""",(shared,)).fetchone()
+        report=dict(version=subject_index.VERSION,subject_count=subjects,
+                    addresses=addresses//subject_index.REF.size,scanned=scanned,
+                    changed=len(changed),threads=len(current))
+        db.execute('INSERT OR REPLACE INTO automatic VALUES(?,?,?,?,?)',
+                   (shared,revision,built,json.dumps(current),json.dumps(report)))
     if catalog.current_revision(runtime, ws) != revision:
         raise InterruptedError('Import changed while organizing')
     return report

@@ -7017,7 +7017,7 @@ var traceLibrary = (function(){
       }
       const filterBar=row(groups);
       const field=node(filterBar,'input','');
-      field.type='text';field.placeholder='Filter suggestions by name or filename';field.maxLength=180;
+      field.type='text';field.placeholder='Filter subjects and files';field.maxLength=180;
       field.setAttribute('aria-label',field.placeholder);field.value=filter;
       field.onkeydown=ev=>{if(ev.key==='Enter')browse(0,field.value);};
       button(filterBar,'Filter suggestions',()=>browse(0,field.value));
@@ -7029,11 +7029,11 @@ var traceLibrary = (function(){
         line.id='k-organizer';
         line.setAttribute('role','status');
         if(sync.status==='ready'){
-          const count=sync.topics.length;
+          const count=sync.count??sync.topics.length;
           node(line,'small',count?
-            'From your imports · '+count+' automatic '+(count===1?'topic':'topics')+' across an archive of '+sync.threads.toLocaleString()+' conversations.':
-            'No distinctive title names matched a passage. Trace a phrase from a conversation to start a topic.');
-          if(sync.skipped.length)node(line,'small','Too broad to include automatically: '+sync.skipped.join(', ')+'. Try a narrower phrase.');
+            'From your imports · '+count+' automatic '+(count===1?'topic':'topics')+(sync.count==null?' on this page':' across '+sync.threads.toLocaleString()+' conversations')+'.':
+            'No automatic subjects here. Trace a phrase to look through your messages.');
+          node(line,'small','Subjects are suggested from message text. Filter by name or trace an exact phrase.');
         }else{
           node(line,'small',sync.status==='retrying'?
             'Your imports are saved. Topic indexing is delayed and will retry automatically. You can still trace a topic.':
@@ -7057,7 +7057,7 @@ var traceLibrary = (function(){
       }
       const auto=row(groups);
       button(auto,'Organize recurring topics',organize);
-      node(auto,'small','Add up to 12 more cross-platform names to your personal index.');
+      node(auto,'small','Add another batch of recurring title names to your personal index.');
       function section(title,items){
         if(!items.length)return;
         node(groups,'h3',title);
@@ -7072,7 +7072,7 @@ var traceLibrary = (function(){
       }
       const automatic=new Set(sync?.topics||[]);
       const cards=names=>names.map(query=>({query,caption:query,quick:true}));
-      if(!startAt)section('From your imports',cards([...automatic].filter(t=>t.includes(filter.trim().toLowerCase())&&!data.saved.includes(t))));
+      section('From your imports',cards([...automatic].filter(t=>t.includes(filter.trim().toLowerCase())&&!data.saved.includes(t))));
       section('Indexed topics',cards(data.indexed.filter(t=>!data.saved.includes(t)&&!automatic.has(t))));
       section('Saved topics',data.saved.map(query=>({query,caption:query,quick:true})));
       const format=g=>({...g, caption:g.label+' · '+g.threads+' threads · '+g.platforms.length+' sources'});
