@@ -62,7 +62,7 @@ class RequestView(BaseModel):
     mid: str = Field('', max_length=512)
 
 
-def automatic_status(runtime, session, project, allowed, search='', start=0):
+def automatic_status(runtime, session, project, allowed, search='', start=0, coverage='all'):
     automatic = None
     organizer = getattr(runtime,'import_organizer',None)
     if organizer:
@@ -73,7 +73,7 @@ def automatic_status(runtime, session, project, allowed, search='', start=0):
             if current:
                 if current == last.get('revision'):
                     with topic_catalog.connect(runtime) as db:
-                        rows=subject_index.subjects(db,topic_catalog.workspace_owner(ws),allowed,search,start,25)
+                        rows=subject_index.subjects(db,topic_catalog.workspace_owner(ws),allowed,search,start,25,scope=coverage)
                     automatic = dict(status='ready',topics=[r['name'] for r in rows[:24]],
                                      subjects=rows[:24],more=len(rows)>24,
                                      count=last['subject_count'] if allowed is None else None,
@@ -90,14 +90,14 @@ def automatic_status(runtime, session, project, allowed, search='', start=0):
 
 @router.get("")
 def suggestions(project: str = '', session=Depends(require_authenticated), runtime=Depends(get_runtime),
-                search: str = '', start: int = 0, status_only: bool = False):
+                search: str = '', start: int = 0, status_only: bool = False, coverage: str = 'all'):
     key, allowed = scope(runtime, session, project)
-    automatic = automatic_status(runtime,session,project,allowed,search,start)
+    if len(search)>180 or start<0 or coverage not in ('all','recurring','across'):
+        raise HTTPException(422, 'Invalid suggestion filter')
+    automatic = automatic_status(runtime,session,project,allowed,search,start,coverage)
     if status_only:
         return dict(automatic=automatic)
     groups = knowledge.catalog(runtime, session.workspace_id, allowed)
-    if len(search) > 180 or start < 0:
-        raise HTTPException(422, 'Invalid suggestion filter')
     if search.strip():
         groups = [g for g in groups if search.strip().casefold() in str(g['label']).casefold()]
     topics = [g for g in groups if not g['file']]

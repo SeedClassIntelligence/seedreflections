@@ -7004,12 +7004,12 @@ var traceLibrary = (function(){
     if (!res.ok) throw Error(typeof data.detail==='string'?data.detail:'Could not load connected work.');
     return data;
   }
-  async function browse(startAt=0,filter=''){
+  async function browse(startAt=0,filter='',coverage='all'){
     hasStarted=true;
     const n=++seq;
     get('stop').hidden=true; job=''; view.hidden=true; groups.replaceChildren(); status.textContent='Finding connections…';
     try {
-      const data=await request(null,'?start='+startAt+'&search='+encodeURIComponent(filter));
+      const data=await request(null,'?start='+startAt+'&search='+encodeURIComponent(filter)+'&coverage='+coverage);
       if(n!==seq)return;
       if(data.recent){
         const r=data.recent;
@@ -7020,9 +7020,9 @@ var traceLibrary = (function(){
       const field=node(filterBar,'input','');
       field.type='text';field.placeholder='Filter subjects and files';field.maxLength=180;
       field.setAttribute('aria-label',field.placeholder);field.value=filter;
-      field.onkeydown=ev=>{if(ev.key==='Enter')browse(0,field.value);};
-      button(filterBar,'Filter suggestions',()=>browse(0,field.value));
-      if(filter)button(filterBar,'Reset',()=>browse());
+      field.onkeydown=ev=>{if(ev.key==='Enter')browse(0,field.value,coverage);};
+      button(filterBar,'Filter suggestions',()=>browse(0,field.value,coverage));
+      if(filter||coverage!=='all')button(filterBar,'Reset',()=>browse());
       status.textContent='';
       const sync=data.automatic;
       if(sync){
@@ -7030,17 +7030,26 @@ var traceLibrary = (function(){
         line.id='k-organizer';
         line.setAttribute('role','status');
         if(sync.status==='ready'){
-          const count=sync.count??sync.topics.length;
+          const scope=node(line,'select','');
+          scope.setAttribute('aria-label','Subject coverage');
+          for(const [value,label] of [['all','All subjects'],['recurring','Multiple conversations'],['across','Multiple platforms']]){
+            const option=node(scope,'option',label);
+            option.value=value;
+          }
+          scope.value=coverage;
+          scope.onchange=()=>browse(0,field.value,scope.value);
+          const total=coverage==='all'&&!filter.trim()?sync.count:null;
+          const count=total??sync.topics.length;
           node(line,'small',count?
-            'From your imports · '+count+' automatic '+(count===1?'topic':'topics')+(sync.count==null?' on this page':' across '+sync.threads.toLocaleString()+' conversations')+'.':
-            'No automatic subjects here. Trace a phrase to look through your messages.');
-          node(line,'small','Subjects are suggested from message text. Filter by name or trace an exact phrase.');
+            'From your imports · '+count+' automatic '+(count===1?'topic':'topics')+(total==null?' on this page':' across '+sync.threads.toLocaleString()+' conversations')+'.':
+            'No matching subjects on this page.');
+          node(line,'small','Suggestions come from message text. Trace a phrase to search the original messages.');
         }else{
           node(line,'small',sync.status==='retrying'?
             'Your imports are saved. Topic indexing is delayed and will retry automatically. You can still trace a topic.':
             'Organizing imported conversations in the background. You can keep working.');
           const progress=node(line,'small',sync.checked?sync.checked.toLocaleString()+' messages checked':'');
-          button(line,'Check progress',()=>browse(startAt,filter));
+          button(line,'Check progress',()=>browse(startAt,filter,coverage));
           // Refresh an untouched list once indexing finishes. Never replace a reader's
           // search, expanded section or selection while they are using it.
           let engaged=false;
@@ -7050,7 +7059,7 @@ var traceLibrary = (function(){
             try{
               const current=await request(null,'?status_only=true');
               if(n!==seq||!panel.open||engaged||field.value!==filter||groups.contains(document.activeElement))return;
-              if(current.automatic?.status!==sync.status)browse(startAt,filter);
+              if(current.automatic?.status!==sync.status)browse(startAt,filter,coverage);
               else {
                 if(current.automatic?.checked)progress.textContent=current.automatic.checked.toLocaleString()+' messages checked';
                 setTimeout(watch,5000);
@@ -7069,7 +7078,11 @@ var traceLibrary = (function(){
         const bar=row(groups);
         let i=0;
         function more(){
-          items.slice(i,i+6).forEach(g=>button(bar,g.caption,()=>g.quick?openCards(g.query):start(g.query,g.caption)));
+          items.slice(i,i+6).forEach(g=>{
+            const target=g.summary?node(bar,'div',''):bar;
+            button(target,g.caption,()=>g.quick?openCards(g.query):start(g.query,g.caption));
+            if(g.summary)node(target,'small',g.summary).style.display='block';
+          });
           i+=6;
           if(i<items.length)button(bar,'Show more',ev=>{ev.currentTarget.remove();more();});
         }
@@ -7077,15 +7090,19 @@ var traceLibrary = (function(){
       }
       const automatic=new Set(sync?.topics||[]);
       const cards=names=>names.map(query=>({query,caption:query,quick:true}));
-      section('From your imports',cards([...automatic].filter(t=>t.includes(filter.trim().toLowerCase())&&!data.saved.includes(t))));
+      section('From your imports',(sync?.subjects||[]).map(s=>({
+        query:s.name,caption:s.name,quick:true,
+        summary:s.threads.toLocaleString()+(s.threads===1?' conversation':' conversations')+
+                ' / '+s.apps+(s.apps===1?' platform':' platforms')
+      })));
       section('Indexed topics',cards(data.indexed.filter(t=>!data.saved.includes(t)&&!automatic.has(t))));
       section('Saved topics',data.saved.map(query=>({query,caption:query,quick:true})));
       const format=g=>({...g, caption:g.label+' · '+g.threads+' threads · '+g.platforms.length+' sources'});
       section('Recurring names in titles across platforms ('+data.topic_count+')',data.topics.map(format));
       section('Same file in different conversations ('+data.file_count+')',data.files.map(format));
       const pages=row(groups);
-      if(startAt)button(pages,'Previous groups',()=>browse(startAt-24,filter));
-      if(data.more)button(pages,'Next groups',()=>browse(startAt+24,filter));
+      if(startAt)button(pages,'Previous groups',()=>browse(startAt-24,filter,coverage));
+      if(data.more)button(pages,'Next groups',()=>browse(startAt+24,filter,coverage));
       if(data.files.length||data.topics.length)node(groups,'small','Showing up to 24 suggestions per group on this page. Trace a name to check actual messages.');
       else if(!automatic.size&&!data.indexed.length&&!sync)node(groups,'small','No repeated file or distinctive shared title found. Try a phrase from your messages.');
     } catch(e){ if(n===seq)status.textContent=e.message; }

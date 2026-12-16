@@ -83,10 +83,9 @@ def refresh(runtime, ws, revision, progress=None):
             db.execute('DELETE FROM subject_threads WHERE owner=? AND cid=?',(shared,cid))
         for cid,app,turns,refs in staged:
             _store_thread(db,shared,cid,app,turns,json.loads(zlib.decompress(refs)))
-        addresses,subjects=db.execute("""SELECT coalesce(sum(length(s.refs)),0),count(DISTINCT s.name)
-            FROM subject_threads t JOIN subject_terms s ON s.tid=t.tid WHERE t.owner=?""",(shared,)).fetchone()
+        addresses,subjects=subject_index.rank_directory(db,shared)
         report=dict(version=subject_index.VERSION,subject_count=subjects,
-                    addresses=addresses//subject_index.REF.size,scanned=scanned,
+                    addresses=addresses,scanned=scanned,
                     changed=len(changed),threads=len(current))
         db.execute('INSERT OR REPLACE INTO automatic VALUES(?,?,?,?,?)',
                    (shared,revision,built,json.dumps(current),json.dumps(report)))

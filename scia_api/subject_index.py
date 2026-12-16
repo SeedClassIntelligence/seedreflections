@@ -8,7 +8,7 @@ import zlib
 
 from scia_api import knowledge
 
-VERSION = 2
+VERSION = 3
 # One address per subject per turn. Turn identity, position and content digest are
 # stored once regardless of how many subjects were found in the same message.
 REF = struct.Struct('>IIHH')
@@ -21,6 +21,9 @@ CREATE TABLE IF NOT EXISTS subject_threads(
 CREATE TABLE IF NOT EXISTS subject_terms(
     name TEXT, tid INTEGER, refs BLOB, PRIMARY KEY(name,tid)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS by_subject_thread ON subject_terms(tid);
+CREATE TABLE IF NOT EXISTS subject_directory(
+    owner BLOB, rank INTEGER, name TEXT, threads INTEGER, apps INTEGER, messages INTEGER,
+    PRIMARY KEY(owner,rank)) WITHOUT ROWID;
 """
 _IGNORE = set("""openai chatgpt claude codex gemini assistant system user http https html json
 true false none null self this that what when where then else return from type error data function
@@ -199,14 +202,40 @@ def scope_sql(allowed):
     return ' AND t.cid IN (SELECT value FROM json_each(?))',(json.dumps(sorted(allowed)),)
 
 
-def subjects(db,shared,allowed=None,search='',start=0,limit=24):
-    clause,args=scope_sql(allowed)
-    rows=db.execute("""SELECT s.name,count(*) AS threads,count(DISTINCT t.app) AS apps,
-        sum(length(s.refs)) AS bytes FROM subject_threads t JOIN subject_terms s ON t.tid=s.tid
-        WHERE t.owner=? AND instr(s.name,?)>0"""+clause+"""
-        GROUP BY s.name ORDER BY apps DESC, threads DESC, bytes DESC, s.name LIMIT ? OFFSET ?""",
-        (shared,search.strip().lower(),*args,limit,start))
-    return [dict(name=name,threads=n,apps=apps,messages=size//REF.size) for name,n,apps,size in rows]
+def rank_directory(db,shared):
+    """Materialize workspace rankings once, atomically with the changed threads."""
+    db.execute("DELETE FROM subject_directory WHERE owner=?",(shared,))
+    db.execute("""INSERT INTO subject_directory
+        SELECT ?,row_number() OVER (ORDER BY apps DESC,threads DESC,messages DESC,name),
+               name,threads,apps,messages
+        FROM (SELECT s.name,count(*) AS threads,count(DISTINCT t.app) AS apps,
+              sum(length(s.refs)) / ? AS messages
+              FROM subject_threads t JOIN subject_terms s ON t.tid=s.tid
+              WHERE t.owner=? GROUP BY s.name)""",(shared,REF.size,shared))
+    return db.execute("""SELECT coalesce(sum(messages),0), count(*) FROM subject_directory
+                         WHERE owner=?""",(shared,)).fetchone()
+
+
+def subjects(db,shared,allowed=None,search='',start=0,limit=24,scope='all'):
+    # Recount within project boundaries. Global ranks and counts stay private.
+    query=search.strip().lower()
+    conditions={'all':'1','recurring':'threads>1','across':'apps>1'}
+    include=conditions[scope]
+    if allowed is None and 'subject_directory' in knowledge.tables(db) and db.execute(
+            "SELECT 1 FROM subject_directory WHERE owner=? LIMIT 1",(shared,)).fetchone():
+        rows=db.execute("""SELECT name,threads,apps,messages FROM subject_directory
+            WHERE owner=? AND """+include+""" AND instr(name,?)>0 ORDER BY rank LIMIT ? OFFSET ?""",
+            (shared,query,limit,start))
+    else:
+        # Also supports reading unranked indexes built by the previous version.
+        clause,args=scope_sql(allowed)
+        rows=db.execute("""SELECT s.name,count(*) AS threads,count(DISTINCT t.app) AS apps,
+            sum(length(s.refs)) / ? AS messages FROM subject_threads t JOIN subject_terms s ON t.tid=s.tid
+            WHERE t.owner=? AND instr(s.name,?)>0"""+clause+"""
+            GROUP BY s.name HAVING """+include+"""
+            ORDER BY apps DESC, threads DESC, messages DESC, s.name LIMIT ? OFFSET ?""",
+            (REF.size,shared,query,*args,limit,start))
+    return [dict(name=name,threads=n,apps=apps,messages=size) for name,n,apps,size in rows]
 
 
 def addresses(db,shared,allowed,topic):

@@ -297,3 +297,32 @@ def test_nearby_rejection_not_mistaken_for_direct_match(runtime):
     assert page['counts']['decision']==page['counts']['rejected']==0
     assert len(page['items'][0]['nearby'])==1
     assert page['items'][0]['nearby'][0]['signals']==['rejected']
+
+
+def test_ranked_subjects_filter_before_paging_and_recount_in_project(runtime):
+    from fastapi import HTTPException
+    from scripts.verify_subject_index import verify
+    session=NS(user_id='one',workspace_id='work')
+    def browse(**kw):
+        return api.suggestions(session=session,runtime=runtime,**kw)['automatic']['subjects']
+    first=ingest(runtime,'RoseGarden FreshIdea FirstTeam')
+    ingest(runtime,'RoseGarden FreshIdea SecondTeam')
+    ingest(runtime,'RoseGarden ThirdTeam',app='codex')
+    ingest(runtime,'FreshIdea FourthTeam',app='codex',ws='other')
+    runtime.import_organizer.reconcile()
+    assert browse(coverage='across')==[dict(name='rosegarden',threads=3,apps=2,messages=3)]
+    assert [r['name'] for r in browse(coverage='recurring')]==['rosegarden','freshidea']
+    assert browse(coverage='recurring',start=1)[0]['name']=='freshidea'
+    assert browse(coverage='across',search='fresh')==[]
+    api.get_project_store(runtime).add_conversations('work','sample',[first])
+    assert browse(project='sample',coverage='across')==[]
+    assert browse(project='sample',coverage='recurring')==[]
+    assert browse(project='sample')[0]['threads']==1
+    with pytest.raises(HTTPException):
+        browse(coverage='invalid')
+    report=verify(runtime,'work')
+    assert (report['ranked'],report['recurring'],report['across'])==(5,2,1)
+    with catalog.connect(runtime,True) as db:
+        db.execute('UPDATE subject_directory SET apps=99 WHERE owner=?',(catalog.workspace_owner('work'),))
+    with pytest.raises(ValueError,match='Ranking'):
+        verify(runtime,'work')

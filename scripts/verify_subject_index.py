@@ -19,6 +19,27 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scia_api import auto_topics, knowledge, subject_index, topic_catalog
 
 
+def verify_directory(db,owner):
+    """Compare every rank and scoped counter with a direct group of source pointers."""
+    from itertools import zip_longest
+    if 'subject_directory' not in knowledge.tables(db):
+        raise ValueError('Ranked directory missing')
+    stored=db.execute("""SELECT name,threads,apps,messages FROM subject_directory
+                         WHERE owner=? ORDER BY rank""",(owner,))
+    expected=db.execute("""SELECT s.name,count(*),count(DISTINCT t.app),sum(length(s.refs))/?
+        FROM subject_terms s JOIN subject_threads t ON t.tid=s.tid
+        WHERE t.owner=? GROUP BY s.name ORDER BY 3 DESC,2 DESC,4 DESC,1""",
+        (subject_index.REF.size,owner))
+    total=recurring=across=0
+    for a,b in zip_longest(stored,expected):
+        if a is None or b is None or tuple(a)!=tuple(b):
+            raise ValueError('Ranking differs from source pointers')
+        total+=1
+        recurring+=a[1]>1
+        across+=a[2]>1
+    return dict(ranked=total,recurring=recurring,across=across)
+
+
 def verify(runtime, ws):
     state=auto_topics.state(runtime,ws,details=True)
     if not state or state['revision']!=topic_catalog.current_revision(runtime,ws):
@@ -29,6 +50,9 @@ def verify(runtime, ws):
     threads=set()
     covered=turn_count=referenced=addresses=invalid=0
     with topic_catalog.connect(runtime) as db, ExitStack() as stack:
+        directory=verify_directory(db,topic_catalog.workspace_owner(ws))
+        if directory['ranked']!=state['subject_count']:
+            raise ValueError('Subject count differs from index generation')
         sources=[]
         for factory,prefix,scoped in knowledge.sources(runtime,ws):
             source=stack.enter_context(factory())
@@ -71,7 +95,7 @@ def verify(runtime, ws):
         raise ValueError('Incomplete conversation inventory or incorrect address count')
     return dict(threads=len(threads),threads_with_hits=covered,source_messages=turn_count,
                 referenced_messages=referenced,subjects=state['subject_count'],addresses=addresses,
-                invalid_addresses=invalid)
+                invalid_addresses=invalid,**directory)
 
 
 def main():
