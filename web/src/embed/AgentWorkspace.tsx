@@ -470,7 +470,15 @@ interface ModelOptionsCatalog {
   connection_note: string;
 }
 
-type PopoverKind = null | "sessions" | "sources" | "runtime" | "model" | "scope" | "skills" | "projects";
+type PopoverKind = null | "sessions" | "sources" | "runtime" | "model" | "scope" | "seedflow" | "skills" | "projects";
+type SeedflowMode = "off" | "lean" | "standard" | "examined";
+
+const SEEDFLOW_OPTIONS: { id: SeedflowMode; name: string; desc: string }[] = [
+  { id: "lean", name: "Lean", desc: "All 3 layers and 43 methodologies frame the request. No extra model calls." },
+  { id: "standard", name: "Standard", desc: "Adds every methodology's operations and reflexive checks to the frame. Longer prompt, no extra calls." },
+  { id: "examined", name: "Examined", desc: "The model works through Understand, Reason and Prepare first (3 extra calls), then answers from what it recorded." },
+  { id: "off", name: "Off", desc: "Send this request to the model without the SeedFlow filter." },
+];
 type CanvasTab = "live" | "preview" | "edit" | "diff" | "source";
 type RecentFilter = "all" | "seeds" | "sources" | "artifacts";
 
@@ -825,6 +833,22 @@ export const AgentWorkspace: React.FC<{
   const [model, setModel] = useState("");
   const [billed, setBilled] = useState<"platform" | "own_key">("platform");
   const [scope, setScope] = useState<"read_only" | "draft_and_propose" | "project_sandbox">("draft_and_propose");
+  const [seedflowMode, setSeedflowMode] = useState<SeedflowMode>(() => {
+    try {
+      const saved = window.localStorage.getItem("seed_ws_seedflow_mode");
+      if (saved && SEEDFLOW_OPTIONS.some((o) => o.id === saved)) return saved as SeedflowMode;
+    } catch {
+      // ignore
+    }
+    return "lean";
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("seed_ws_seedflow_mode", seedflowMode);
+    } catch {
+      // ignore
+    }
+  }, [seedflowMode]);
   const [runnerId, setRunnerId] = useState<"builtin" | "seed_coder" | "opencode" | "goose">("builtin");
   const [workspacePath, setWorkspacePath] = useState("");
   const [runners, setRunners] = useState<RunnerSpec[]>([]);
@@ -2814,6 +2838,7 @@ export const AgentWorkspace: React.FC<{
             model: model || MODEL_PRESETS[provider || (billed === "own_key" ? "gemini" : "openrouter")]?.defaultModel || "auto",
             billed,
             tool_mode: scope === "read_only" ? "read_only" : "draft_and_propose",
+            seedflow: seedflowMode,
             runner_id: runnerId,
             workspace_path: workspacePath,
             project_id: activeProject?.project_id || null,
@@ -2898,6 +2923,7 @@ export const AgentWorkspace: React.FC<{
           model: model || MODEL_PRESETS[provider || (billed === "own_key" ? "gemini" : "ollama")]?.defaultModel || "",
           billed,
           tool_mode: scope === "read_only" ? "read_only" : "draft_and_propose",
+          seedflow: seedflowMode,
           runner_id: runnerId,
           workspace_path: workspacePath,
           project_id: activeProject?.project_id || null,
@@ -3856,6 +3882,21 @@ export const AgentWorkspace: React.FC<{
             <span style={{ opacity: 0.55 }}>▾</span>
           </button>
 
+          {runnerId === "builtin" && (
+            <button
+              type="button"
+              className={`aw-ctrl-pill ${openPopover === "seedflow" ? "open" : ""}`}
+              data-aw-pop-trigger="seedflow"
+              title="SeedFlow pre-model filter: how this request passes Understand, Reason and Prepare before the model answers"
+              aria-haspopup="true"
+              aria-expanded={openPopover === "seedflow"}
+              onClick={() => setOpenPopover((p) => (p === "seedflow" ? null : "seedflow"))}
+            >
+              <span>SeedFlow · {SEEDFLOW_OPTIONS.find((o) => o.id === seedflowMode)?.name}</span>
+              <span style={{ opacity: 0.55 }}>▾</span>
+            </button>
+          )}
+
           <button
             type="button"
             className={`aw-ctrl-pill ${deepWorkMode ? "open" : ""}`}
@@ -4049,6 +4090,29 @@ export const AgentWorkspace: React.FC<{
                   className={`aw-pop-option ${scope === opt.id ? "selected" : ""}`}
                   onClick={() => {
                     setScope(opt.id);
+                    setOpenPopover(null);
+                  }}
+                >
+                  <strong>{opt.name}</strong>
+                  <small>{opt.desc}</small>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* SeedFlow Popover */}
+          {openPopover === "seedflow" && runnerId === "builtin" && (
+            <div className={`aw-popover ${isHero ? "aw-popover-down" : ""}`} role="menu" aria-label="SeedFlow filter">
+              <div className="aw-popover-title">SeedFlow filter</div>
+              {SEEDFLOW_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={seedflowMode === opt.id}
+                  className={`aw-pop-option ${seedflowMode === opt.id ? "selected" : ""}`}
+                  onClick={() => {
+                    setSeedflowMode(opt.id);
                     setOpenPopover(null);
                   }}
                 >
