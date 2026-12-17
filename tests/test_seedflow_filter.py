@@ -235,8 +235,10 @@ class ChatRouteTests(unittest.TestCase):
                 resp = client.post("/api/v2/work/stream", headers=h, json=base)  # no seedflow field: the default
                 events = [json.loads(line[6:]) for line in resp.text.splitlines() if line.startswith("data: ")]
                 self.assertEqual(events[-1]["seedflow"]["depth"], "executive")
-                self.assertIn('<seedflow_filter mode="executive">', seen[-1][0]["content"])
-                self.assertEqual(len(seen), 1)  # the default adds no model call
+                self.assertIn('<seedflow_filter mode="executive">', seen[0][0]["content"])
+                # The filter itself adds no model call; the stand-in's "ok" fails answer validation and earns one revision.
+                self.assertEqual(len(seen), 2)
+                self.assertIn("ANSWER VALIDATION", seen[1][-1]["content"])
                 resp = client.post("/api/v2/work/stream", headers=h, json={**base, "seedflow": "lean"})
                 self.assertEqual(resp.status_code, 200, resp.text)
                 events = [json.loads(line[6:]) for line in resp.text.splitlines() if line.startswith("data: ")]
@@ -310,7 +312,7 @@ class ChatRouteTests(unittest.TestCase):
                 self.assertEqual(len(exam), 3)  # one call per layer, in order
                 self.assertIn("Layer 1: Understand", exam[0][1]["content"])
                 self.assertIn("finding SF-13", exam[1][1]["content"])  # Layer 1 substance carried into Layer 2
-                answer = calls[-1]
+                answer = [c for c in calls if c[0]["content"] != EXAMINER_SYSTEM][0]  # the first answering call (a revision may follow)
                 self.assertIn('<seedflow_filter mode="examined">', answer[0]["content"])
                 self.assertIn("finding SF-43", answer[0]["content"])
                 self.assertEqual(answer[-1]["content"], INQUIRY)
@@ -331,7 +333,7 @@ class ChatRouteTests(unittest.TestCase):
                 self.assertEqual(done["limitations"], [f"SF-{n}" for n in range(14, 31)])
                 self.assertFalse(done["complete"])
                 self.assertTrue(done["verified"])
-                self.assertIn("Limitations preserved: SF-14", calls[-1][0]["content"])
+                self.assertIn("Limitations preserved: SF-14", [c for c in calls if c[0]["content"] != EXAMINER_SYSTEM][0][0]["content"])
         finally:
             for p in reversed(patches):
                 p.stop()

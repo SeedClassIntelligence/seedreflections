@@ -60,12 +60,19 @@ APPROACH = {
                 "Outcomes depend on people and feedback; cause and effect are only clear in hindsight, so learn by acting."),
     "chaotic": ("Act, sense, respond: stabilize the situation first, then reassess.",
                 "No stable cause and effect yet; the priority is to establish order."),
+    "task": ("Do the task directly and completely, grounded in the material at hand; say plainly what could not be found or done.",
+             "The request is addressed to the assistant; the deliverable is the answer itself."),
     "disorder": ("Clarify first: break the inquiry into parts before choosing an approach.",
                  "The inquiry does not yet establish enough to tell which kind of situation it is."),
 }
 CRISIS_RE = re.compile(r"\b(urgent|urgently|emergency|crisis|immediately|asap|right now|outage|is down|collapsed|eviction notice|shut off|evicted|danger|unsafe|threatened)\b", re.I)
 SIGNAL_RE = re.compile(r"\b(frustrated|worried|afraid|scared|stuck|overwhelmed|exhausted|tired|struggling|desperate|angry|hopeful|hope|excited|proud|ashamed|lost|confused|anxious|grieving|burned out|burnt out)\b", re.I)
 CAPITAL = "aspirational, navigational, social, familial, linguistic and resistant"
+# A request addressed to the assistant itself ("summarize this", "trace X", "draft a plan"): the deliverable is the answer.
+TASK_RE = re.compile(r"^\s*(?:please\s+|(?:can|could|would|will)\s+you\s+(?:please\s+)?|i\s+need\s+you\s+to\s+|help\s+me\s+)?"
+                     r"(read|summari[sz]e|trace|find|list|compare|explain|show|search|compile|draft|write|review|check|extract|translate|fix|debug|"
+                     r"audit|analy[sz]e|outline|rewrite|edit|proofread|format|convert|calculate|describe|tell|give|map|organi[sz]e|sort|rank|"
+                     r"correlate|recall|remind|look\s+up|pull|gather|break\s+down|walk\s+me\s+through|just)\b", re.I)
 
 
 @dataclass
@@ -197,9 +204,14 @@ class ExecutiveEngine:
 
     # ---- Phase 1 --------------------------------------------------------------------------
     def complexity(self, s: Substance) -> Complexity:
+        task = TASK_RE.match(s.inquiry)
+        if task:
+            s.facts["inquiry_type"] = "task"
+            if not s.facts.get("domains"):
+                return Complexity("clear", 0, [f"a direct task for the assistant (“{task.group(1)}”)"], APPROACH["task"][0])
         kind = s.facts.get("inquiry_type")
-        undertaking = kind == "undertaking" or bool(s.facts.get("domains"))
-        reasons, score = [], 0
+        undertaking = kind in ("undertaking", "task") or bool(s.facts.get("domains"))
+        reasons, score = ([f"a direct task (“{task.group(1)}”) about the fields below"] if task else []), 0
         if CRISIS_RE.search(s.inquiry) and undertaking:
             m = CRISIS_RE.search(s.inquiry)
             return Complexity("chaotic", 9, [f"crisis language: “{m.group(0)}”"], APPROACH["chaotic"][0])
@@ -257,7 +269,7 @@ class ExecutiveEngine:
 
     # ---- Phase 2 --------------------------------------------------------------------------
     def strategic_frame(self, s: Substance, cx: Complexity, ran: list[str], skipped: dict[str, str]) -> StrategicFrame:
-        approach, rationale = APPROACH[cx.domain]
+        approach, rationale = APPROACH["task"] if s.facts.get("inquiry_type") == "task" and not s.facts.get("domains") else APPROACH[cx.domain]
         front = s.facts.get("pareto_front", [])
         opts = [{"option": o.text, "front": o.id in front, "stated_means": bool(o.attrs.get("stated_means"))} for o in s.of("option")]
         opts.sort(key=lambda o: (not o["front"], not o["stated_means"]))
@@ -350,6 +362,8 @@ class ExecutiveEngine:
         if cx.domain == "chaotic":
             status, verdict = "act_to_stabilize", "Act now to stabilize; readiness gates and full validation apply after the situation is under control."
             conditions = [Item("Reassess with full validation once the situation is stable", UNRESOLVED, ["rule:cynefin"])]
+        elif s.facts.get("inquiry_type") == "task" and not s.facts.get("domains"):
+            status, verdict = "not_applicable", "A direct task: there is no strategy to validate; the answer itself is checked on delivery."
         elif cx.domain in ("disorder",) or (s.facts.get("inquiry_type") != "undertaking" and not s.facts.get("domains")):
             status, verdict = "not_applicable", "No action is contemplated, so there is no strategy to validate; answer or clarify the inquiry."
         elif ready.get("blocked") or unres:

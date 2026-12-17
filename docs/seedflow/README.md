@@ -12,6 +12,22 @@
 
 Each frame is built from the previous frames and hashed into a chain bound to the locked intent; `ExecutiveResult.verify()` re-checks it. Complexity sets the depth: a complex inquiry runs scenario, systems and innovation analysis, while a complicated or clear one skips them, and the frame says why. The 43-methodology specification stays as a coverage map: each frame lists the SF methodologies it satisfies, plus those skipped and why.
 
+### Phase 3 on the way out: validating the model's answer
+
+After the model answers, `scia_runtime/seedflow/executive/answer.py` checks the answer against the turn's own frames. It uses no model.
+
+| Check | Blocking when |
+|---|---|
+| Addresses the intent (key terms of the objective, with synonyms) | always |
+| Keeps the stated undertaking (no substituted intent) | the originator named a means |
+| Approach fits the situation (pilot or test for complex; immediate stabilizing action first for chaotic; options compared for complicated) | chaotic; advisory otherwise |
+| Respects stated exclusions | the inquiry stated exclusions |
+| Surfaces the conditions before acting (the readiness blockers) | complex or chaotic; advisory otherwise |
+| Person-first, strengths-based language (no stigmatizing labels) | vulnerable people are involved |
+| Carries the open questions, no unsourced figures, calibrated certainty, bottom line up front | advisory |
+
+A blocking failure on an undertaking SeedFlow built a strategy for gets one revision call. The correction lists exactly what failed. The revision is validated again and kept only if it is no worse, and the person's draft is replaced in place. Direct tasks ("summarize this", "trace X", "draft…") and questions are checked but never revised. `"seedflow_revise": false` turns revision off. The `done` event carries `seedflow.answer_validation` (status, every check, whether it was revised, the pre-revision result) and a link hash from the frames' trace to the delivered answer.
+
 ```bash
 python -m scia_runtime.seedflow executive "inquiry" [--json]
 ```

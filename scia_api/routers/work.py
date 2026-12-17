@@ -26,6 +26,7 @@ from scia_runtime.seedflow.integration import (
     seedflow_executive,
     seedflow_native,
 )
+from scia_runtime.seedflow.executive.answer import validate_answer
 from scia_api import archive_bridge
 from scia_api.abuse_gate import evaluate_hosted_prompt
 from scia_api.audio_transcribe import MAX_AUDIO_BYTES, detect_audio_mime, transcribe_audio_bytes
@@ -437,6 +438,8 @@ class WorkStreamBody(BaseModel):
     # "native" sends all 43 methodologies' findings, "lean"/"standard" only the protocol, "examined" adds
     # three model calls seeded with the Executive frames, "off" sends the turn unfiltered.
     seedflow: str = Field(default="executive", pattern="^(off|lean|standard|native|executive|examined)$")
+    # Phase 3 answer validation always reports; with this on, a blocking failure earns one revision pass.
+    seedflow_revise: bool = True
 
 
 class CreateSkillBody(BaseModel):
@@ -2493,8 +2496,42 @@ def _prepare_work_turn(
                     yield ("delta", {"text": fallback_msg})
                 yield ("step", {"id": "work-loop", "label": "Response complete", "status": "done"})
 
-            # SRT1 Conservative Push Check (Sec 13.2-13.3) + Observe Assistant Output (provisional-only)
+            # SeedFlow Phase 3 on the way out: validate the answer against this turn's frames (no model).
+            # A blocking failure earns one revision pass, which is validated again.
             final_reply_clean = "".join(final_answer_parts).strip()
+            if executive_result is not None and seedflow_out is not None and final_reply_clean and not cancelled:
+                av = validate_answer(executive_result, final_reply_clean)
+                av_first = av
+                revised_by_seedflow = False
+                if body.seedflow_revise and av.revisable and total_cost < max_turn_cost:
+                    yield ("step", {"id": "seedflow-answer", "label": "SeedFlow Phase 3 · Answer validation: revising to fix " + ", ".join(c.check.lower() for c in av.blocking_failures), "status": "in_progress"})
+                    sf_fix_msgs = [*messages, {"role": "assistant", "content": final_reply_clean[:8000]}, {"role": "user", "content": av.correction_prompt()}]
+                    sf_parts: list[str] = []
+                    for evt in runtime.gateway.stream_chat(route, sf_fix_msgs, [], caller="seedflow_answer_validation"):
+                        if evt.kind == "delta":
+                            sf_parts.append(evt.text)
+                        elif evt.kind == "done":
+                            total_prompt += evt.prompt_tokens
+                            total_completion += evt.completion_tokens
+                            total_cost = round(total_cost + evt.cost_usd, 6)
+                    sf_revised = "".join(sf_parts).strip()
+                    if sf_revised and sf_revised != "[tool_calls]":
+                        av_revised = validate_answer(executive_result, sf_revised)
+                        # Keep the revision only if it is no worse on the blocking checks.
+                        if len(av_revised.blocking_failures) <= len(av.blocking_failures):
+                            final_answer_parts.clear()
+                            final_answer_parts.append(sf_revised)
+                            final_reply_clean = sf_revised
+                            revised_by_seedflow = True
+                            av = av_revised
+                            yield ("reset_draft", {})
+                            yield ("delta", {"text": sf_revised})
+                yield ("step", {"id": "seedflow-answer", "label": f"SeedFlow Phase 3 · Answer validation: {av.status.replace('_', ' ')} ({av.score} checks)"
+                                + (" after one revision" if revised_by_seedflow else ""), "status": "done"})
+                seedflow_out["answer_validation"] = {**av.to_dict(), "revised": revised_by_seedflow, "applies": av.applies,
+                                                     **({"before_revision": av_first.to_dict()} if revised_by_seedflow else {})}
+
+            # SRT1 Conservative Push Check (Sec 13.2-13.3) + Observe Assistant Output (provisional-only)
             srt1_push_notice: dict[str, Any] | None = None
             if not cancelled and srt1_mgr is not None and srt1_stream_id and final_reply_clean:
                 try:
