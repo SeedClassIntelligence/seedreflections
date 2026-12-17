@@ -1,0 +1,5 @@
+[
+ {"role":"user","content":"I want A, B, C, and D."},
+ {"role":"assistant","content":"Before I start: which of these do you need today? Should I change anything about D? Any constraints on the files?"},
+ {"role":"user","content":"A and B are for today. C is an option I want to discuss. Leave D alone, and keep all original filenames."}
+]
