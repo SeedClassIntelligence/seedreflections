@@ -45,11 +45,11 @@ def seedflow_native(inquiry: str):
     return _native().run(CognitiveHandoffPackage.build(inquiry, origin="workspace_chat"))
 
 
-def native_substance_text(result, max_chars: int = 12000) -> str:
-    return (f"KEY FINDINGS\n{result.brief()}\n\nBY METHODOLOGY\n" + result.filtered.substance(max_chars))[: max_chars + 2000]
+def native_substance_text(result, max_chars: int = 16000) -> str:
+    return f"KEY FINDINGS\n{result.brief()}\n\nBY METHODOLOGY (all 43)\n" + result.handoff(max_chars)
 
 
-def native_system_block(result, max_chars: int = 12000) -> str:
+def native_system_block(result, max_chars: int = 16000) -> str:
     f = result.filtered
     note = ("The inquiry below has passed through SeedFlow's 43 methodologies executed as code (no model): three layers, "
             "Understand, Reason, Prepare, in order. Preserve the locked intent exactly. Confirmed items are the inquiry's own words; "

@@ -135,6 +135,15 @@ class EngineTests(unittest.TestCase):
         crit = sub.of("critical_failure")
         self.assertEqual(len({c.basis[0] for c in crit}), len(crit))  # distinct functions
 
+    def test_handoff_to_the_model_carries_all_43(self):
+        from scia_runtime.seedflow.integration import native_substance_text
+        t = native_substance_text(self.reentry)
+        for n in range(1, 44):
+            self.assertIn(f"[SF-{n:02d} ", t)
+        self.assertNotIn("omitted for length", t)
+        self.assertIn("+ means: establish a business", t)
+        self.assertLess(len(t), 22000)
+
     def test_informational_inquiry_gets_no_invented_plan(self):
         sub = self.question.substance
         self.assertEqual(sub.facts["inquiry_type"], "informational")

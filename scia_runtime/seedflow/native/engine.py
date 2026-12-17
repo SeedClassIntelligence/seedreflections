@@ -40,6 +40,33 @@ class NativeResult:
                 parts.append(f"{label}: " + " | ".join(items))
         return "\n".join(parts)
 
+    def handoff(self, max_chars: int = 12000) -> str:
+        """Every methodology's findings within one budget: each of the 43 gets an equal share, filled in order of
+        weight (confirmed, then unresolved, then deficiencies, then inferred), so no layer is crowded out."""
+        from scia_runtime.seedflow.native.substance import CONFIRMED, INFERRED, UNRESOLVED
+        s = self.substance
+        share = max(160, max_chars // 43)
+        out, phase = [], 0
+        for m in self.methodologies:
+            if m.spec.phase != phase:
+                phase = m.spec.phase
+                out.append(f"\n== LAYER {phase}: {m.spec.phase_name.upper()} ==")
+            own = [e for e in s.of(by=m.id) if e.kind not in ("inquiry", "intent", "statement")]  # the model already has the inquiry
+            fails = [c for c in s.checks if c.by == m.id and not c.passed]
+            lab = lambda e: f"{e.kind.replace('_', ' ')}: {e.text}"
+            lines = list(dict.fromkeys([f"+ {lab(e)}" for e in own if e.status == CONFIRMED] + [f"? {lab(e)}" for e in own if e.status == UNRESOLVED]
+                                       + [f"! {c.name}: {c.detail}" for c in fails] + [f"~ {lab(e)}" for e in own if e.status == INFERRED]))
+            block, used = [f"[{m.id} {m.name}]"], 0
+            for ln in lines:
+                ln = ln if len(ln) <= 150 else ln[:147] + "…"
+                if used + len(ln) > share:
+                    block.append(f"  (+{len(lines) - len(block) + 1} more)")
+                    break
+                block.append("  " + ln)
+                used += len(ln)
+            out.append("\n".join(block))
+        return "Legend: + confirmed (the inquiry's words)  ? unresolved  ! reflexive deficiency  ~ inferred\n" + "\n".join(out).strip()
+
     def to_dict(self) -> dict[str, Any]:
         return {"filtered": self.filtered.to_dict(), "substance": self.substance.to_dict(), "elapsed_ms": self.elapsed_ms, "brief": self.brief()}
 
