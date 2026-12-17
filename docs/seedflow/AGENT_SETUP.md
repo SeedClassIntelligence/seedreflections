@@ -1,6 +1,6 @@
 # SeedFlow in your own agent (Codex, OpenCode, Antigravity, Claude Code)
 
-SeedFlow runs as an MCP server with two tools. Your agent's own model does the answering; SeedFlow calls no model. It needs only Python 3.10 or newer: no packages, no API key.
+SeedFlow runs as an MCP server with four tools. The first two are the filter itself. Your agent's own model does the answering; SeedFlow calls no model. It needs only Python 3.10 or newer: no packages, no API key.
 
 | Tool | When | What it gives back |
 |---|---|---|
