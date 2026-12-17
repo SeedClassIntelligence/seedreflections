@@ -4,6 +4,8 @@ SeedFlow runs as an MCP server with two tools. Your agent's own model does the a
 
 | Tool | When | What it gives back |
 |---|---|---|
+| `seedflow_packet` | Before doing the work, with the whole conversation | The clarified intent: each item's status (do today, do, discuss only, later, leave alone), constraints, open questions, unconfirmed suggestions and blocking conflicts, each with its turn and quote |
+| `seedflow_check_work` | After the work, before sending | Whether the work honored the packet, with each violation and the correction to apply |
 | `seedflow_frames` | Before answering | The bottom line and the three frames: Cognitive (intent, domains, complexity, knowns, unknowns, people, strengths, constraints), Strategic (approach, recommendation, options, sequence, risks) and Validated (verdict, validations, quality, conditions before acting) |
 | `seedflow_validate_answer` | After drafting, before sending | Status (aligned, aligned with notes, misaligned), every check, and, if a blocking check failed, the exact revision instruction |
 
@@ -75,6 +77,13 @@ Put this in the instructions file your agent reads: `AGENTS.md` for Codex and Op
 
 ```markdown
 ## SeedFlow (required on every user request)
+
+1. Before doing the work, call `seedflow_packet` with the whole conversation so far (request, your questions, their answers).
+   Work from the clarified intent it returns. If anything is marked BLOCKING, ask that question first.
+2. After the work, call `seedflow_check_work` with the same conversation and your response. If `status` is `violated`,
+   redo it following `correction`, then check again.
+
+Optional, for strategy work on a single request:
 
 1. Before answering, call `seedflow_frames` with the user's request verbatim.
 2. Answer within the frames: keep the locked intent; take the approach the Strategic Frame names for the

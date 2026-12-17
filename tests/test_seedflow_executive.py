@@ -136,7 +136,7 @@ class ExecutiveSurfaceTests(unittest.TestCase):
                 body = res.json()
                 self.assertTrue(body["trace"]["verified"])
                 self.assertEqual(body["cognitive_frame"]["complexity"]["domain"], "complex")
-                resp = client.post("/api/v2/work/stream", headers=h, json={"prompt": REENTRY, "provider": "ollama", "model": "qwen2.5:7b"})
+                resp = client.post("/api/v2/work/stream", headers=h, json={"prompt": REENTRY, "provider": "ollama", "model": "qwen2.5:7b", "seedflow": "executive"})
                 events = [json.loads(line[6:]) for line in resp.text.splitlines() if line.startswith("data: ")]
                 self.assertEqual(len(calls), 2)  # the stand-in answers "ok", which fails validation and earns one revision
                 system = calls[0][0]["content"]
@@ -224,7 +224,7 @@ class AnswerValidationTests(unittest.TestCase):
             h = {"Host": "127.0.0.1:8476", "Origin": "http://127.0.0.1:8476"}
             app = create_app(mode="local", data_dir=root / "data", gateway=gw)
             with TestClient(app) as client:
-                body = {"prompt": REENTRY, "provider": "ollama", "model": "qwen2.5:7b"}
+                body = {"prompt": REENTRY, "provider": "ollama", "model": "qwen2.5:7b", "seedflow": "executive"}
                 replies[:] = [BAD, GOOD]
                 resp = client.post("/api/v2/work/stream", headers=h, json=body)
                 events = [json.loads(line[6:]) for line in resp.text.splitlines() if line.startswith("data: ")]
@@ -267,7 +267,7 @@ class McpServerTests(unittest.TestCase):
                               input="\n".join(json.dumps(m) for m in msgs) + "\n", capture_output=True, text=True, cwd="/")
         out = {r["id"]: r for r in map(json.loads, done.stdout.splitlines())}
         self.assertEqual(sorted(out), [1, 2, 3, 4, 5], done.stderr)
-        self.assertEqual([t["name"] for t in out[2]["result"]["tools"]], ["seedflow_frames", "seedflow_validate_answer"])
+        self.assertEqual([t["name"] for t in out[2]["result"]["tools"]], ["seedflow_packet", "seedflow_check_work", "seedflow_frames", "seedflow_validate_answer"])
         self.assertTrue(out[3]["result"]["content"][0]["text"].startswith("BOTTOM LINE: COMPLEX"))
         v = json.loads(out[4]["result"]["content"][0]["text"])
         self.assertEqual((v["status"], v["revise"]), ("misaligned", True))

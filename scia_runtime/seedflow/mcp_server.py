@@ -32,7 +32,31 @@ PROTOCOL = "2025-06-18"
 _engine: ExecutiveEngine | None = None
 _cache: dict[str, object] = {}
 
+CONVO = {"type": "array", "description": "The conversation so far, in order: the person's request, your questions, their answers.",
+         "items": {"type": "object", "properties": {"role": {"type": "string", "enum": ["user", "assistant"]}, "content": {"type": "string"}},
+                   "required": ["role", "content"]}}
 TOOLS = [
+    {
+        "name": "seedflow_packet",
+        "description": ("Call this BEFORE doing the work, with the whole conversation (the request, your clarifying questions, and the "
+                        "person's answers). Returns the clarified intent: every item with its status (do today, do, discuss only, later, "
+                        "leave alone), every constraint, open questions, suggestions of yours the person never confirmed, and blocking "
+                        "conflicts, each with the turn and quote it came from. Do the work from this, not from the last message alone."),
+        "inputSchema": {"type": "object", "properties": {"conversation": CONVO}, "required": ["conversation"]},
+    },
+    {
+        "name": "seedflow_check_work",
+        "description": ("Call this AFTER drafting the response or doing the work, before sending it. Checks it honored the clarified intent: "
+                        "every item to do is addressed, discuss-only items were not acted on, left-alone and later items were not touched, "
+                        "constraints held, and unconfirmed suggestions were not done. If status is 'violated', redo it following "
+                        "'correction' and check again. Optionally list file operations in 'changes'."),
+        "inputSchema": {"type": "object", "properties": {
+            "conversation": CONVO,
+            "output": {"type": "string", "description": "Your response or a summary of the work done."},
+            "changes": {"type": "array", "description": "Optional file operations, e.g. {\"op\": \"rename\", \"from\": \"a.txt\", \"to\": \"b.txt\"}.",
+                        "items": {"type": "object"}}},
+            "required": ["conversation", "output"]},
+    },
     {
         "name": "seedflow_frames",
         "description": ("Run SeedFlow on the user's inquiry BEFORE answering it. Returns the bottom line and three frames: "
@@ -69,6 +93,16 @@ def _run(inquiry: str):
 
 
 def call_tool(name: str, args: dict) -> str:
+    if name in ("seedflow_packet", "seedflow_check_work"):
+        from scia_runtime.seedflow.packet import build_packet, check_output
+        convo = args.get("conversation") or []
+        if not isinstance(convo, list) or not convo:
+            raise ValueError("conversation is required: a list of {role, content} messages")
+        packet = build_packet(convo)
+        if name == "seedflow_packet":
+            return packet.handoff() + f"\n\n(trace {packet.trace[-1]['digest'][:16]}…, verified: {packet.verify()})"
+        chk = check_output(packet, str(args.get("output") or ""), args.get("changes") or [])
+        return json.dumps({**chk.to_dict(), "correction": chk.correction_prompt() if chk.blocking else ""}, ensure_ascii=False)
     inquiry = str(args.get("inquiry") or "").strip()
     if not inquiry:
         raise ValueError("inquiry is required")

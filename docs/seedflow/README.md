@@ -1,4 +1,34 @@
-# SeedFlow: the pre-model cognitive filter
+# SeedFlow
+
+## What it is for
+
+The conversation clarifies what you want. SeedFlow makes sure those clarifications survive into the answer or the work. It doesn't answer anything itself.
+
+You say "I want A, B, C and D." The assistant asks questions. You answer: "A and B are for today. C is an option I want to discuss. Leave D alone, and keep all original filenames." That whole exchange is the Seed Packet.
+
+1. **Phase 1, understand the packet.** A and B become today's work, C becomes discussion only, D becomes excluded, and "original filenames" becomes a constraint. Every item and constraint carries the turn and the quote it came from. "The first one", "both", "it" and "the rest" are resolved to the right item. Suggestions the assistant made that you never confirmed stay out of your intent.
+2. **Phase 2, consolidate the intent.** One statement: "Do A and B today; discuss C (talk it through; do not act on it); leave D alone, and throughout: keep all original filenames." Later answers override earlier ones, and repeats merge. Nothing you didn't say is added.
+3. **Phase 3, check against the conversation.** Every status traces to your own words. A contradiction inside one message, or a to-do item that would break a constraint, is flagged as blocking. An open question that affects the work is flagged too.
+4. **On the way out (`check_output`).** The finished response or work is checked against the packet:
+   - every item to do is addressed;
+   - nothing marked discuss-only was acted on;
+   - nothing left alone or held for later was touched;
+   - every constraint held, including any file renames in the list of changes;
+   - no unconfirmed suggestion was carried out.
+
+   A response that asks clarifying questions is never counted as missing the work.
+
+`scia_runtime/seedflow/packet.py` uses the standard library only and calls no model. In the SeedReflections chat this is the default (`"seedflow": "packet"`). Each turn builds the packet from the whole session and hands the clarified intent to the model. The answer is then checked, and a violation earns one revision. MCP tools: `seedflow_packet`, `seedflow_check_work`. CLI: `python -m scia_runtime.seedflow packet conversation.json --check "response"`.
+
+### Which of the 43 have a job in the filter
+A method stays only if removing it could make the receiving AI miss or distort what was clarified:
+- Phase 1: SF-01, 05, 06, 07, 08, 09, 10, 12.
+- Phase 2: SF-26, 28, 33.
+- Phase 3: SF-34, 35, 36, 37, 38, 39, 40.
+
+The other 25 are analysis the receiving AI does downstream. They remain available as the `native` and `executive` engines below.
+
+## Other engines
 
 ## The Executive Engine (the default filter)
 

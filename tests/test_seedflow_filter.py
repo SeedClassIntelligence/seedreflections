@@ -234,11 +234,9 @@ class ChatRouteTests(unittest.TestCase):
                 base = {"prompt": INQUIRY, "provider": "ollama", "model": "qwen2.5:7b"}
                 resp = client.post("/api/v2/work/stream", headers=h, json=base)  # no seedflow field: the default
                 events = [json.loads(line[6:]) for line in resp.text.splitlines() if line.startswith("data: ")]
-                self.assertEqual(events[-1]["seedflow"]["depth"], "executive")
-                self.assertIn('<seedflow_filter mode="executive">', seen[0][0]["content"])
-                # The filter itself adds no model call; the stand-in's "ok" fails answer validation and earns one revision.
-                self.assertEqual(len(seen), 2)
-                self.assertIn("ANSWER VALIDATION", seen[1][-1]["content"])
+                self.assertEqual(events[-1]["seedflow"]["depth"], "packet")
+                self.assertIn("<seedflow_packet>", seen[0][0]["content"])
+                self.assertEqual(len(seen), 1)  # one request, nothing clarified to violate: no revision
                 resp = client.post("/api/v2/work/stream", headers=h, json={**base, "seedflow": "lean"})
                 self.assertEqual(resp.status_code, 200, resp.text)
                 events = [json.loads(line[6:]) for line in resp.text.splitlines() if line.startswith("data: ")]

@@ -49,6 +49,20 @@ def native_substance_text(result, max_chars: int = 16000) -> str:
     return f"KEY FINDINGS\n{result.brief()}\n\nBY METHODOLOGY (all 43)\n" + result.handoff(max_chars)
 
 
+def seedflow_packet(conversation):
+    """The Seed Packet: the whole clarifying conversation consolidated into one intent (no model)."""
+    from scia_runtime.seedflow.packet import build_packet
+    return build_packet(conversation)
+
+
+def packet_system_block(packet) -> str:
+    note = ("SeedFlow has consolidated this whole conversation, including the person's answers to earlier questions, into "
+            "the clarified intent below. Act on it, not on the latest message alone: do what is marked to do, only discuss what "
+            "is marked discuss, do not act on what is held for later or to be left alone, hold every constraint throughout, and "
+            "do not act on suggestions the person never confirmed. If something is marked BLOCKING, ask that question before doing the work.")
+    return f"<seedflow_packet>\n{note}\n\n{packet.handoff()}\n</seedflow_packet>"
+
+
 @functools.lru_cache(maxsize=1)
 def _executive():
     from scia_runtime.seedflow.executive import ExecutiveEngine

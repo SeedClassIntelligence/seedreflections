@@ -25,8 +25,11 @@ from scia_runtime.seedflow.integration import (
     seedflow_examine_steps,
     seedflow_executive,
     seedflow_native,
+    seedflow_packet,
+    packet_system_block,
 )
 from scia_runtime.seedflow.executive.answer import validate_answer
+from scia_runtime.seedflow.packet import check_output
 from scia_api import archive_bridge
 from scia_api.abuse_gate import evaluate_hosted_prompt
 from scia_api.audio_transcribe import MAX_AUDIO_BYTES, detect_audio_mime, transcribe_audio_bytes
@@ -437,7 +440,7 @@ class WorkStreamBody(BaseModel):
     # SeedFlow pre-model filter, on by default as the Executive Engine (three frames, no model call).
     # "native" sends all 43 methodologies' findings, "lean"/"standard" only the protocol, "examined" adds
     # three model calls seeded with the Executive frames, "off" sends the turn unfiltered.
-    seedflow: str = Field(default="executive", pattern="^(off|lean|standard|native|executive|examined)$")
+    seedflow: str = Field(default="packet", pattern="^(off|packet|lean|standard|native|executive|examined)$")
     # Phase 3 answer validation always reports; with this on, a blocking failure earns one revision pass.
     seedflow_revise: bool = True
 
@@ -1980,6 +1983,26 @@ def _prepare_work_turn(
     if body.seedflow == "native":
         # The 43 methodologies as code: deterministic, no model call, about a tenth of a second.
         native_result = seedflow_native(body.prompt)
+    seed_packet = None
+    if body.seedflow == "packet":
+        # The whole session (the request, the assistant's questions, the person's answers) plus this message.
+        convo = [{"role": t.get("role"), "content": t.get("content", "")} for t in (persisted or {}).get("turns", [])[-40:]
+                 if t.get("role") in ("user", "assistant") and (t.get("content") or "").strip() not in ("", "[tool_calls]")]
+        convo.append({"role": "user", "content": body.prompt})
+        seed_packet = seedflow_packet(convo)
+        messages[0]["content"] += "\n\n" + packet_system_block(seed_packet)
+        seedflow_out = {
+            "depth": "packet",
+            "statement": seed_packet.statement,
+            "readiness": seed_packet.readiness,
+            "items": [{"text": i.text, "status": i.status, "confirmed": i.confirmed,
+                       "source_turn": (i.status_quote or i.origin).turn} for i in seed_packet.items],
+            "constraints": [c.text for c in seed_packet.constraints],
+            "flags": [{"severity": f.severity, "kind": f.kind, "detail": f.detail} for f in seed_packet.flags],
+            "turns": len(seed_packet.turns),
+            "verified": seed_packet.verify(),
+            "trace_head": seed_packet.trace[-1]["digest"],
+        }
     if body.seedflow == "executive":
         messages[0]["content"] += "\n\n" + executive_system_block(executive_result)
         ex = executive_result
@@ -2019,7 +2042,7 @@ def _prepare_work_turn(
     elif body.seedflow == "examined":
         # Examined before the answer, inside the turn's event stream (so progress, spend and errors are reported).
         seedflow_out = {"depth": "examined", "layers": 3, "methodologies": 43}
-    elif body.seedflow != "off":
+    elif body.seedflow in ("lean", "standard"):
         filtered = seedflow_compile(body.prompt, body.seedflow)
         messages[0]["content"] += "\n\n<seedflow_filter>\n" + filtered.protocol + "\n</seedflow_filter>"
         seedflow_out = {
@@ -2249,6 +2272,9 @@ def _prepare_work_turn(
             yield ("step", {"id": "vision", "label": f"Attached {len(turn_images)} image(s) for visual analysis", "status": "done"})
         if attachment_blocks:
             yield ("step", {"id": "attach", "label": f"Loaded {len(attachment_blocks)} attached source(s)", "status": "done"})
+        if seed_packet is not None:
+            sp = seed_packet
+            yield ("step", {"id": "seedflow-packet", "label": f"SeedFlow: {len(sp.turns)} message(s) consolidated · {len([i for i in sp.items if i.confirmed])} item(s), {len(sp.constraints)} constraint(s) · {sp.readiness.replace('_', ' ')}", "status": "done"})
         if executive_result is not None:
             exr = executive_result
             yield ("step", {"id": "seedflow-cognitive", "label": f"SeedFlow Phase 1 · Domain Pattern Recognition: {exr.cognitive.complexity.domain} situation", "status": "done"})
@@ -2499,6 +2525,32 @@ def _prepare_work_turn(
             # SeedFlow Phase 3 on the way out: validate the answer against this turn's frames (no model).
             # A blocking failure earns one revision pass, which is validated again.
             final_reply_clean = "".join(final_answer_parts).strip()
+            if seed_packet is not None and seedflow_out is not None and final_reply_clean and not cancelled:
+                pc = check_output(seed_packet, final_reply_clean)
+                pc_first, pc_revised = pc, False
+                if body.seedflow_revise and pc.blocking and total_cost < max_turn_cost:
+                    yield ("step", {"id": "seedflow-check", "label": "SeedFlow check: revising — " + "; ".join(v.detail for v in pc.blocking)[:220], "status": "in_progress"})
+                    fix_msgs = [*messages, {"role": "assistant", "content": final_reply_clean[:8000]}, {"role": "user", "content": pc.correction_prompt()}]
+                    fix_parts: list[str] = []
+                    for evt in runtime.gateway.stream_chat(route, fix_msgs, [], caller="seedflow_packet_check"):
+                        if evt.kind == "delta":
+                            fix_parts.append(evt.text)
+                        elif evt.kind == "done":
+                            total_prompt += evt.prompt_tokens
+                            total_completion += evt.completion_tokens
+                            total_cost = round(total_cost + evt.cost_usd, 6)
+                    fixed = "".join(fix_parts).strip()
+                    if fixed and fixed != "[tool_calls]":
+                        pc2 = check_output(seed_packet, fixed)
+                        if len(pc2.blocking) <= len(pc.blocking):
+                            final_answer_parts.clear()
+                            final_answer_parts.append(fixed)
+                            final_reply_clean, pc, pc_revised = fixed, pc2, True
+                            yield ("reset_draft", {})
+                            yield ("delta", {"text": fixed})
+                yield ("step", {"id": "seedflow-check", "label": f"SeedFlow check: {pc.status.replace('_', ' ')}" + (" after one revision" if pc_revised else "")
+                                + ("" if not pc.violations else " — " + "; ".join(v.detail for v in pc.violations)[:200]), "status": "done"})
+                seedflow_out["output_check"] = {**pc.to_dict(), "revised": pc_revised, **({"before_revision": pc_first.to_dict()} if pc_revised else {})}
             if executive_result is not None and seedflow_out is not None and final_reply_clean and not cancelled:
                 av = validate_answer(executive_result, final_reply_clean)
                 av_first = av
