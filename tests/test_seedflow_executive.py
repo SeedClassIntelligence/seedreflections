@@ -254,5 +254,26 @@ class AnswerValidationTests(unittest.TestCase):
             remove_temp(temp)
 
 
+class McpServerTests(unittest.TestCase):
+    def test_stdio_server_lists_and_calls_tools_without_the_app_runtime(self):
+        msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "seedflow_frames", "arguments": {"inquiry": REENTRY}}},
+                {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "seedflow_validate_answer", "arguments": {"inquiry": REENTRY, "answer": BAD}}},
+                {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "nope", "arguments": {"inquiry": "x"}}}]
+        code = "import sys, runpy; sys.modules['httpx'] = None; runpy.run_path(sys.argv[1], run_name='__main__')"  # proves the server never needs the app runtime
+        done = subprocess.run([sys.executable, "-c", code, str(ROOT / "scia_runtime/seedflow/mcp_server.py")],
+                              input="\n".join(json.dumps(m) for m in msgs) + "\n", capture_output=True, text=True, cwd="/")
+        out = {r["id"]: r for r in map(json.loads, done.stdout.splitlines())}
+        self.assertEqual(sorted(out), [1, 2, 3, 4, 5], done.stderr)
+        self.assertEqual([t["name"] for t in out[2]["result"]["tools"]], ["seedflow_frames", "seedflow_validate_answer"])
+        self.assertTrue(out[3]["result"]["content"][0]["text"].startswith("BOTTOM LINE: COMPLEX"))
+        v = json.loads(out[4]["result"]["content"][0]["text"])
+        self.assertEqual((v["status"], v["revise"]), ("misaligned", True))
+        self.assertIn("ex-offenders", v["revision_instruction"])
+        self.assertTrue(out[5]["result"]["isError"])
+
+
 if __name__ == "__main__":
     unittest.main()
