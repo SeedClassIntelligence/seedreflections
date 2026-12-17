@@ -58,6 +58,15 @@ def native_filter(body: NativeBody, session: SessionContext = Depends(require_au
     return NativeSeedFlow(load_registry()).run(pkg).to_dict()
 
 
+@router.post("/executive")
+def executive_filter(body: NativeBody, session: SessionContext = Depends(require_authenticated)) -> dict[str, Any]:
+    """The SeedFlow Executive Engine: CognitiveFrame, StrategicFrame and ValidatedFrame for the inquiry (no model)."""
+    from scia_runtime.seedflow.executive import ExecutiveEngine
+
+    pkg = CognitiveHandoffPackage.build(body.inquiry, locked_intent=body.locked_intent, origin="api")
+    return ExecutiveEngine(load_registry()).run(pkg).to_dict()
+
+
 @router.post("/compile")
 def compile_inquiry(body: CompileBody, session: SessionContext = Depends(require_authenticated)) -> dict[str, Any]:
     pkg = CognitiveHandoffPackage.build(body.inquiry, locked_intent=body.locked_intent,

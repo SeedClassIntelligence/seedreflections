@@ -471,13 +471,14 @@ interface ModelOptionsCatalog {
 }
 
 type PopoverKind = null | "sessions" | "sources" | "runtime" | "model" | "scope" | "seedflow" | "skills" | "projects";
-type SeedflowMode = "off" | "lean" | "standard" | "native" | "examined";
+type SeedflowMode = "off" | "lean" | "standard" | "native" | "executive" | "examined";
 
 const SEEDFLOW_OPTIONS: { id: SeedflowMode; name: string; desc: string }[] = [
-  { id: "native", name: "Native", desc: "Default. All 43 methodologies run as code before the model sees the request: findings, checks, readiness and failure modes. No extra model calls." },
+  { id: "executive", name: "Executive", desc: "Default. Three frames before the model answers: domain and complexity, the strategy that complexity calls for, and its validation. No extra model calls." },
+  { id: "native", name: "Native (all 43)", desc: "Every one of the 43 methodologies runs as code and its findings go to the model. Longer prompt, no extra model calls." },
   { id: "lean", name: "Lean", desc: "All 3 layers and 43 methodologies frame the request. No extra model calls." },
   { id: "standard", name: "Standard", desc: "Adds every methodology's operations and reflexive checks to the frame. Longer prompt, no extra calls." },
-  { id: "examined", name: "Examined", desc: "Native findings first, then the model works through Understand, Reason and Prepare (3 extra calls) and answers from what it recorded." },
+  { id: "examined", name: "Examined", desc: "Executive frames first, then the model works through Understand, Reason and Prepare (3 extra calls) and answers from what it recorded." },
   { id: "off", name: "Off", desc: "Send this request to the model without the SeedFlow filter." },
 ];
 type CanvasTab = "live" | "preview" | "edit" | "diff" | "source";
@@ -834,7 +835,7 @@ export const AgentWorkspace: React.FC<{
   const [model, setModel] = useState("");
   const [billed, setBilled] = useState<"platform" | "own_key">("platform");
   const [scope, setScope] = useState<"read_only" | "draft_and_propose" | "project_sandbox">("draft_and_propose");
-  // Only an explicit pick is remembered, so the default (Native) reaches everyone who never chose a mode.
+  // Only an explicit pick is remembered, so the default (Executive) reaches everyone who never chose a mode.
   // The earlier key was written on every load and is ignored for that reason.
   const [seedflowMode, setSeedflowMode] = useState<SeedflowMode>(() => {
     try {
@@ -843,7 +844,7 @@ export const AgentWorkspace: React.FC<{
     } catch {
       // ignore
     }
-    return "native";
+    return "executive";
   });
   const chooseSeedflowMode = (mode: SeedflowMode) => {
     setSeedflowMode(mode);

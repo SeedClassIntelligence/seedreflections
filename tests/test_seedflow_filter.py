@@ -234,8 +234,8 @@ class ChatRouteTests(unittest.TestCase):
                 base = {"prompt": INQUIRY, "provider": "ollama", "model": "qwen2.5:7b"}
                 resp = client.post("/api/v2/work/stream", headers=h, json=base)  # no seedflow field: the default
                 events = [json.loads(line[6:]) for line in resp.text.splitlines() if line.startswith("data: ")]
-                self.assertEqual(events[-1]["seedflow"]["depth"], "native")
-                self.assertIn('<seedflow_filter mode="native">', seen[-1][0]["content"])
+                self.assertEqual(events[-1]["seedflow"]["depth"], "executive")
+                self.assertIn('<seedflow_filter mode="executive">', seen[-1][0]["content"])
                 self.assertEqual(len(seen), 1)  # the default adds no model call
                 resp = client.post("/api/v2/work/stream", headers=h, json={**base, "seedflow": "lean"})
                 self.assertEqual(resp.status_code, 200, resp.text)

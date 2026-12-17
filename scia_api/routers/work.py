@@ -19,10 +19,11 @@ from model_invoke import ModelCallError
 from scia_runtime.seedflow.integration import (
     EXAMINER_SYSTEM,
     examined_system_block,
-    native_substance_text,
+    executive_system_block,
     native_system_block,
     seedflow_compile,
     seedflow_examine_steps,
+    seedflow_executive,
     seedflow_native,
 )
 from scia_api import archive_bridge
@@ -432,9 +433,10 @@ class WorkStreamBody(BaseModel):
     skill_ids: list[str] = Field(default_factory=list, max_length=6)
     search_scope: str = Field(default="auto", pattern="^(auto|attached_only|whole_archive)$")
     history: list[dict[str, str]] = Field(default_factory=list)
-    # SeedFlow pre-model filter: on by default, as the 43 methodologies run natively (no model call).
-    # "lean"/"standard" send only the protocol, "examined" adds three model calls, "off" sends the turn unfiltered.
-    seedflow: str = Field(default="native", pattern="^(off|lean|standard|native|examined)$")
+    # SeedFlow pre-model filter, on by default as the Executive Engine (three frames, no model call).
+    # "native" sends all 43 methodologies' findings, "lean"/"standard" only the protocol, "examined" adds
+    # three model calls seeded with the Executive frames, "off" sends the turn unfiltered.
+    seedflow: str = Field(default="executive", pattern="^(off|lean|standard|native|executive|examined)$")
 
 
 class CreateSkillBody(BaseModel):
@@ -1968,11 +1970,33 @@ def _prepare_work_turn(
     # SeedFlow: the inquiry passes the three-layer filter before it reaches the model. The user's own
     # words are the locked intent; attachments stay untrusted context and are not part of it.
     seedflow_out: dict[str, Any] | None = None
+    executive_result = None
+    if body.seedflow in ("executive", "examined"):
+        executive_result = seedflow_executive(body.prompt)
     native_result = None
-    if body.seedflow in ("native", "examined"):
+    if body.seedflow == "native":
         # The 43 methodologies as code: deterministic, no model call, about a tenth of a second.
         native_result = seedflow_native(body.prompt)
-    if body.seedflow == "native":
+    if body.seedflow == "executive":
+        messages[0]["content"] += "\n\n" + executive_system_block(executive_result)
+        ex = executive_result
+        seedflow_out = {
+            "depth": "executive",
+            "layers": 3,
+            "frames": ["cognitive", "strategic", "validated"],
+            "complexity": ex.cognitive.complexity.domain,
+            "approach": ex.strategic.approach,
+            "status": ex.validated.status,
+            "verdict": ex.validated.verdict,
+            "quality": ex.validated.quality,
+            "complete": True,
+            "verified": ex.verify(),
+            "intent_digest": ex.package.intent_digest,
+            "trace_head": ex.trace.head,
+            "coverage": ex.coverage(),
+            "elapsed_ms": ex.elapsed_ms,
+        }
+    elif body.seedflow == "native":
         messages[0]["content"] += "\n\n" + native_system_block(native_result)
         nf = native_result.filtered
         seedflow_out = {
@@ -2222,6 +2246,11 @@ def _prepare_work_turn(
             yield ("step", {"id": "vision", "label": f"Attached {len(turn_images)} image(s) for visual analysis", "status": "done"})
         if attachment_blocks:
             yield ("step", {"id": "attach", "label": f"Loaded {len(attachment_blocks)} attached source(s)", "status": "done"})
+        if executive_result is not None:
+            exr = executive_result
+            yield ("step", {"id": "seedflow-cognitive", "label": f"SeedFlow Phase 1 · Domain Pattern Recognition: {exr.cognitive.complexity.domain} situation", "status": "done"})
+            yield ("step", {"id": "seedflow-strategic", "label": f"SeedFlow Phase 2 · Strategic Synthesis: {exr.strategic.approach.split(':')[0]}", "status": "done"})
+            yield ("step", {"id": "seedflow-validated", "label": f"SeedFlow Phase 3 · Validation & Quality: {exr.validated.status.replace('_', ' ')}", "status": "done"})
         if native_result is not None:
             nsub = native_result.substance
             yield ("step", {"id": "seedflow-native", "label": f"SeedFlow: 43 methodologies run as code · {len(nsub.elements)} findings · {sum(c.passed for c in nsub.checks)}/{len(nsub.checks)} reflexive checks held", "status": "done"})
@@ -2250,8 +2279,8 @@ def _prepare_work_turn(
 
                 sf_result = None
                 sf_layer_lim = 0
-                sf_preface = ("SUBSTANCE COMPUTED BY THE 43 NATIVE METHODOLOGIES (no model; build on it, correct it where the inquiry shows it is wrong):\n"
-                              + native_substance_text(native_result, 8000)) if native_result is not None else ""
+                sf_preface = ("FRAMES COMPUTED BY THE SEEDFLOW EXECUTIVE ENGINE (no model; build on them, correct them where the inquiry shows they are wrong):\n"
+                              + executive_result.handoff(8000)) if executive_result is not None else ""
                 for sf_kind, sf_item in seedflow_examine_steps(body.prompt, _sf_examiner, preface=sf_preface):
                     if cancel_check and cancel_check():
                         break

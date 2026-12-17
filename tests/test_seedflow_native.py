@@ -234,7 +234,7 @@ class SurfaceTests(unittest.TestCase):
                 client.post("/api/v2/work/stream", headers=h, json={**base, "seedflow": "examined"})
                 exam = [c for c in calls if c[0]["content"] == EXAMINER_SYSTEM]
                 self.assertEqual(len(exam), 3)
-                self.assertIn("SUBSTANCE COMPUTED BY THE 43 NATIVE METHODOLOGIES", exam[0][1]["content"])
+                self.assertIn("FRAMES COMPUTED BY THE SEEDFLOW EXECUTIVE ENGINE", exam[0][1]["content"])
         finally:
             for p in reversed(patches):
                 p.stop()

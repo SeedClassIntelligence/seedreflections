@@ -640,7 +640,12 @@ class SequencingLogic(NativeMethodology):
             deps[a] = ["Confirm scope and success measures"]
         domain_leaves = [a for a in acts if acts[a] != "domain:generic" and not any(a in deps[x] for x in acts)]
         if "Pilot" in deps:
-            deps["Pilot"] = sorted(set(deps["Pilot"] + domain_leaves))
+            # Full launch, deployment or lease-up comes after the pilot has been evaluated, never before it.
+            rollout = [a for a in domain_leaves if re.search(r"launch|deploy|lease up|maintain", a, re.I)]
+            for a in rollout:
+                deps[a] = [p for p in deps[a] if p in acts] + (["Evaluate results"] if "Evaluate results" in deps else [])
+            deps["Pilot"] = sorted(set(deps["Pilot"] + [a for a in domain_leaves if a not in rollout]
+                                       + [p for a in rollout for p in deps[a] if p != "Evaluate results"]))
         s.facts["activity_deps"] = deps
         for a, b in acts.items():
             self.inferred(s, "activity", a, [b])

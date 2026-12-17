@@ -14,9 +14,10 @@ PROFILES: dict[str, dict[str, Any]] = {
     "enterprise": {
         "label": "Enterprise and business formation",
         # Formation applies only when the inquiry is about starting one, not about an organization that already exists.
-        "requires": r"\b(?:start|starting|launch|launching|establish|establishing|open|opening|create|creating|found|founding|form|forming|set up|setting up|build|building|grow|scale)\b[^.?!]*\b(?:business|company|enterprise|startup|shop|store|venture|cafe|restaurant|firm|brand|llc)\b",
+        "requires": r"\b(?:start|starting|launch|launching|establish|establishing|open|opening|create|creating|found|founding|form|forming|set up|setting up|build|building|grow|scale)\b[^.?!]*\b(?:business|company|enterprise|startup|shop|store|venture|cafe|restaurant|firm|brand|llc|bakery|salon|barbershop|food truck|catering|boutique|studio|agency|franchise)\b",
         "keywords": ["business", "company", "enterprise", "startup", "store", "shop", "venture", "firm", "llc", "brand",
-                     "revenue", "profit", "customers", "sell", "market", "commercial", "cafe", "restaurant", "service business"],
+                     "revenue", "profit", "customers", "sell", "market", "commercial", "cafe", "restaurant", "service business",
+                     "bakery", "salon", "barbershop", "food truck", "catering", "boutique", "studio", "agency", "franchise"],
         "stakeholders": [("Customers", "Value received for the price paid"), ("Suppliers", "Reliable orders and payment"),
                          ("Lenders or investors", "Repayment or return on capital"),
                          ("Licensing and tax authorities", "Compliance with registration, licensing and tax obligations"),

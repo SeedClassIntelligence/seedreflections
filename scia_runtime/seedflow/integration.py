@@ -49,6 +49,26 @@ def native_substance_text(result, max_chars: int = 16000) -> str:
     return f"KEY FINDINGS\n{result.brief()}\n\nBY METHODOLOGY (all 43)\n" + result.handoff(max_chars)
 
 
+@functools.lru_cache(maxsize=1)
+def _executive():
+    from scia_runtime.seedflow.executive import ExecutiveEngine
+    return ExecutiveEngine()
+
+
+def seedflow_executive(inquiry: str):
+    """The SeedFlow Executive Engine: CognitiveFrame → StrategicFrame → ValidatedFrame, no model."""
+    return _executive().run(CognitiveHandoffPackage.build(inquiry, origin="workspace_chat"))
+
+
+def executive_system_block(result, max_chars: int = 12000) -> str:
+    note = ("The inquiry below has passed through the SeedFlow Executive Engine (no model): Phase 1 Domain Pattern Recognition "
+            "produced the Cognitive Frame, Phase 2 Strategic Synthesis the Strategic Frame, Phase 3 Validation & Quality Assessment the "
+            "Validated Frame. Preserve the locked intent exactly. Answer in the way the complexity domain calls for. Items marked + are the "
+            "inquiry's own words, ~ are inferred from general patterns and are not facts about this case, ? are open questions: carry them, "
+            "do not fill them by assumption. Respect the validation verdict and its conditions.")
+    return f"<seedflow_filter mode=\"executive\">\n{note}\n\n{result.handoff(max_chars)}\n</seedflow_filter>"
+
+
 def native_system_block(result, max_chars: int = 16000) -> str:
     f = result.filtered
     note = ("The inquiry below has passed through SeedFlow's 43 methodologies executed as code (no model): three layers, "

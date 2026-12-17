@@ -1,5 +1,23 @@
 # SeedFlow: the pre-model cognitive filter
 
+## The Executive Engine (the default filter)
+
+`scia_runtime/seedflow/executive/` turns an inquiry into three typed frames, one per phase, before any model sees it. It uses no model and takes about 30 ms.
+
+| Phase | Function | Output |
+|---|---|---|
+| 1. Domain Pattern Recognition | Pattern recognition, domain classification, complexity analysis (Cynefin: clear, complicated, complex, chaotic, disorder) | `CognitiveFrame`: locked intent broken into undertaking, objectives, purpose and beneficiaries; recognized domains with their signal words; complexity with reasons; knowns; unknowns; people involved; strengths (including the capital beneficiaries already hold); constraints; assumptions to test; expressed signals |
+| 2. Strategic Synthesis | The approach comes from the complexity domain: established practice (clear), analyze options (complicated), safe-to-fail probes across different mechanisms (complex), stabilize first (chaotic), clarify first (disorder) | `StrategicFrame`: approach and rationale, recommendation, options (non-dominated first), criteria, and the supporting analysis this complexity calls for, with root causes, scenarios, feedback loops, sequence, resources, opportunities and risks |
+| 3. Validation & Quality Assessment | Checks fidelity to intent, mandatory conditions, feasibility, risk coverage, ethics, bias, conflicts and stakeholder coverage, then computes quality metrics | `ValidatedFrame`: verdict and status (validated, validated with conditions, not validated, act to stabilize, not applicable), each validation result, quality metrics (readiness, confirmed/inferred/unresolved share, share traced to the inquiry, reflexive checks, predictability), the conditions to meet before acting, and the highest-criticality failure modes |
+
+Each frame is built from the previous frames and hashed into a chain bound to the locked intent; `ExecutiveResult.verify()` re-checks it. Complexity sets the depth: a complex inquiry runs scenario, systems and innovation analysis, while a complicated or clear one skips them, and the frame says why. The 43-methodology specification stays as a coverage map: each frame lists the SF methodologies it satisfies, plus those skipped and why.
+
+```bash
+python -m scia_runtime.seedflow executive "inquiry" [--json]
+```
+
+API: `POST /api/v2/seedflow/executive`. Chat: the default (`"seedflow": "executive"`). The person sees one step per phase. The model gets the bottom line and all three frames in its system message, with the user's message unchanged. `"examined"` seeds the model's three-layer examination with these frames.
+
 SeedFlow sits between the point where an inquiry enters and the model that answers it. It works with any model and calls none itself. Every inquiry passes through three layers in order, and no methodology is skipped.
 
 | Layer | Name | Methodologies | Responsibility |
@@ -71,7 +89,7 @@ API: `POST /api/v2/seedflow/native`. Chat: `"seedflow": "native"`. It's the defa
 
 ## In front of workspace chat
 
-Every `/api/v2/work/stream` turn, and every Deep Work job built from one, goes through SeedFlow by default. The user's own prompt is the locked intent. Attachments stay untrusted context outside the intent. By default the native methodologies run first and their findings are appended to the system message. In lean and standard mode, the three-layer protocol is appended instead. None of these makes an extra model call. The turn shows a `seedflow` step, and the final `done` event carries `seedflow: {depth, layers, methodologies, complete, verified, intent_digest, trace_head}`. You choose the filter per turn with `"seedflow": "native"` (the default: the 43 methodologies run as code, with no model call), `"lean"`, `"standard"`, `"examined"` or `"off"`. The composer switch remembers a mode only when someone picks one, so everyone else gets the default.
+Every `/api/v2/work/stream` turn, and every Deep Work job built from one, goes through SeedFlow by default. The user's own prompt is the locked intent. Attachments stay untrusted context outside the intent. By default the native methodologies run first and their findings are appended to the system message. In lean and standard mode, the three-layer protocol is appended instead. None of these makes an extra model call. The turn shows a `seedflow` step, and the final `done` event carries `seedflow: {depth, layers, methodologies, complete, verified, intent_digest, trace_head}`. You choose the filter per turn with `"seedflow": "executive"` (the default: three frames, no model call), `"native"` (all 43 methodologies' findings), `"lean"`, `"standard"`, `"examined"` or `"off"`. The composer switch remembers a mode only when someone picks one, so everyone else gets the default.
 
 `"examined"` makes three extra model calls on the same model as the turn, one per layer, before the answer. Each layer's findings are recorded in the hash-chained trace and carried into the next layer. The recorded substance then goes into the answering call's system message, so the user message stays unchanged. Each layer streams as a `seedflow-layer-N` step. Examination spend counts toward the turn's usage and is capped at half the per-turn cost guardrail. Past that cap, or when a layer returns nothing, its methodologies are kept as limitations, which the answering model is told about. The `done` event adds `limitations` and `examination_usage`.
 
