@@ -232,7 +232,12 @@ class ChatRouteTests(unittest.TestCase):
             h = {"Host": "127.0.0.1:8476", "Origin": "http://127.0.0.1:8476"}
             with TestClient(create_app(mode="local", data_dir=root / "data", gateway=gw)) as client:
                 base = {"prompt": INQUIRY, "provider": "ollama", "model": "qwen2.5:7b"}
-                resp = client.post("/api/v2/work/stream", headers=h, json=base)
+                resp = client.post("/api/v2/work/stream", headers=h, json=base)  # no seedflow field: the default
+                events = [json.loads(line[6:]) for line in resp.text.splitlines() if line.startswith("data: ")]
+                self.assertEqual(events[-1]["seedflow"]["depth"], "native")
+                self.assertIn('<seedflow_filter mode="native">', seen[-1][0]["content"])
+                self.assertEqual(len(seen), 1)  # the default adds no model call
+                resp = client.post("/api/v2/work/stream", headers=h, json={**base, "seedflow": "lean"})
                 self.assertEqual(resp.status_code, 200, resp.text)
                 events = [json.loads(line[6:]) for line in resp.text.splitlines() if line.startswith("data: ")]
                 system = seen[-1][0]["content"]

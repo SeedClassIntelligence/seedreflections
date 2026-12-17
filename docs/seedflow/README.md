@@ -65,13 +65,13 @@ What the code holds to:
 python -m scia_runtime.seedflow native "inquiry" [--only SF-01,SF-37] [--json]
 ```
 
-API: `POST /api/v2/seedflow/native`. Chat: `"seedflow": "native"` (no model call, about 0.1 s). `"examined"` now starts the model from the native substance.
+API: `POST /api/v2/seedflow/native`. Chat: `"seedflow": "native"`. It's the default; no model call, about 0.1 s. `"examined"` now starts the model from the native substance.
 
 **Limits:** the text analysis is rule-based and English-only. Domain knowledge covers the nine profiles above plus a generic undertaking. Inferred elements are pattern knowledge about undertakings of this kind, not facts about this case, and the projection bias check reports how much of the result rests on them.
 
 ## In front of workspace chat
 
-Every `/api/v2/work/stream` turn, and every Deep Work job built from one, goes through SeedFlow by default. The user's own prompt is the locked intent. Attachments stay untrusted context outside the intent. The three-layer protocol is appended to the system message before the model is called, and no extra model call is made. The turn shows a `seedflow` step, and the final `done` event carries `seedflow: {depth, layers, methodologies, complete, verified, intent_digest, trace_head}`. You choose the filter per turn with `"seedflow": "lean"` (the default), `"standard"`, `"native"`, `"examined"` or `"off"`.
+Every `/api/v2/work/stream` turn, and every Deep Work job built from one, goes through SeedFlow by default. The user's own prompt is the locked intent. Attachments stay untrusted context outside the intent. By default the native methodologies run first and their findings are appended to the system message. In lean and standard mode, the three-layer protocol is appended instead. None of these makes an extra model call. The turn shows a `seedflow` step, and the final `done` event carries `seedflow: {depth, layers, methodologies, complete, verified, intent_digest, trace_head}`. You choose the filter per turn with `"seedflow": "native"` (the default: the 43 methodologies run as code, with no model call), `"lean"`, `"standard"`, `"examined"` or `"off"`. The composer switch remembers a mode only when someone picks one, so everyone else gets the default.
 
 `"examined"` makes three extra model calls on the same model as the turn, one per layer, before the answer. Each layer's findings are recorded in the hash-chained trace and carried into the next layer. The recorded substance then goes into the answering call's system message, so the user message stays unchanged. Each layer streams as a `seedflow-layer-N` step. Examination spend counts toward the turn's usage and is capped at half the per-turn cost guardrail. Past that cap, or when a layer returns nothing, its methodologies are kept as limitations, which the answering model is told about. The `done` event adds `limitations` and `examination_usage`.
 

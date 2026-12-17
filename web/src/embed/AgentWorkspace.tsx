@@ -474,9 +474,9 @@ type PopoverKind = null | "sessions" | "sources" | "runtime" | "model" | "scope"
 type SeedflowMode = "off" | "lean" | "standard" | "native" | "examined";
 
 const SEEDFLOW_OPTIONS: { id: SeedflowMode; name: string; desc: string }[] = [
+  { id: "native", name: "Native", desc: "Default. All 43 methodologies run as code before the model sees the request: findings, checks, readiness and failure modes. No extra model calls." },
   { id: "lean", name: "Lean", desc: "All 3 layers and 43 methodologies frame the request. No extra model calls." },
   { id: "standard", name: "Standard", desc: "Adds every methodology's operations and reflexive checks to the frame. Longer prompt, no extra calls." },
-  { id: "native", name: "Native", desc: "All 43 methodologies run as code before the model sees the request: findings, checks, readiness and failure modes. No extra model calls." },
   { id: "examined", name: "Examined", desc: "Native findings first, then the model works through Understand, Reason and Prepare (3 extra calls) and answers from what it recorded." },
   { id: "off", name: "Off", desc: "Send this request to the model without the SeedFlow filter." },
 ];
@@ -834,22 +834,25 @@ export const AgentWorkspace: React.FC<{
   const [model, setModel] = useState("");
   const [billed, setBilled] = useState<"platform" | "own_key">("platform");
   const [scope, setScope] = useState<"read_only" | "draft_and_propose" | "project_sandbox">("draft_and_propose");
+  // Only an explicit pick is remembered, so the default (Native) reaches everyone who never chose a mode.
+  // The earlier key was written on every load and is ignored for that reason.
   const [seedflowMode, setSeedflowMode] = useState<SeedflowMode>(() => {
     try {
-      const saved = window.localStorage.getItem("seed_ws_seedflow_mode");
+      const saved = window.localStorage.getItem("seed_ws_seedflow_choice");
       if (saved && SEEDFLOW_OPTIONS.some((o) => o.id === saved)) return saved as SeedflowMode;
     } catch {
       // ignore
     }
-    return "lean";
+    return "native";
   });
-  useEffect(() => {
+  const chooseSeedflowMode = (mode: SeedflowMode) => {
+    setSeedflowMode(mode);
     try {
-      window.localStorage.setItem("seed_ws_seedflow_mode", seedflowMode);
+      window.localStorage.setItem("seed_ws_seedflow_choice", mode);
     } catch {
       // ignore
     }
-  }, [seedflowMode]);
+  };
   const [runnerId, setRunnerId] = useState<"builtin" | "seed_coder" | "opencode" | "goose">("builtin");
   const [workspacePath, setWorkspacePath] = useState("");
   const [runners, setRunners] = useState<RunnerSpec[]>([]);
@@ -4113,7 +4116,7 @@ export const AgentWorkspace: React.FC<{
                   aria-checked={seedflowMode === opt.id}
                   className={`aw-pop-option ${seedflowMode === opt.id ? "selected" : ""}`}
                   onClick={() => {
-                    setSeedflowMode(opt.id);
+                    chooseSeedflowMode(opt.id);
                     setOpenPopover(null);
                   }}
                 >

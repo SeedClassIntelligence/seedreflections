@@ -432,8 +432,9 @@ class WorkStreamBody(BaseModel):
     skill_ids: list[str] = Field(default_factory=list, max_length=6)
     search_scope: str = Field(default="auto", pattern="^(auto|attached_only|whole_archive)$")
     history: list[dict[str, str]] = Field(default_factory=list)
-    # SeedFlow pre-model filter: on by default. "off" sends the turn unfiltered.
-    seedflow: str = Field(default="lean", pattern="^(off|lean|standard|native|examined)$")
+    # SeedFlow pre-model filter: on by default, as the 43 methodologies run natively (no model call).
+    # "lean"/"standard" send only the protocol, "examined" adds three model calls, "off" sends the turn unfiltered.
+    seedflow: str = Field(default="native", pattern="^(off|lean|standard|native|examined)$")
 
 
 class CreateSkillBody(BaseModel):

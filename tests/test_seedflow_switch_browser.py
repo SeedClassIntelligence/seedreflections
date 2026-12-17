@@ -33,7 +33,11 @@ def test_seedflow_switch_sets_and_sends_mode():
             page.goto(f"{base}/consumer", wait_until="domcontentloaded")
             page.evaluate("switchDashTab('workspace')")
             pill = page.locator('[data-aw-pop-trigger="seedflow"]')
-            api.expect(pill).to_contain_text("SeedFlow · Lean")
+            page.evaluate("localStorage.setItem('seed_ws_seedflow_mode', 'lean')")  # the old auto-saved key must not override the default
+            page.reload(wait_until="domcontentloaded")
+            page.evaluate("switchDashTab('workspace')")
+            pill = page.locator('[data-aw-pop-trigger="seedflow"]')
+            api.expect(pill).to_contain_text("SeedFlow · Native")
             pill.click()
             menu = page.get_by_role("menu", name="SeedFlow filter")
             api.expect(menu.get_by_role("menuitemradio")).to_have_count(5)
