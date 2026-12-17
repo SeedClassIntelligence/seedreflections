@@ -471,12 +471,13 @@ interface ModelOptionsCatalog {
 }
 
 type PopoverKind = null | "sessions" | "sources" | "runtime" | "model" | "scope" | "seedflow" | "skills" | "projects";
-type SeedflowMode = "off" | "lean" | "standard" | "examined";
+type SeedflowMode = "off" | "lean" | "standard" | "native" | "examined";
 
 const SEEDFLOW_OPTIONS: { id: SeedflowMode; name: string; desc: string }[] = [
   { id: "lean", name: "Lean", desc: "All 3 layers and 43 methodologies frame the request. No extra model calls." },
   { id: "standard", name: "Standard", desc: "Adds every methodology's operations and reflexive checks to the frame. Longer prompt, no extra calls." },
-  { id: "examined", name: "Examined", desc: "The model works through Understand, Reason and Prepare first (3 extra calls), then answers from what it recorded." },
+  { id: "native", name: "Native", desc: "All 43 methodologies run as code before the model sees the request: findings, checks, readiness and failure modes. No extra model calls." },
+  { id: "examined", name: "Examined", desc: "Native findings first, then the model works through Understand, Reason and Prepare (3 extra calls) and answers from what it recorded." },
   { id: "off", name: "Off", desc: "Send this request to the model without the SeedFlow filter." },
 ];
 type CanvasTab = "live" | "preview" | "edit" | "diff" | "source";

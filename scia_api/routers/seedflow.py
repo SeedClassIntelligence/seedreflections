@@ -44,6 +44,20 @@ def get_methodology(ref: str, session: SessionContext = Depends(require_authenti
     return {**m.raw, "frame": StageFrame(m).render("full")}
 
 
+class NativeBody(BaseModel):
+    inquiry: str = Field(..., min_length=1, max_length=24000)
+    locked_intent: str = Field(default="", max_length=6000)
+
+
+@router.post("/native")
+def native_filter(body: NativeBody, session: SessionContext = Depends(require_authenticated)) -> dict[str, Any]:
+    """Run the 43 methodologies as code (no model) and return every finding, check and receipt."""
+    from scia_runtime.seedflow.native import NativeSeedFlow
+
+    pkg = CognitiveHandoffPackage.build(body.inquiry, locked_intent=body.locked_intent, origin="api")
+    return NativeSeedFlow(load_registry()).run(pkg).to_dict()
+
+
 @router.post("/compile")
 def compile_inquiry(body: CompileBody, session: SessionContext = Depends(require_authenticated)) -> dict[str, Any]:
     pkg = CognitiveHandoffPackage.build(body.inquiry, locked_intent=body.locked_intent,

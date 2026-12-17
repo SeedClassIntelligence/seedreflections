@@ -39,9 +39,39 @@ python -m scia_runtime.seedflow compile "inquiry" --depth standard
 python -m scia_runtime.seedflow run "inquiry" --cmd "ollama run llama3" --granularity phase
 ```
 
+## The methodologies as code (`scia_runtime/seedflow/native/`)
+
+All 43 methodologies run as their own Python classes, with no model. Each one declares its procedural operations and reflexive examinations by their names in the spec, and the class refuses any name the spec doesn't define. Operations run in spec order and build one shared **substance**. Every finding in it has:
+
+- a kind,
+- a status (**confirmed**: the inquiry's own words, with character offsets; **inferred**: derived from the inquiry or from encoded domain patterns, never presented as fact; **unresolved**: required but not established),
+- the methodology that produced it,
+- its basis (offsets into the inquiry, earlier elements, or a named domain profile).
+
+| File | Contents |
+|---|---|
+| `understand.py` | SF-01 to SF-13: intent decomposition (means and ends, beneficiaries, requirements, exclusions, preferences, assets, ambiguities), context, stakeholders, needs, information requirements, boundaries, constraints, assumptions, goal hierarchy, precedence, ethics, normalization, motivation |
+| `reason.py` | SF-14 to SF-30: critical uncertainties and a scenario matrix; cause hypotheses; risks linked to the goals they threaten; SWOT; stocks and flows; a causal graph with loop enumeration and reinforcing/balancing polarity; option generation by mechanism × structure × scale; criteria; an evaluation matrix; Pareto dominance; synthesis with coverage; innovation transfers; topological sequencing into parallel stages; a playbook with decision gates; a pre-mortem with common-cause detection |
+| `prepare.py` | SF-31 to SF-43: ethical impact and its distribution; feasibility against the resource map, with bottlenecks; cross-methodology redundancy; bias scan (framing, anchoring, base rate, confirmation, projection, selection); protocol rules (must / must not / may / guard); full provenance trace; noncompensatory readiness scoring; conflict detection and resolution rules; stakeholder coverage review; audit; expertise fit; predictability; FMEA ranked by severity, detection and downstream impact |
+| `knowledge.py` | Encoded domain profiles (enterprise, employment, reentry, housing, health, education, technology, finance, community). Anything drawn from them is always marked inferred. |
+| `engine.py` | Runs the 43 in order and returns the substance plus the same hash-chained `FilteredInquiry` as the other modes |
+
+What the code holds to:
+- **No invented numbers.** Likelihood and failure occurrence stay "unestablished" unless the inquiry gives figures.
+- **No skipping.** An unmet mandatory condition blocks readiness whatever the average. A methodology that establishes nothing records that as a limitation. One that raises an error is kept in the trace as a limitation.
+- **Plans only when action is contemplated.** An informational question gets no plan, options or activities.
+
+```bash
+python -m scia_runtime.seedflow native "inquiry" [--only SF-01,SF-37] [--json]
+```
+
+API: `POST /api/v2/seedflow/native`. Chat: `"seedflow": "native"` (no model call, about 0.1 s). `"examined"` now starts the model from the native substance.
+
+**Limits:** the text analysis is rule-based and English-only. Domain knowledge covers the nine profiles above plus a generic undertaking. Inferred elements are pattern knowledge about undertakings of this kind, not facts about this case, and the projection bias check reports how much of the result rests on them.
+
 ## In front of workspace chat
 
-Every `/api/v2/work/stream` turn, and every Deep Work job built from one, goes through SeedFlow by default. The user's own prompt is the locked intent. Attachments stay untrusted context outside the intent. The three-layer protocol is appended to the system message before the model is called, and no extra model call is made. The turn shows a `seedflow` step, and the final `done` event carries `seedflow: {depth, layers, methodologies, complete, verified, intent_digest, trace_head}`. You choose the filter per turn with `"seedflow": "lean"` (the default), `"standard"`, `"examined"` or `"off"`.
+Every `/api/v2/work/stream` turn, and every Deep Work job built from one, goes through SeedFlow by default. The user's own prompt is the locked intent. Attachments stay untrusted context outside the intent. The three-layer protocol is appended to the system message before the model is called, and no extra model call is made. The turn shows a `seedflow` step, and the final `done` event carries `seedflow: {depth, layers, methodologies, complete, verified, intent_digest, trace_head}`. You choose the filter per turn with `"seedflow": "lean"` (the default), `"standard"`, `"native"`, `"examined"` or `"off"`.
 
 `"examined"` makes three extra model calls on the same model as the turn, one per layer, before the answer. Each layer's findings are recorded in the hash-chained trace and carried into the next layer. The recorded substance then goes into the answering call's system message, so the user message stays unchanged. Each layer streams as a `seedflow-layer-N` step. Examination spend counts toward the turn's usage and is capped at half the per-turn cost guardrail. Past that cap, or when a layer returns nothing, its methodologies are kept as limitations, which the answering model is told about. The `done` event adds `limitations` and `examination_usage`.
 

@@ -4,6 +4,7 @@
     python -m scia_runtime.seedflow show SF-31
     python -m scia_runtime.seedflow compile "inquiry text" [--depth lean|standard|full] [--json]
     python -m scia_runtime.seedflow run "inquiry text" --cmd "ollama run llama3" [--granularity stage|phase] [--json]
+    python -m scia_runtime.seedflow native "inquiry text" [--only SF-01,SF-37] [--json]
 
 `run --cmd` pipes each filter prompt to any command on stdin and reads its stdout, so any
 local or hosted model CLI can be the examiner.
@@ -38,6 +39,7 @@ def main(argv=None) -> int:
     c = sub.add_parser("compile"); c.add_argument("inquiry"); c.add_argument("--depth", default="lean", choices=["lean", "standard", "full"]); c.add_argument("--json", action="store_true")
     r = sub.add_parser("run"); r.add_argument("inquiry"); r.add_argument("--cmd", required=True)
     r.add_argument("--granularity", default="stage", choices=["stage", "phase"]); r.add_argument("--timeout", type=int, default=600); r.add_argument("--json", action="store_true")
+    n = sub.add_parser("native"); n.add_argument("inquiry"); n.add_argument("--only", default=""); n.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     reg = load_registry()
 
@@ -50,6 +52,19 @@ def main(argv=None) -> int:
     if a.cmd == "show":
         m = reg.get(a.id)
         print(StageFrame(m).render("full")); print(f"\nCore identity: {m.core_identity}\nSource: {m.cite()}")
+        return 0
+    if a.cmd == "native":
+        from scia_runtime.seedflow.native import NativeSeedFlow
+        res = NativeSeedFlow(reg).run(a.inquiry)
+        if a.json:
+            print(json.dumps(res.to_dict(), indent=1, ensure_ascii=False, default=str))
+            return 0
+        only = {x.strip().upper() for x in a.only.split(",") if x.strip()}
+        print(f"SeedFlow native · {len(res.substance.elements)} findings · {sum(c.passed for c in res.substance.checks)}/{len(res.substance.checks)} reflexive checks held · {res.elapsed_ms} ms · trace {'verified' if res.filtered.verify() else 'BROKEN'}\n")
+        print(res.brief())
+        for rec in res.filtered.records:
+            if not only or rec.id in only:
+                print(f"\n=== {rec.id} {rec.name}" + (" [LIMITATION]" if rec.status == "limitation" else "") + f"\n{rec.output}")
         return 0
     f = SeedFlowFilter(reg)
     if a.cmd == "compile":

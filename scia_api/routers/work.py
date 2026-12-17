@@ -16,7 +16,15 @@ from pydantic import BaseModel, Field
 import archive_store
 import document_ingest
 from model_invoke import ModelCallError
-from scia_runtime.seedflow.integration import EXAMINER_SYSTEM, examined_system_block, seedflow_compile, seedflow_examine_steps
+from scia_runtime.seedflow.integration import (
+    EXAMINER_SYSTEM,
+    examined_system_block,
+    native_substance_text,
+    native_system_block,
+    seedflow_compile,
+    seedflow_examine_steps,
+    seedflow_native,
+)
 from scia_api import archive_bridge
 from scia_api.abuse_gate import evaluate_hosted_prompt
 from scia_api.audio_transcribe import MAX_AUDIO_BYTES, detect_audio_mime, transcribe_audio_bytes
@@ -425,7 +433,7 @@ class WorkStreamBody(BaseModel):
     search_scope: str = Field(default="auto", pattern="^(auto|attached_only|whole_archive)$")
     history: list[dict[str, str]] = Field(default_factory=list)
     # SeedFlow pre-model filter: on by default. "off" sends the turn unfiltered.
-    seedflow: str = Field(default="lean", pattern="^(off|lean|standard|examined)$")
+    seedflow: str = Field(default="lean", pattern="^(off|lean|standard|native|examined)$")
 
 
 class CreateSkillBody(BaseModel):
@@ -1959,7 +1967,28 @@ def _prepare_work_turn(
     # SeedFlow: the inquiry passes the three-layer filter before it reaches the model. The user's own
     # words are the locked intent; attachments stay untrusted context and are not part of it.
     seedflow_out: dict[str, Any] | None = None
-    if body.seedflow == "examined":
+    native_result = None
+    if body.seedflow in ("native", "examined"):
+        # The 43 methodologies as code: deterministic, no model call, about a tenth of a second.
+        native_result = seedflow_native(body.prompt)
+    if body.seedflow == "native":
+        messages[0]["content"] += "\n\n" + native_system_block(native_result)
+        nf = native_result.filtered
+        seedflow_out = {
+            "depth": "native",
+            "layers": 3,
+            "methodologies": len(nf.records),
+            "complete": nf.complete,
+            "verified": nf.verify(),
+            "intent_digest": nf.package.intent_digest,
+            "trace_head": nf.head,
+            "limitations": [r.id for r in nf.limitations],
+            "elements": len(native_result.substance.elements),
+            "checks": {"held": sum(c.passed for c in native_result.substance.checks), "total": len(native_result.substance.checks)},
+            "readiness": native_result.substance.facts.get("readiness"),
+            "elapsed_ms": native_result.elapsed_ms,
+        }
+    elif body.seedflow == "examined":
         # Examined before the answer, inside the turn's event stream (so progress, spend and errors are reported).
         seedflow_out = {"depth": "examined", "layers": 3, "methodologies": 43}
     elif body.seedflow != "off":
@@ -2192,7 +2221,10 @@ def _prepare_work_turn(
             yield ("step", {"id": "vision", "label": f"Attached {len(turn_images)} image(s) for visual analysis", "status": "done"})
         if attachment_blocks:
             yield ("step", {"id": "attach", "label": f"Loaded {len(attachment_blocks)} attached source(s)", "status": "done"})
-        if seedflow_out and seedflow_out["depth"] != "examined":
+        if native_result is not None:
+            nsub = native_result.substance
+            yield ("step", {"id": "seedflow-native", "label": f"SeedFlow: 43 methodologies run as code · {len(nsub.elements)} findings · {sum(c.passed for c in nsub.checks)}/{len(nsub.checks)} reflexive checks held", "status": "done"})
+        if seedflow_out and seedflow_out["depth"] in ("lean", "standard"):
             yield ("step", {"id": "seedflow", "label": f"SeedFlow filter: Understand, Reason, Prepare · 43 methodologies ({seedflow_out['depth']})", "status": "done"})
         try:
             if seedflow_out and seedflow_out["depth"] == "examined":
@@ -2217,7 +2249,9 @@ def _prepare_work_turn(
 
                 sf_result = None
                 sf_layer_lim = 0
-                for sf_kind, sf_item in seedflow_examine_steps(body.prompt, _sf_examiner):
+                sf_preface = ("SUBSTANCE COMPUTED BY THE 43 NATIVE METHODOLOGIES (no model; build on it, correct it where the inquiry shows it is wrong):\n"
+                              + native_substance_text(native_result, 8000)) if native_result is not None else ""
+                for sf_kind, sf_item in seedflow_examine_steps(body.prompt, _sf_examiner, preface=sf_preface):
                     if cancel_check and cancel_check():
                         break
                     if sf_kind == "start":

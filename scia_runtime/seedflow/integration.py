@@ -28,10 +28,36 @@ EXAMINER_SYSTEM = (
 )
 
 
-def seedflow_examine_steps(inquiry: str, examiner, carry_chars: int = 16000):
+def seedflow_examine_steps(inquiry: str, examiner, carry_chars: int = 16000, preface: str = ""):
     """Examine the inquiry layer by layer (3 examiner calls). Yields what SeedFlowFilter.steps yields."""
     pkg = CognitiveHandoffPackage.build(inquiry, origin="workspace_chat")
-    return _filter().steps(pkg, examiner, granularity="phase", carry_chars=carry_chars)
+    return _filter().steps(pkg, examiner, granularity="phase", carry_chars=carry_chars, preface=preface)
+
+
+@functools.lru_cache(maxsize=1)
+def _native():
+    from scia_runtime.seedflow.native.engine import NativeSeedFlow
+    return NativeSeedFlow()
+
+
+def seedflow_native(inquiry: str):
+    """All 43 methodologies as code: no model, deterministic, ~0.1 s."""
+    return _native().run(CognitiveHandoffPackage.build(inquiry, origin="workspace_chat"))
+
+
+def native_substance_text(result, max_chars: int = 12000) -> str:
+    return (f"KEY FINDINGS\n{result.brief()}\n\nBY METHODOLOGY\n" + result.filtered.substance(max_chars))[: max_chars + 2000]
+
+
+def native_system_block(result, max_chars: int = 12000) -> str:
+    f = result.filtered
+    note = ("The inquiry below has passed through SeedFlow's 43 methodologies executed as code (no model): three layers, "
+            "Understand, Reason, Prepare, in order. Preserve the locked intent exactly. Confirmed items are the inquiry's own words; "
+            "inferred items come from the inquiry or from general domain patterns and must not be presented as facts about this case; "
+            "unresolved items are open questions to carry forward, not to fill by assumption.")
+    if f.limitations:
+        note += " Limitations preserved: " + ", ".join(f"{r.id} {r.name}" for r in f.limitations)
+    return f"<seedflow_filter mode=\"native\">\n{note}\n\n{native_substance_text(result, max_chars)}\n</seedflow_filter>"
 
 
 def examined_system_block(filtered: FilteredInquiry, max_chars: int = 24000) -> str:

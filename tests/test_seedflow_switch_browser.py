@@ -36,7 +36,7 @@ def test_seedflow_switch_sets_and_sends_mode():
             api.expect(pill).to_contain_text("SeedFlow · Lean")
             pill.click()
             menu = page.get_by_role("menu", name="SeedFlow filter")
-            api.expect(menu.get_by_role("menuitemradio")).to_have_count(4)
+            api.expect(menu.get_by_role("menuitemradio")).to_have_count(5)
             menu.get_by_role("menuitemradio", name="Examined").click()
             api.expect(pill).to_contain_text("SeedFlow · Examined")
 

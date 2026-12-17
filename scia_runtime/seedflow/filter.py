@@ -264,9 +264,9 @@ class SeedFlowFilter:
         ])
 
     def run(self, package: CognitiveHandoffPackage | str, examiner: Examiner, *, granularity: str = "stage",
-            carry_chars: int = 24000, on_stage: Callable[[StageRecord], None] | None = None) -> FilteredInquiry:
+            carry_chars: int = 24000, on_stage: Callable[[StageRecord], None] | None = None, preface: str = "") -> FilteredInquiry:
         result: FilteredInquiry | None = None
-        for kind, item in self.steps(package, examiner, granularity=granularity, carry_chars=carry_chars):
+        for kind, item in self.steps(package, examiner, granularity=granularity, carry_chars=carry_chars, preface=preface):
             if kind == "record" and on_stage:
                 on_stage(item)
             elif kind == "result":
@@ -275,7 +275,7 @@ class SeedFlowFilter:
         return result
 
     def steps(self, package: CognitiveHandoffPackage | str, examiner: Examiner, *, granularity: str = "stage",
-              carry_chars: int = 24000) -> Iterator[tuple[str, Any]]:
+              carry_chars: int = 24000, preface: str = "") -> Iterator[tuple[str, Any]]:
         """run() as a stream, for callers that report progress while examining. Yields
         ("start", Methodology | Phase) before each examination, ("record", StageRecord) after it,
         and finally ("result", FilteredInquiry)."""
@@ -284,11 +284,13 @@ class SeedFlowFilter:
         pkg = package if isinstance(package, CognitiveHandoffPackage) else CognitiveHandoffPackage.build(package)
         digest_at_entry = pkg.intent_digest
         result = FilteredInquiry(pkg, "examined", "full" if granularity == "stage" else "standard", granularity)
+        # A preface (e.g. substance the native methodologies computed) precedes whatever the examiner establishes.
+        carry = lambda: "\n\n".join(x for x in (preface.strip(), self._carry(result, carry_chars)) if x)
 
         if granularity == "stage":
             for m in self.registry:
                 yield ("start", m)
-                prompt = self.stage_prompt(pkg, m, self._carry(result, carry_chars))
+                prompt = self.stage_prompt(pkg, m, carry())
                 output, status, note, ms = self._examine(examiner, prompt)
                 rec = self._append(result, m, status, prompt, output, ms, note)
                 self._guard(pkg, digest_at_entry)
@@ -296,7 +298,7 @@ class SeedFlowFilter:
         else:
             for phase in self.layers:
                 yield ("start", phase)
-                prompt = self.phase_prompt(pkg, phase, self._carry(result, carry_chars))
+                prompt = self.phase_prompt(pkg, phase, carry())
                 output, status, note, ms = self._examine(examiner, prompt)
                 parts = _split_by_id(output) if status == "examined" else {}
                 for m in phase.methodologies:
