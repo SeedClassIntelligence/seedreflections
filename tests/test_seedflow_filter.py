@@ -260,5 +260,78 @@ class ChatRouteTests(unittest.TestCase):
             remove_temp(temp)
 
 
+    def test_examined_mode_runs_three_layers_before_the_answer(self):
+        import re as _re
+        import archive_store
+        import companion_jobs
+        import companion_pairing
+        from fastapi.testclient import TestClient
+        from scia_api.app import create_app
+        from scia_api.model_gateway_v2 import GatewayEvent, ModelGatewayV2
+        from scia_runtime.seedflow.integration import EXAMINER_SYSTEM
+        from support import remove_temp
+
+        calls: list[list[dict]] = []
+        skip_layer = {"n": 0}
+
+        def transport(route, messages, tools):
+            calls.append([dict(m) for m in messages])
+            if messages[0]["content"] == EXAMINER_SYSTEM:
+                prompt = messages[1]["content"]
+                layer = int(_re.search(r"Layer (\d):", prompt).group(1))
+                ids = _re.findall(r"^(SF-\d\d) — ", prompt, _re.M)
+                if layer != skip_layer["n"]:
+                    yield GatewayEvent(kind="delta", text="\n".join(f"### {i}\nCONFIRMED\n- finding {i}" for i in ids))
+                yield GatewayEvent(kind="done", prompt_tokens=100, completion_tokens=50)
+                return
+            yield GatewayEvent(kind="delta", text="answer")
+            yield GatewayEvent(kind="done", prompt_tokens=10, completion_tokens=2)
+
+        temp = tempfile.TemporaryDirectory()
+        root = Path(temp.name)
+        patches = [patch.object(archive_store, "DB_PATH", root / "a.db"), patch.object(companion_jobs, "DB_PATH", root / "j.db"),
+                   patch.object(companion_pairing, "DB_PATH", root / "p.db")]
+        for p in patches:
+            p.start()
+        try:
+            gw = ModelGatewayV2(monthly_budget_usd=10.0, kill_switch_fn=lambda: False, transport_fn=transport)
+            h = {"Host": "127.0.0.1:8476", "Origin": "http://127.0.0.1:8476"}
+            with TestClient(create_app(mode="local", data_dir=root / "data", gateway=gw)) as client:
+                body = {"prompt": INQUIRY, "provider": "ollama", "model": "qwen2.5:7b", "seedflow": "examined"}
+                resp = client.post("/api/v2/work/stream", headers=h, json=body)
+                self.assertEqual(resp.status_code, 200, resp.text)
+                events = [json.loads(line[6:]) for line in resp.text.splitlines() if line.startswith("data: ")]
+                exam = [c for c in calls if c[0]["content"] == EXAMINER_SYSTEM]
+                self.assertEqual(len(exam), 3)  # one call per layer, in order
+                self.assertIn("Layer 1: Understand", exam[0][1]["content"])
+                self.assertIn("finding SF-13", exam[1][1]["content"])  # Layer 1 substance carried into Layer 2
+                answer = calls[-1]
+                self.assertIn('<seedflow_filter mode="examined">', answer[0]["content"])
+                self.assertIn("finding SF-43", answer[0]["content"])
+                self.assertEqual(answer[-1]["content"], INQUIRY)
+                done = events[-1]["seedflow"]
+                self.assertTrue(done["complete"] and done["verified"])
+                self.assertEqual(done["limitations"], [])
+                self.assertEqual(done["examination_usage"]["prompt_tokens"], 300)
+                self.assertGreaterEqual(events[-1]["usage"]["prompt_tokens"], 310)
+                steps = [e for e in events if str(e.get("id", "")).startswith("seedflow-layer-") and e.get("status") == "done"]
+                self.assertEqual(len(steps), 3)
+
+                # A layer that yields nothing is preserved as limitations, and the answer still runs.
+                skip_layer["n"] = 2
+                calls.clear()
+                resp = client.post("/api/v2/work/stream", headers=h, json=body)
+                events = [json.loads(line[6:]) for line in resp.text.splitlines() if line.startswith("data: ")]
+                done = events[-1]["seedflow"]
+                self.assertEqual(done["limitations"], [f"SF-{n}" for n in range(14, 31)])
+                self.assertFalse(done["complete"])
+                self.assertTrue(done["verified"])
+                self.assertIn("Limitations preserved: SF-14", calls[-1][0]["content"])
+        finally:
+            for p in reversed(patches):
+                p.stop()
+            remove_temp(temp)
+
+
 if __name__ == "__main__":
     unittest.main()

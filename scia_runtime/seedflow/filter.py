@@ -35,7 +35,7 @@ import hashlib
 import re
 import time
 from dataclasses import asdict, dataclass, field
-from typing import Any, Callable, Iterable, Mapping
+from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from scia_runtime.seedflow.registry import Methodology, Phase, Registry, load_registry
 
@@ -164,8 +164,11 @@ class FilteredInquiry:
             prev = r.digest
         return True
 
-    def substance(self) -> str:
-        """What the filter established, grouped by layer."""
+    def substance(self, max_chars: int | None = None) -> str:
+        """What the filter established, grouped by layer. Over max_chars, the newest findings stay
+        whole and older ones are shortened, as when substance is carried between stages."""
+        if max_chars is not None and sum(len(r.output) + 40 for r in self.records) > max_chars:
+            return SeedFlowFilter._carry(self, max_chars)
         out, phase = [], None
         for r in self.records:
             if r.phase != phase:
@@ -262,6 +265,20 @@ class SeedFlowFilter:
 
     def run(self, package: CognitiveHandoffPackage | str, examiner: Examiner, *, granularity: str = "stage",
             carry_chars: int = 24000, on_stage: Callable[[StageRecord], None] | None = None) -> FilteredInquiry:
+        result: FilteredInquiry | None = None
+        for kind, item in self.steps(package, examiner, granularity=granularity, carry_chars=carry_chars):
+            if kind == "record" and on_stage:
+                on_stage(item)
+            elif kind == "result":
+                result = item
+        assert result is not None
+        return result
+
+    def steps(self, package: CognitiveHandoffPackage | str, examiner: Examiner, *, granularity: str = "stage",
+              carry_chars: int = 24000) -> Iterator[tuple[str, Any]]:
+        """run() as a stream, for callers that report progress while examining. Yields
+        ("start", Methodology | Phase) before each examination, ("record", StageRecord) after it,
+        and finally ("result", FilteredInquiry)."""
         if granularity not in GRANULARITIES:
             raise ValueError(f"granularity must be one of {GRANULARITIES}")
         pkg = package if isinstance(package, CognitiveHandoffPackage) else CognitiveHandoffPackage.build(package)
@@ -270,14 +287,15 @@ class SeedFlowFilter:
 
         if granularity == "stage":
             for m in self.registry:
+                yield ("start", m)
                 prompt = self.stage_prompt(pkg, m, self._carry(result, carry_chars))
                 output, status, note, ms = self._examine(examiner, prompt)
                 rec = self._append(result, m, status, prompt, output, ms, note)
                 self._guard(pkg, digest_at_entry)
-                if on_stage:
-                    on_stage(rec)
+                yield ("record", rec)
         else:
             for phase in self.layers:
+                yield ("start", phase)
                 prompt = self.phase_prompt(pkg, phase, self._carry(result, carry_chars))
                 output, status, note, ms = self._examine(examiner, prompt)
                 parts = _split_by_id(output) if status == "examined" else {}
@@ -285,10 +303,9 @@ class SeedFlowFilter:
                     text = parts.get(m.id, "").strip()
                     st, nt = (status, note) if status == "limitation" else (("examined", "") if text else ("limitation", "examiner returned no section for this methodology"))
                     rec = self._append(result, m, st, prompt, text or nt, ms if m is phase.methodologies[0] else 0, nt)
-                    if on_stage:
-                        on_stage(rec)
+                    yield ("record", rec)
                 self._guard(pkg, digest_at_entry)
-        return result
+        yield ("result", result)
 
     # ---- internals ----------------------------------------------------------------
     @staticmethod

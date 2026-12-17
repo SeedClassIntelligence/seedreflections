@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 import archive_store
 import document_ingest
 from model_invoke import ModelCallError
-from scia_runtime.seedflow.integration import seedflow_compile
+from scia_runtime.seedflow.integration import EXAMINER_SYSTEM, examined_system_block, seedflow_compile, seedflow_examine_steps
 from scia_api import archive_bridge
 from scia_api.abuse_gate import evaluate_hosted_prompt
 from scia_api.audio_transcribe import MAX_AUDIO_BYTES, detect_audio_mime, transcribe_audio_bytes
@@ -425,7 +425,7 @@ class WorkStreamBody(BaseModel):
     search_scope: str = Field(default="auto", pattern="^(auto|attached_only|whole_archive)$")
     history: list[dict[str, str]] = Field(default_factory=list)
     # SeedFlow pre-model filter: on by default. "off" sends the turn unfiltered.
-    seedflow: str = Field(default="lean", pattern="^(off|lean|standard)$")
+    seedflow: str = Field(default="lean", pattern="^(off|lean|standard|examined)$")
 
 
 class CreateSkillBody(BaseModel):
@@ -1959,7 +1959,10 @@ def _prepare_work_turn(
     # SeedFlow: the inquiry passes the three-layer filter before it reaches the model. The user's own
     # words are the locked intent; attachments stay untrusted context and are not part of it.
     seedflow_out: dict[str, Any] | None = None
-    if body.seedflow != "off":
+    if body.seedflow == "examined":
+        # Examined before the answer, inside the turn's event stream (so progress, spend and errors are reported).
+        seedflow_out = {"depth": "examined", "layers": 3, "methodologies": 43}
+    elif body.seedflow != "off":
         filtered = seedflow_compile(body.prompt, body.seedflow)
         messages[0]["content"] += "\n\n<seedflow_filter>\n" + filtered.protocol + "\n</seedflow_filter>"
         seedflow_out = {
@@ -2189,9 +2192,61 @@ def _prepare_work_turn(
             yield ("step", {"id": "vision", "label": f"Attached {len(turn_images)} image(s) for visual analysis", "status": "done"})
         if attachment_blocks:
             yield ("step", {"id": "attach", "label": f"Loaded {len(attachment_blocks)} attached source(s)", "status": "done"})
-        if seedflow_out:
+        if seedflow_out and seedflow_out["depth"] != "examined":
             yield ("step", {"id": "seedflow", "label": f"SeedFlow filter: Understand, Reason, Prepare · 43 methodologies ({seedflow_out['depth']})", "status": "done"})
         try:
+            if seedflow_out and seedflow_out["depth"] == "examined":
+                sf_cap = (DEFAULT_DEEP_WORK_MAX_COST_USD if max_steps > MAX_AGENT_STEPS else DEFAULT_MAX_TURN_COST_USD) * 0.5
+                sf_usage = {"prompt": 0, "completion": 0, "cost": 0.0}
+
+                def _sf_examiner(prompt: str) -> str:
+                    # Spend beyond half the turn budget is refused here; the filter keeps that layer
+                    # as a preserved limitation rather than skipping it, and the answer still runs.
+                    if sf_usage["cost"] >= sf_cap:
+                        raise RuntimeError(f"SeedFlow examination budget reached (${sf_cap:.2f})")
+                    parts: list[str] = []
+                    sf_msgs = [{"role": "system", "content": EXAMINER_SYSTEM}, {"role": "user", "content": prompt}]
+                    for evt in runtime.gateway.stream_chat(route, sf_msgs, [], caller="seedflow_examine"):
+                        if evt.kind == "delta":
+                            parts.append(evt.text)
+                        elif evt.kind == "done":
+                            sf_usage["prompt"] += evt.prompt_tokens
+                            sf_usage["completion"] += evt.completion_tokens
+                            sf_usage["cost"] = round(sf_usage["cost"] + evt.cost_usd, 6)
+                    return "".join(parts)
+
+                sf_result = None
+                sf_layer_lim = 0
+                for sf_kind, sf_item in seedflow_examine_steps(body.prompt, _sf_examiner):
+                    if cancel_check and cancel_check():
+                        break
+                    if sf_kind == "start":
+                        sf_layer_lim = 0
+                        sf_ids = f"{sf_item.methodologies[0].id}–{sf_item.methodologies[-1].id}"
+                        yield ("step", {"id": f"seedflow-layer-{sf_item.number}", "label": f"SeedFlow Layer {sf_item.number} · {sf_item.name}: examining {sf_ids}", "status": "in_progress"})
+                    elif sf_kind == "record":
+                        sf_layer_lim += sf_item.status == "limitation"
+                        if sf_item.id in ("SF-13", "SF-30", "SF-43"):
+                            sf_num = sf_item.phase
+                            sf_tail = f" · {sf_layer_lim} limitation(s) preserved" if sf_layer_lim else ""
+                            yield ("step", {"id": f"seedflow-layer-{sf_num}", "label": f"SeedFlow Layer {sf_num} examined{sf_tail}", "status": "done"})
+                    elif sf_kind == "result":
+                        sf_result = sf_item
+                total_prompt += sf_usage["prompt"]
+                total_completion += sf_usage["completion"]
+                total_cost = round(total_cost + sf_usage["cost"], 6)
+                if sf_result is not None:
+                    messages[0]["content"] += "\n\n" + examined_system_block(sf_result)
+                    seedflow_out.update({
+                        "complete": sf_result.complete,
+                        "verified": sf_result.verify(),
+                        "intent_digest": sf_result.package.intent_digest,
+                        "trace_head": sf_result.head,
+                        "limitations": [r.id for r in sf_result.limitations],
+                        "examination_usage": {"prompt_tokens": sf_usage["prompt"], "completion_tokens": sf_usage["completion"], "cost_usd": sf_usage["cost"]},
+                    })
+                else:
+                    seedflow_out.update({"complete": False, "verified": False, "cancelled": True})
             seen_tool_calls: dict[str, int] = {}
             cancelled = False
             is_deep_turn = max_steps > MAX_AGENT_STEPS

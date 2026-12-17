@@ -41,7 +41,9 @@ python -m scia_runtime.seedflow run "inquiry" --cmd "ollama run llama3" --granul
 
 ## In front of workspace chat
 
-Every `/api/v2/work/stream` turn, and every Deep Work job built from one, goes through SeedFlow by default. The user's own prompt is the locked intent. Attachments stay untrusted context outside the intent. The three-layer protocol is appended to the system message before the model is called, and no extra model call is made. The turn shows a `seedflow` step, and the final `done` event carries `seedflow: {depth, layers, methodologies, complete, verified, intent_digest, trace_head}`. You choose the filter per turn with `"seedflow": "lean"` (the default), `"standard"`, or `"off"`.
+Every `/api/v2/work/stream` turn, and every Deep Work job built from one, goes through SeedFlow by default. The user's own prompt is the locked intent. Attachments stay untrusted context outside the intent. The three-layer protocol is appended to the system message before the model is called, and no extra model call is made. The turn shows a `seedflow` step, and the final `done` event carries `seedflow: {depth, layers, methodologies, complete, verified, intent_digest, trace_head}`. You choose the filter per turn with `"seedflow": "lean"` (the default), `"standard"`, `"examined"` or `"off"`.
+
+`"examined"` makes three extra model calls on the same model as the turn, one per layer, before the answer. Each layer's findings are recorded in the hash-chained trace and carried into the next layer. The recorded substance then goes into the answering call's system message, so the user message stays unchanged. Each layer streams as a `seedflow-layer-N` step. Examination spend counts toward the turn's usage and is capped at half the per-turn cost guardrail. Past that cap, or when a layer returns nothing, its methodologies are kept as limitations, which the answering model is told about. The `done` event adds `limitations` and `examination_usage`.
 
 Visual: `seedflow-filter.html` is an interactive three-layer map built from the registry.
 
