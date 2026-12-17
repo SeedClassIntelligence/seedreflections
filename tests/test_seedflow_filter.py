@@ -202,5 +202,63 @@ class ApiTests(unittest.TestCase):
             remove_temp(temp)
 
 
+class ChatRouteTests(unittest.TestCase):
+    """SeedFlow sits in front of /api/v2/work/stream by default and can be turned off per turn."""
+
+    def test_chat_turn_is_filtered_by_default_and_can_opt_out(self):
+        import archive_store
+        import companion_jobs
+        import companion_pairing
+        from fastapi.testclient import TestClient
+        from scia_api.app import create_app
+        from scia_api.model_gateway_v2 import GatewayEvent, ModelGatewayV2
+        from support import remove_temp
+
+        seen: list[list[dict]] = []
+
+        def transport(route, messages, tools):
+            seen.append([dict(m) for m in messages])
+            yield GatewayEvent(kind="delta", text="ok")
+            yield GatewayEvent(kind="done", prompt_tokens=10, completion_tokens=2)
+
+        temp = tempfile.TemporaryDirectory()
+        root = Path(temp.name)
+        patches = [patch.object(archive_store, "DB_PATH", root / "a.db"), patch.object(companion_jobs, "DB_PATH", root / "j.db"),
+                   patch.object(companion_pairing, "DB_PATH", root / "p.db")]
+        for p in patches:
+            p.start()
+        try:
+            gw = ModelGatewayV2(monthly_budget_usd=10.0, kill_switch_fn=lambda: False, transport_fn=transport)
+            h = {"Host": "127.0.0.1:8476", "Origin": "http://127.0.0.1:8476"}
+            with TestClient(create_app(mode="local", data_dir=root / "data", gateway=gw)) as client:
+                base = {"prompt": INQUIRY, "provider": "ollama", "model": "qwen2.5:7b"}
+                resp = client.post("/api/v2/work/stream", headers=h, json=base)
+                self.assertEqual(resp.status_code, 200, resp.text)
+                events = [json.loads(line[6:]) for line in resp.text.splitlines() if line.startswith("data: ")]
+                system = seen[-1][0]["content"]
+                self.assertIn("<seedflow_filter>", system)
+                for n in (1, 2, 3):
+                    self.assertIn(f"LAYER {n} —", system)
+                self.assertIn("SF-43 —", system)
+                self.assertEqual(seen[-1][-1]["content"], INQUIRY)  # the inquiry itself is untouched
+                done = events[-1]
+                self.assertEqual(done["seedflow"]["methodologies"], 43)
+                self.assertTrue(done["seedflow"]["verified"] and done["seedflow"]["complete"])
+                self.assertEqual(done["seedflow"]["intent_digest"], CognitiveHandoffPackage.build(INQUIRY).intent_digest)
+                self.assertTrue(any(e.get("id") == "seedflow" for e in events))
+
+                resp = client.post("/api/v2/work/stream", headers=h, json={**base, "seedflow": "off"})
+                self.assertEqual(resp.status_code, 200, resp.text)
+                self.assertNotIn("<seedflow_filter>", seen[-1][0]["content"])
+                events = [json.loads(line[6:]) for line in resp.text.splitlines() if line.startswith("data: ")]
+                self.assertIsNone(events[-1]["seedflow"])
+
+                self.assertEqual(client.post("/api/v2/work/stream", headers=h, json={**base, "seedflow": "full"}).status_code, 422)
+        finally:
+            for p in reversed(patches):
+                p.stop()
+            remove_temp(temp)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -302,6 +302,8 @@ export async function streamWorkTurn(
     model: string;
     billed: "platform" | "own_key";
     tool_mode: "read_only" | "draft_and_propose";
+    /** SeedFlow pre-model filter; the server applies "lean" when omitted. */
+    seedflow?: "off" | "lean" | "standard";
   },
   cb: StreamCallbacks
 ): Promise<void> {

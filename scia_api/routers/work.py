@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 import archive_store
 import document_ingest
 from model_invoke import ModelCallError
+from scia_runtime.seedflow.integration import seedflow_compile
 from scia_api import archive_bridge
 from scia_api.abuse_gate import evaluate_hosted_prompt
 from scia_api.audio_transcribe import MAX_AUDIO_BYTES, detect_audio_mime, transcribe_audio_bytes
@@ -423,6 +424,8 @@ class WorkStreamBody(BaseModel):
     skill_ids: list[str] = Field(default_factory=list, max_length=6)
     search_scope: str = Field(default="auto", pattern="^(auto|attached_only|whole_archive)$")
     history: list[dict[str, str]] = Field(default_factory=list)
+    # SeedFlow pre-model filter: on by default. "off" sends the turn unfiltered.
+    seedflow: str = Field(default="lean", pattern="^(off|lean|standard)$")
 
 
 class CreateSkillBody(BaseModel):
@@ -1953,6 +1956,22 @@ def _prepare_work_turn(
         user_msg["images"] = turn_images
     messages.append(user_msg)
 
+    # SeedFlow: the inquiry passes the three-layer filter before it reaches the model. The user's own
+    # words are the locked intent; attachments stay untrusted context and are not part of it.
+    seedflow_out: dict[str, Any] | None = None
+    if body.seedflow != "off":
+        filtered = seedflow_compile(body.prompt, body.seedflow)
+        messages[0]["content"] += "\n\n<seedflow_filter>\n" + filtered.protocol + "\n</seedflow_filter>"
+        seedflow_out = {
+            "depth": filtered.depth,
+            "layers": 3,
+            "methodologies": len(filtered.records),
+            "complete": filtered.complete,
+            "verified": filtered.verify(),
+            "intent_digest": filtered.package.intent_digest,
+            "trace_head": filtered.head,
+        }
+
     # Resolve multi-model Auto routing, per-user throttling, soft step-down, and vision safety.
     route_decision: AutoRouteDecision | None = None
     throttle_error: ModelCallError | None = None
@@ -2170,6 +2189,8 @@ def _prepare_work_turn(
             yield ("step", {"id": "vision", "label": f"Attached {len(turn_images)} image(s) for visual analysis", "status": "done"})
         if attachment_blocks:
             yield ("step", {"id": "attach", "label": f"Loaded {len(attachment_blocks)} attached source(s)", "status": "done"})
+        if seedflow_out:
+            yield ("step", {"id": "seedflow", "label": f"SeedFlow filter: Understand, Reason, Prepare · 43 methodologies ({seedflow_out['depth']})", "status": "done"})
         try:
             seen_tool_calls: dict[str, int] = {}
             cancelled = False
@@ -2509,6 +2530,7 @@ def _prepare_work_turn(
                     "routing": routing_out,
                     "srt1": srt1_summary,
                     "srt1_push": srt1_push_notice,
+                    "seedflow": seedflow_out,
                 },
             )
         except ModelCallError as exc:
