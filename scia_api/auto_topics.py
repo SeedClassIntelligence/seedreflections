@@ -151,7 +151,8 @@ class ImportOrganizer:
             if self.stop.is_set():
                 break
             try:
-                self._evidence(ws,revision)
+                from scia_api import evidence
+                self._evidence(ws,evidence.source_revision(self.runtime,ws,revision))
             except InterruptedError:
                 self.evidence_status[ws] = dict(state='waiting')
             except Exception:

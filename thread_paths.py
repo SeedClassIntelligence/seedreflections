@@ -6,6 +6,22 @@ def initialize(db):
     db.execute("""CREATE TABLE IF NOT EXISTS thread_paths(
         workspace_id TEXT NOT NULL, conversation_id TEXT NOT NULL,
         graph TEXT NOT NULL, PRIMARY KEY(workspace_id,conversation_id))""")
+    watch_evidence(db, 'thread_paths')
+
+
+def watch_evidence(db, table):
+    """Record changes that arrive after import, without copying source content."""
+    if table not in ('thread_paths', 'work_package_attachments'):
+        raise ValueError('Unknown evidence source')
+    db.execute("""CREATE TABLE IF NOT EXISTS evidence_versions(
+        workspace_id TEXT NOT NULL, conversation_id TEXT NOT NULL, version INTEGER NOT NULL,
+        PRIMARY KEY(workspace_id,conversation_id)) WITHOUT ROWID""")
+    for event, ref in [('INSERT','NEW'),('UPDATE','NEW'),('DELETE','OLD')]:
+        db.execute(f"""CREATE TRIGGER IF NOT EXISTS notify_{table}_{event}
+            AFTER {event} ON {table} BEGIN
+            INSERT INTO evidence_versions VALUES({ref}.workspace_id,{ref}.conversation_id,1)
+            ON CONFLICT(workspace_id,conversation_id) DO UPDATE SET version=version+1;
+            END""")
 
 
 def tree_source(raw):

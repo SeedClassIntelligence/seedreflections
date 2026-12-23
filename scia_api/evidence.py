@@ -259,6 +259,21 @@ def similar(db, runtime, ws, query, encoder, allowed=None, app='', role='', limi
     return out
 
 
+def source_revision(runtime, ws, imported):
+    """Include branch repairs and recovered files that create no new import."""
+    if not imported:
+        return ''
+    changes = []
+    for store,(factory,_,_) in enumerate(knowledge.sources(runtime,ws)):
+        with factory() as source:
+            if 'evidence_versions' in knowledge.tables(source):
+                n = source.execute('SELECT sum(version) FROM evidence_versions WHERE workspace_id=?',
+                                   (ws,)).fetchone()[0]
+                if n:
+                    changes.append((store,n))
+    return imported if not changes else sha256(json.dumps([imported,changes]).encode()).hexdigest()
+
+
 def inventory(runtime, ws):
     """Fingerprint committed thread and attachment metadata without reading bodies."""
     result = {}
@@ -268,6 +283,10 @@ def inventory(runtime, ws):
             if prefix+'conversations' not in tables:
                 continue
             assets = {}
+            versions = {}
+            if 'evidence_versions' in tables:
+                versions = dict(source.execute('SELECT conversation_id,version FROM evidence_versions '
+                                               'WHERE workspace_id=?',(ws,)))
             if 'work_package_attachments' in tables:
                 for cid,n,updated,last in source.execute("""SELECT conversation_id,count(*),max(updated_at),
                         max(rowid) FROM work_package_attachments WHERE workspace_id=? GROUP BY conversation_id""",(ws,)):
@@ -276,7 +295,7 @@ def inventory(runtime, ws):
             for row in source.execute(f"""SELECT id,title,platform,import_id,updated_at,message_count
                 FROM {prefix}conversations"""+where,(ws,) if scoped else ()):
                 cid,title,app = row[:3]
-                stamp = sha256(json.dumps([list(row),assets.get(cid)]).encode()).hexdigest()
+                stamp = sha256(json.dumps([list(row),assets.get(cid),versions.get(cid)]).encode()).hexdigest()
                 result[store,cid] = (title,app,stamp)
     return result
 
@@ -362,7 +381,7 @@ def finish_vectors(runtime, ws, revision, encoder, progress):
 def available(db, runtime, ws):
     from scia_api.topic_catalog import current_revision
     revision = dict(db.execute('SELECT * FROM meta')).get('revision')
-    return bool(revision and revision==current_revision(runtime,ws))
+    return bool(revision and revision==source_revision(runtime,ws,current_revision(runtime,ws)))
 
 
 def recurring(runtime, ws, ids):

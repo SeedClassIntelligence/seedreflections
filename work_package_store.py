@@ -147,6 +147,8 @@ def initialize() -> None:
               ON work_package_attachments(workspace_id, status);
             """
         )
+        from thread_paths import watch_evidence
+        watch_evidence(db, 'work_package_attachments')
 
 
 def _safe_ws_segment(workspace_id: str) -> str:

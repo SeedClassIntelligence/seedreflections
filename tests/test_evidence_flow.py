@@ -94,3 +94,24 @@ def test_lexical_before_semantic_and_resume(runtime):
     assert seen==[1]
     assert ev.explorer(rt,'work',None,RequestView())['semantic']
 
+
+def test_late_file_invalidation(runtime):
+    from thread_paths import watch_evidence
+    rt = runtime
+    cid = ingest(rt,'Research paper')
+    with rt.repo.db.connect() as db:
+        db.execute("""CREATE TABLE work_package_attachments(
+            id,workspace_id,conversation_id,message_ordinal,created_at,extracted_text,status,updated_at)""")
+        watch_evidence(db,'work_package_attachments')
+        db.execute("INSERT INTO work_package_attachments VALUES('file','work',?,0,'','','reference_only_missing','')",(cid,))
+    worker = rt.import_organizer
+    worker.reconcile()
+    assert ev.packet(rt,'work','original intent',None)['total_matches']==0
+    with rt.repo.db.connect() as db:
+        db.execute("UPDATE work_package_attachments SET extracted_text='Original intent',status='recovered_inline'")
+    assert ev.packet(rt,'work','original intent',None) is None
+    worker.reconcile()
+    result = ev.packet(rt,'work','original intent',None)
+    assert result['results'][0]['kind']=='attachment'
+    assert result['results'][0]['mid']=='file'
+
