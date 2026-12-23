@@ -216,15 +216,48 @@ def rank_directory(db,shared):
                          WHERE owner=?""",(shared,)).fetchone()
 
 
+_GENERIC = frozenset("""
+all not you new one two three four five six seven eight nine ten create complete document review
+current design live original run open verification platform report map record reference quality
+page task completed updated product flow production package management operational master url website
+gap pattern post now get key wiring urls brief account signed summary displayname mix step primary
+port delete table set settimeout overview utf-8 control copy every left doctype svg userid setup
+center view build update use yes first pro its let can see who out any how why our just end has
+add full was got will new more make here line only need our say day way final find right real all
+button div span click value true null false input src href public static read file files tool tools
+session sessions script style size version local default main return html json class body result
+viewbox currentcolor tabularnums strokewidth fontsize textanchor fillopacity strokeopacity classname fontweight tabindex onclick xmlns fillrule clippath tabid available tabs browser open automatically supplied ambient explicitly selected
+state comprehensive actually process systems exact project single instructions implementation
+""".split())
+
+
+def discovery_term(name):
+    # Applied at read time so existing directories benefit without rebuilding.
+    return _usable(name) and name not in _GENERIC and name not in {
+        "available tabs", "browser open", "automatically supplied", "supplied ambient",
+        "explicitly selected", "planned action", "approval request", "state matters",
+        "transcript delta", "agent history", "approval assessment", "history added",
+        "review conversation", "action below", "exact planned", "local state",
+        "call arguments", "retry reason", "untrusted evidence", "exec result",
+        "script completed", "open policy", "exec call",
+    }
+
+
 def subjects(db,shared,allowed=None,search='',start=0,limit=24,scope='all'):
     # Recount within project boundaries. Global ranks and counts stay private.
     query=search.strip().lower()
     conditions={'all':'1','recurring':'threads>1','across':'apps>1'}
     include=conditions[scope]
+    if not query:
+        db.create_function("discovery_term", 1, discovery_term, deterministic=True)
+        include += " AND discovery_term(name)"
+    # Smooth tiny samples and cap platform weight so ubiquitous boilerplate
+    # cannot win just by appearing once on every platform.
+    order = ("messages*1.0*min(apps,4)/(threads+25) DESC, " if not query else "")
     if allowed is None and 'subject_directory' in knowledge.tables(db) and db.execute(
             "SELECT 1 FROM subject_directory WHERE owner=? LIMIT 1",(shared,)).fetchone():
         rows=db.execute("""SELECT name,threads,apps,messages FROM subject_directory
-            WHERE owner=? AND """+include+""" AND instr(name,?)>0 ORDER BY rank LIMIT ? OFFSET ?""",
+            WHERE owner=? AND """+include+""" AND instr(name,?)>0 ORDER BY """+order+"""rank LIMIT ? OFFSET ?""",
             (shared,query,limit,start))
     else:
         # Also supports reading unranked indexes built by the previous version.
@@ -233,7 +266,7 @@ def subjects(db,shared,allowed=None,search='',start=0,limit=24,scope='all'):
             sum(length(s.refs)) / ? AS messages FROM subject_threads t JOIN subject_terms s ON t.tid=s.tid
             WHERE t.owner=? AND instr(s.name,?)>0"""+clause+"""
             GROUP BY s.name HAVING """+include+"""
-            ORDER BY apps DESC, threads DESC, messages DESC, s.name LIMIT ? OFFSET ?""",
+            ORDER BY """+order+"""apps DESC, threads DESC, messages DESC, s.name LIMIT ? OFFSET ?""",
             (REF.size,shared,query,*args,limit,start))
     return [dict(name=name,threads=n,apps=apps,messages=size) for name,n,apps,size in rows]
 
