@@ -76,7 +76,7 @@ def project(db, workspace, cid, branch=None, around=None, hosted=False):
     if graph["bad"]:
         info["warning"] = "The export has broken parent links. Showing all recorded messages."
         return info, None
-    if branch is None and current and around:
+    if branch is None and around:
         hit = (db.execute("SELECT ordinal FROM tenant_messages WHERE workspace_id=? AND conversation_id=? AND id=?",
                           (workspace, cid, around)) if hosted else
                db.execute("SELECT ordinal FROM messages WHERE conversation_id=? AND id=?", (cid, around))).fetchone()
@@ -89,6 +89,8 @@ def project(db, workspace, cid, branch=None, around=None, hosted=False):
                 node = graph["parents"][node]
             if target and not node:
                 branch = target
+                if not current:
+                    info["warning"] = "Showing the path to this message. The export did not select an active branch."
     if branch is not None and branch not in graph["parents"]:
         raise ValueError("Unknown branch")
     node = branch or current

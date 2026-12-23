@@ -454,9 +454,9 @@ def chunk_turns(turns: list[dict[str, str]], max_chars: int = 24000) -> list[lis
             curr = []
             curr_len = 0
         if t_len > max_chars:
-            clipped = dict(t)
-            clipped["text"] = t["text"][: max_chars - 100] + "\n...[turn clipped for model context window]"
-            chunks.append([clipped])
+            width = max(1, max_chars - 40)
+            for start in range(0, len(t["text"]), width):
+                chunks.append([dict(t, text=t["text"][start:start + width], offset=start)])
         else:
             curr.append(t)
             curr_len += t_len
