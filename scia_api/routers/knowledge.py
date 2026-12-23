@@ -340,7 +340,12 @@ def explore(body: RequestView, session=Depends(require_authenticated), runtime=D
         except ValueError as error:
             raise HTTPException(422,str(error)) from error
     try:
-        return evidence.explorer(runtime,session.workspace_id,allowed,body)
+        data = evidence.explorer(runtime,session.workspace_id,allowed,body)
+        worker = getattr(runtime,'import_organizer',None)
+        if not data['ready'] and worker:
+            state = worker.evidence_status.get(session.workspace_id,{})
+            data['progress'] = state if allowed is None else {'state':state.get('state')}
+        return data
     except (OSError,sqlite3.Error,ImportError,ValueError) as error:
         logging.exception('Evidence explorer unavailable')
         raise HTTPException(503,'Index unavailable. Your original conversations remain in Library.') from error

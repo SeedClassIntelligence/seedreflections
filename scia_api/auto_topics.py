@@ -104,6 +104,7 @@ class ImportOrganizer:
         self.lock = Lock()
         self.statuses = {}
         self.progress = {}
+        self.evidence_status = {}
         self.thread = Thread(target=self._run, name='library-imports', daemon=True)
 
     def start(self):
@@ -147,6 +148,39 @@ class ImportOrganizer:
             except Exception:
                 self._set(ws, 'retrying')
                 LOG.exception('Automatic topics delayed. Will retry without changing the archive.')
+            if self.stop.is_set():
+                break
+            try:
+                self._evidence(ws,revision)
+            except InterruptedError:
+                self.evidence_status[ws] = dict(state='waiting')
+            except Exception:
+                self.evidence_status[ws] = dict(state='retrying')
+                LOG.exception('Evidence index delayed. Source records are unaffected.')
+
+    def _evidence(self, ws, revision):
+        from scia_api import evidence
+        from scia_api.semantic_model import Encoder, REVISION, directory, FILES
+        model_ready = all((directory()/file).is_file() for file in FILES)
+        if evidence.location(self.runtime,ws).is_file():
+            with evidence.connect(self.runtime,ws) as db:
+                if 'meta' in knowledge.tables(db):
+                    meta = dict(db.execute('SELECT * FROM meta'))
+                    if meta.get('revision') == revision and (not model_ready or meta.get('model')==REVISION):
+                        self.evidence_status[ws] = dict(state='ready')
+                        return
+        encoder = None
+        if model_ready:
+            try:
+                encoder = Encoder()
+            except (OSError,ValueError,ImportError):
+                LOG.warning('Local model unavailable. Retaining lexical search.',exc_info=True)
+        def progress(done,total):
+            if self.stop.is_set():
+                raise InterruptedError('Stopping evidence worker')
+            self.evidence_status[ws] = dict(state='indexing',done=done,total=total)
+        evidence.build(self.runtime,ws,revision,encoder,progress)
+        self.evidence_status[ws] = dict(state='ready')
 
     def _run(self):
         while not self.stop.is_set():

@@ -90,7 +90,10 @@
       if (current !== seq || project.value !== body.project) return;
       if (!response.ok) throw Error(data.detail || 'Could not open the index.');
       if (!data.ready) {
-        status.textContent = 'No current index yet. New imports are organized in the background.';
+        const progress = data.progress || {};
+        status.textContent = progress.state === 'retrying' ? 'Indexing delayed. Retrying automatically.' :
+          progress.total ? 'Organizing changes · ' + progress.done + ' of ' + progress.total :
+          'No current index yet. New imports are organized in the background.';
         timer = setTimeout(() => { if (panel.offsetWidth) load(); }, 10000);
         return;
       }

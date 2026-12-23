@@ -36,3 +36,29 @@ def test_assistant_packet(runtime):
     assert ev.packet(rt,'work','"seed class"',None) is None
     assert ev.packet(rt,'other','seed class',None) is None
 
+
+def test_reconcile_after_interruption(runtime,monkeypatch):
+    rt = runtime
+    ingest(rt,'SeedFlow and software')
+    ingest(rt,'SeedBridge and software',app='codex')
+    worker = rt.import_organizer
+    original = ev.read_thread
+    reads = []
+    def flaky(*args):
+        reads.append(args[-1])
+        if len(reads)==2:
+            raise InterruptedError()
+        return original(*args)
+    monkeypatch.setattr(ev,'read_thread',flaky)
+    worker.reconcile()
+    assert worker.evidence_status['work']['state']=='waiting'
+    assert not ev.explorer(rt,'work',None,RequestView())['ready']
+    worker.reconcile()
+    worker.reconcile()
+    assert len(reads)==3
+    assert ev.explorer(rt,'work',None,RequestView())['modules']['scia']==2
+    ingest(rt,'research paper',app='chatgpt')
+    worker.reconcile()
+    assert len(reads)==4
+    assert ev.explorer(rt,'work',None,RequestView())['modules']['research']==1
+
