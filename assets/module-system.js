@@ -105,10 +105,16 @@
     var sets = (overview && overview.module_sets) || [];
     var st = (overview && overview.status_counts) || {};
     var summaryEl = document.getElementById('sms-stats-strip');
+    grid.hidden = !overview.total_sessions;
+    if (summaryEl && !overview.total_sessions) {
+      summaryEl.textContent = 'No AI cards yet. Local module suggestions are already available in Explore connections when indexing finishes.';
+      grid.replaceChildren();
+      return;
+    }
     if (summaryEl) {
       summaryEl.innerHTML =
-        '<span><strong>' + Number(overview.total_sessions || 0).toLocaleString() + '</strong> archived cards</span>' +
-        '<span>· <strong>' + Number((st.classified || 0) + (st.manual || 0)).toLocaleString() + '</strong> organized</span>' +
+        '<span><strong>' + Number(overview.total_sessions || 0).toLocaleString() + '</strong> AI cards</span>' +
+        '<span>· <strong>' + Number((st.classified || 0) + (st.manual || 0)).toLocaleString() + '</strong> classified cards</span>' +
         '<span>· <strong>' + Number(st.pending || 0).toLocaleString() + '</strong> pending</span>' +
         (st.error ? '<span style="color:#f59e0b">· <strong>' + Number(st.error) + '</strong> errors</span>' : '') +
         '<span>· <strong>' + Number(overview.dissection_count || 0).toLocaleString() + '</strong> 4-layer dissections</span>';
@@ -151,7 +157,7 @@
     if (!listEl) return;
     var sessions = (data && data.sessions) || [];
     if (!sessions.length) {
-      listEl.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted);font-size:13px">No sessions match this filter yet. Click <strong>Sync Archive ($0)</strong> to index your archive, then <strong>Classify Cards with LLM</strong>.</div>';
+      listEl.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted);font-size:13px">No AI cards match this view. Check the filters or sync AI cards.</div>';
       return;
     }
 

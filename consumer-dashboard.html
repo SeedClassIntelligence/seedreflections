@@ -2973,13 +2973,13 @@ body {
     </section>
     <div class="section-head" style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap">
       <div>
-        <div class="journey-kicker">Library · Standalone Module System</div>
+        <div class="journey-kicker">Separate AI card collection</div>
         <div class="section-title">Optional AI classification</div>
-        <p class="workspace-intro">Archive threads locally at $0 tokens, classify compact Conversation Cards into 10 Module Sets &amp; named Project Modules with an LLM, pull compact Context Packets, and trigger 4-layer dissection only on what you choose.</p>
+        <p class="workspace-intro">Your searchable conversations and automatic module suggestions appear above. Sync creates separate cards for optional AI review. Classification sends card content to the selected provider and may incur charges.</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <select id="sms-classify-slot" aria-label="Classifier provider slot" style="font-size:12px;padding:6px 8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-card);color:var(--text)"></select>
-        <button type="button" class="btn btn-ghost btn-sm" onclick="syncSmsArchive()">1. Sync Archive ($0)</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="syncSmsArchive()">1. Sync AI cards ($0)</button>
         <button type="button" class="btn btn-primary btn-sm" onclick="startSmsClassification(false)">2. Classify Cards (LLM)</button>
         <button type="button" class="btn btn-ghost btn-sm" onclick="buildSmsContextPacket()">Context Packet</button>
         <button type="button" class="btn btn-ghost btn-sm" onclick="exportSmsQwenJsonl()">Export Qwen JSONL</button>

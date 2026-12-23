@@ -97,7 +97,10 @@
         timer = setTimeout(() => { if (panel.offsetWidth) load(); }, 10000);
         return;
       }
-      status.textContent = data.searchable + ' indexed conversations · ' + data.empty +
+      const unassigned = data.modules.unassigned || 0;
+      status.textContent = data.searchable + ' indexed conversations · ' +
+        (data.searchable - unassigned) + ' with suggested modules · ' +
+        unassigned + ' unassigned · ' + data.empty +
         ' without searchable text · Local phrase matches can overlap. Shared topics suggest a connection. Verify it in the original.' +
         (data.vector_state === 'waiting' ? ' Related passages are still being indexed.' :
           body.semantic && !data.semantic ? ' Local semantic search is unavailable.' : '');

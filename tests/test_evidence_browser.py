@@ -22,6 +22,9 @@ def test_evidence_browser(tmp_path):
             assert action.value.url.endswith('/api/v2/modules/overview')
             assert '/api/v2/api/' not in action.value.url, action.value.url
             assert action.value.ok, action.value.status
+            api.expect(page.locator('#sms-stats-strip')).to_contain_text('No AI cards yet')
+            api.expect(page.locator('#sms-module-sets-grid')).to_be_hidden()
+            api.expect(page.locator('#ev [role=status]')).to_contain_text('with suggested modules',timeout=55000)
             with page.expect_response(lambda r: r.url.endswith('/modules/sync-archive')) as sync:
                 page.locator('[onclick="syncSmsArchive()"]').click()
             assert sync.value.ok and sync.value.json()['synced_total']>0
