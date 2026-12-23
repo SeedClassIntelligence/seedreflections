@@ -17,7 +17,14 @@ def test_evidence_browser(tmp_path):
             fixture(path)
             page.locator('#workspace-agent-root input[type=file][multiple]').first.set_input_files(str(path))
             api.expect(page.locator('.aw-import-receipts')).to_contain_text('Partial',timeout=30000)
-            page.evaluate("switchDashTab('modules')")
+            with page.expect_response(lambda r: r.url.endswith('/modules/overview')) as action:
+                page.evaluate("switchDashTab('modules')")
+            assert action.value.url.endswith('/api/v2/modules/overview')
+            assert '/api/v2/api/' not in action.value.url, action.value.url
+            assert action.value.ok, action.value.status
+            with page.expect_response(lambda r: r.url.endswith('/modules/sync-archive')) as sync:
+                page.locator('[onclick="syncSmsArchive()"]').click()
+            assert sync.value.ok and sync.value.json()['synced_total']>0
             api.expect(page.locator('#ev [role=status]')).to_contain_text('indexed conversations',timeout=55000)
             page.get_by_label('Search full messages').fill('Discarded draft')
             page.locator('#ev form button').click()

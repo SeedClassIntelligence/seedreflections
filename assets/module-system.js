@@ -19,7 +19,7 @@
   }
 
   function apiFetch(path, opts) {
-    if (typeof productFetch === 'function') return productFetch(path, opts || {});
+    if (typeof productFetch === 'function') return productFetch(path.replace(/^\/api\/v2(?=\/)/, ''), opts || {});
     var headers = Object.assign({}, (opts && opts.headers) || {});
     if (typeof authHeaders === 'function') headers = Object.assign(headers, authHeaders());
     return fetch(path, Object.assign({ credentials: 'same-origin' }, opts || {}, { headers: headers }));
