@@ -131,3 +131,43 @@ def search(db, runtime, ws, query, allowed=None, app='', role='', offset=0, limi
         result.append(dict(public,snippet=body[start:start+500],offset=start))
     return dict(matches=count,threads=threads,results=result,
                 stale=min(limit,max(0,count-offset))-len(result))
+
+# Evidence tags use the existing module slugs. Multiple tags may coexist with a
+# user's curated assignments. No inferred tag writes to the paid classifier.
+RULES = {
+    'scia': ('SCIA','SeedFlow','MIKH','Seed Class Intelligence Architecture','SeedBridge','SeedReflections','SRT1'),
+    'software-and-platforms': ('database','repository','deployment','software','debugging','API endpoint','Python','TypeScript'),
+    'digital-products-and-business': ('business plan','pricing','revenue','marketing','sales funnel','monetization'),
+    'legal-and-litigation': ('litigation','statute','court order','lawsuit','pleading','LegalTrigger','legal motion'),
+    'civic-and-reentry': ('reentry','nonprofit','housing assistance','community coalition','civic','grant proposal'),
+    'healthcare-and-wellness': ('healthcare','medical','wellness','patient','diagnosis'),
+    'education': ('curriculum','lesson plan','teacher','students','learning objectives'),
+    'research': ('hypothesis','research paper','research study','literature review','methodology'),
+    'client': ('client meeting','client proposal','customer feedback','client requirements'),
+    'personal-life-and-relationships': ('my family','my spouse','my daughter','my son','personal life'),
+}
+SCHEMA += """
+CREATE TABLE IF NOT EXISTS tags(tid INTEGER, module TEXT, pid INTEGER, hits INTEGER,
+ PRIMARY KEY(tid,module)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS by_module ON tags(module,tid);
+CREATE TRIGGER IF NOT EXISTS clear_tags AFTER DELETE ON threads
+ BEGIN DELETE FROM tags WHERE tid=OLD.tid; END;
+"""
+
+
+def classify(db):
+    """Evaluate every indexed passage. Retain an exact supporting message per edge."""
+    for module, names in RULES.items():
+        expr = ' OR '.join(phrase(n) for n in names)
+        db.execute("""INSERT OR REPLACE INTO tags
+            SELECT tid,?,min(pid),count(*) FROM words JOIN passages ON pid=words.rowid
+            WHERE words MATCH ? GROUP BY tid""",(module,expr))
+
+
+def catalog(db, allowed=None):
+    cond,args = filters(allowed)
+    counts = dict(db.execute("""SELECT coalesce(module,'unassigned'),count(DISTINCT cid)
+        FROM threads LEFT JOIN tags USING(tid) WHERE 1""" + cond + ' GROUP BY module',args))
+    threads = db.execute('SELECT count(DISTINCT cid) FROM threads WHERE 1'+cond,args).fetchone()[0]
+    return dict(threads=threads, modules=counts, method='local phrase matches')
+

@@ -67,3 +67,15 @@ class EvidenceTest(unittest.TestCase):
         self.assertEqual(find()['matches'],0)
         self.assertEqual(e.search(db,runtime,'w','edited')['matches'],1)
 
+
+    def test_local_modules(self):
+        from scia_api import evidence as e
+        from scia_api.module_system import CANONICAL_MODULE_SET_SLUGS
+        db,_=self.index()
+        e.classify(db)
+        self.assertEqual(set(e.RULES),set(CANONICAL_MODULE_SET_SLUGS))
+        self.assertEqual(e.catalog(db)['modules'],{'scia':1,'software-and-platforms':1})
+        self.assertEqual(e.catalog(db,set())['modules'],{})
+        e.replace(db,0,'c','x','y',None,{},[])
+        self.assertEqual(e.catalog(db)['threads'],0)
+
