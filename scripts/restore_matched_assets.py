@@ -116,12 +116,16 @@ def recover(bundle, links, apply=False):
             sha, path, size = wp._store_blob_bytes(ws, data, ext, quota_state=quota)
             if sha != digest or hashlib.sha256(Path(path).read_bytes()).hexdigest() != digest:
                 raise RuntimeError("Blob verification failed")
+            # Preserve existing extracts, and make restored plain text searchable.
+            # No heavy document parsers run during bulk recovery.
+            text = wp._extract_text_for_attachment(data, rec.get('filename') or fid, mime,
+                                                    allow_heavy_docs=False) or None
             if rows:
-                db.execute("""UPDATE work_package_attachments SET status='recovered_bytes',
+                db.execute("""UPDATE work_package_attachments SET extracted_text=coalesce(nullif(extracted_text,''),?),status='recovered_bytes',
                     sha256=?,blob_path=?,byte_size=?,mime_type=?,updated_at=? WHERE workspace_id=? AND id=?""",
-                           (sha, path, size, mime, wp._now(), ws, rows[0]['id']))
+                           (text, sha, path, size, mime, wp._now(), ws, rows[0]['id']))
             else:
-                rec.update(message_ordinal=ordinals.get(mid, -1), sha256=sha, blob_path=path,
+                rec.update(extracted_text=text, message_ordinal=ordinals.get(mid, -1), sha256=sha, blob_path=path,
                            byte_size=size, mime_type=mime, status='recovered_bytes')
                 if wp.upsert_attachment(db, ws, cid, rec)['action'] != 'inserted':
                     raise RuntimeError("Unexpected update")

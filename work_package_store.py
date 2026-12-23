@@ -635,6 +635,8 @@ def thread_coverage_summary(attachments: list[dict[str, Any]]) -> dict[str, Any]
     )
     original_files_preserved = recovered_bytes + inline_native_text
     missing = sum(1 for a in attachments if a.get("status") == "reference_only_missing")
+    missing_outputs = sum(1 for a in attachments if a.get("status") == "reference_only_missing"
+                          and a.get("kind") == "sandbox_output")
     failed = sum(1 for a in attachments if a.get("status") == "failed")
     uploaded = sum(1 for a in attachments if a.get("direction") == "uploaded")
     generated = sum(1 for a in attachments if a.get("direction") == "generated")
@@ -669,7 +671,12 @@ def thread_coverage_summary(attachments: list[dict[str, Any]]) -> dict[str, Any]
         label = f"{total} file reference{'s' if total != 1 else ''} · 0 preserved · {missing + failed} missing"
         coverage_status = "missing"
 
+    if missing_outputs:
+        label += f" · {missing_outputs} missing generated output link(s) require the original files"
+
     return {
+        "missing_generated_links": missing_outputs,
+        "missing_other_references": missing - missing_outputs,
         "total": total,
         "referenced": total,
         "distinct_recovered_hashes": len({a["sha256"] for a in attachments
