@@ -79,3 +79,15 @@ class EvidenceTest(unittest.TestCase):
         e.replace(db,0,'c','x','y',None,{},[])
         self.assertEqual(e.catalog(db)['threads'],0)
 
+
+    def test_graph(self):
+        from scia_api import evidence as e
+        db,_=self.index()
+        e.classify(db)
+        g=e.neighborhood(db,query='seed class',module='scia')
+        self.assertEqual(g['platforms'],{'claude':1})
+        self.assertEqual(g['nodes'][0]['mid'],'root')
+        self.assertIn('software-and-platforms',g['modules'])
+        self.assertFalse(e.neighborhood(db,allowed=set())['nodes'])
+        self.assertFalse(e.neighborhood(db,query='database',role='human')['nodes'])
+

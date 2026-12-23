@@ -171,3 +171,30 @@ def catalog(db, allowed=None):
     threads = db.execute('SELECT count(DISTINCT cid) FROM threads WHERE 1'+cond,args).fetchone()[0]
     return dict(threads=threads, modules=counts, method='local phrase matches')
 
+
+def neighborhood(db, allowed=None, module='', query='', app='', role='', offset=0, limit=15):
+    """Project an evidence-backed graph. Shared mentions never imply shared authorship."""
+    cond,args = filters(allowed,app,role)
+    if module=='unassigned':
+        cond += ' AND NOT EXISTS(SELECT 1 FROM tags t WHERE t.tid=threads.tid)'
+    elif module:
+        cond += ' AND EXISTS(SELECT 1 FROM tags t WHERE t.tid=threads.tid AND t.module=?)'
+        args.append(module)
+    join = ''
+    if query:
+        join = ' JOIN words ON words.rowid=pid'
+        cond += ' AND words MATCH ?'
+        args.append(phrase(query))
+    scope = ('WITH hits AS (SELECT tid,cid,app,min(pid) AS anchor,count(*) AS n '
+             'FROM threads JOIN passages USING(tid)' + join + ' WHERE 1'+cond+' GROUP BY tid) ')
+    platforms = dict(db.execute(scope+'SELECT app,count(DISTINCT cid) FROM hits GROUP BY app',args))
+    related = dict(db.execute(scope+"""SELECT module,count(DISTINCT cid) FROM hits
+        JOIN tags USING(tid) GROUP BY module ORDER BY 2 DESC""",args))
+    nodes = []
+    for r in db.execute(scope+"""SELECT h.cid,h.app,title,h.n,mid,ordinal,branch,role,recorded,kind,
+        (SELECT group_concat(module) FROM tags WHERE tid=h.tid) AS labels FROM hits h
+        JOIN threads ON threads.tid=h.tid JOIN passages ON pid=h.anchor
+        ORDER BY h.n DESC,h.tid LIMIT ? OFFSET ?""",[*args,limit,offset]):
+        nodes.append(dict(r))
+    return dict(platforms=platforms,modules=related,nodes=nodes,relation='co-occurrence')
+
