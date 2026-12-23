@@ -2422,6 +2422,8 @@ def _prepare_work_turn(
                             revised_text = "".join(revised_parts).strip()
                             if revised_text and revised_text != "[tool_calls]":
                                 final_answer_parts.clear()
+                                if collection:
+                                    revised_text += "\n\n" + collection["text"]
                                 final_answer_parts.append(revised_text)
                                 final_reply_clean = revised_text
                                 yield ("reset_draft", {})
