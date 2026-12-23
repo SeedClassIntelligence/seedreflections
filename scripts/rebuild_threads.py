@@ -37,7 +37,8 @@ def tables(db):
 def fingerprint(db):
     """Stream all original tables, including opaque application state and original messages."""
     result = {}
-    for name in sorted(tables(db) - {"thread_paths"}):
+    # Version counters change with the derived paths. Verify them separately.
+    for name in sorted(tables(db) - {"thread_paths", "evidence_versions"}):
         digest = hashlib.sha256()
         n = 0
         quoted = '"' + name.replace('"', '""') + '"'
@@ -162,6 +163,13 @@ def recover(db):
     return stats
 
 
+def _versions(db):
+    if 'evidence_versions' not in tables(db):
+        return {}
+    return {(ws,cid):v for ws,cid,v in db.execute(
+        'SELECT workspace_id,conversation_id,version FROM evidence_versions')}
+
+
 def rehearse(path, destination):
     start = time.monotonic()
     if shutil.disk_usage(destination.parent).free < path.stat().st_size * 2 + 256 * 1024**2:
@@ -175,8 +183,12 @@ def rehearse(path, destination):
         if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise RuntimeError("Input copy failed integrity check")
         before = fingerprint(db)
+        versions = _versions(db)
         db.execute("BEGIN IMMEDIATE")
         stats = recover(db)
+        after = _versions(db)
+        if any(after.get(key,0)<v for key,v in versions.items()):
+            raise RuntimeError("Evidence version regressed during reconstruction")
         if before != fingerprint(db):
             raise RuntimeError("Original table content changed")
         db.commit()

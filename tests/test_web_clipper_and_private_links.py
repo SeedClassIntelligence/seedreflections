@@ -62,7 +62,6 @@ class WebClipperAndPrivateLinksTests(unittest.TestCase):
             resp = client.get("/api/v2/extension/download")
             self.assertEqual(resp.status_code, 200)
             self.assertIn("application/zip", resp.headers.get("content-type", ""))
-            self.assertIn("seedreflections-browser-clipper.zip", resp.headers.get("content-disposition", ""))
 
             with zipfile.ZipFile(io.BytesIO(resp.content), "r") as zf:
                 names = set(zf.namelist())
@@ -73,6 +72,8 @@ class WebClipperAndPrivateLinksTests(unittest.TestCase):
                 self.assertIn("lib/send.js", names)
 
                 manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+                self.assertEqual(resp.headers.get("content-disposition"),
+                                 f'attachment; filename="seedreflections-browser-clipper-v{manifest["version"]}.zip"')
                 self.assertEqual(manifest["manifest_version"], 3)
                 self.assertEqual(sorted(manifest["permissions"]), ["activeTab", "scripting", "storage"])
                 self.assertNotIn("host_permissions", manifest)
