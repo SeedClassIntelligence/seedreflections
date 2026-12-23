@@ -38,3 +38,32 @@ class EvidenceTest(unittest.TestCase):
         s='example '*9000
         chunks=chunk_turns([dict(text=s,turn_id='x')])
         self.assertEqual(''.join(c[0]['text'] for c in chunks),s)
+
+    def index(self):
+        from scia_api import evidence as e
+        from types import SimpleNamespace
+        from contextlib import nullcontext
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.row_factory=sqlite3.Row
+        db.executescript(e.SCHEMA)
+        runtime=SimpleNamespace(legacy_data_bridge=False,repo=SimpleNamespace(
+            db=SimpleNamespace(connect=lambda:nullcontext(self.db))))
+        e.replace(db,0,'c','test','claude','1',*self.read())
+        return db,runtime
+
+    def test_index(self):
+        from scia_api import evidence as e
+        db,runtime=self.index()
+        def find(**kw):
+            return e.search(db,runtime,'w','seed class intelligence architecture',**kw)
+        self.assertEqual(find()['results'][0]['mid'],'root')
+        self.assertEqual(find(allowed=set())['matches'],0)
+        self.assertEqual(find(role='assistant')['matches'],0)
+        self.assertIsNone(db.execute('SELECT body FROM words LIMIT 1').fetchone()[0])
+        self.db.execute("UPDATE messages SET content='edited' WHERE id='root'")
+        self.assertEqual(find()['stale'],1)
+        e.replace(db,0,'c','test','claude','2',*self.read())
+        self.assertEqual(find()['matches'],0)
+        self.assertEqual(e.search(db,runtime,'w','edited')['matches'],1)
+

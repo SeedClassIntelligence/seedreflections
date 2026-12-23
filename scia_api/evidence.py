@@ -1,0 +1,133 @@
+"""Workspace-local derived index. No message bodies stored in the search database."""
+from contextlib import contextmanager
+from hashlib import sha256
+from pathlib import Path
+import json
+import re
+import sqlite3
+
+from scia_api import knowledge
+from scia_api.evidence_source import read_thread
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS threads(
+ tid INTEGER PRIMARY KEY, store INTEGER, cid TEXT, title TEXT, app TEXT,
+ stamp TEXT, receipt TEXT, UNIQUE(store,cid));
+CREATE TABLE IF NOT EXISTS passages(
+ pid INTEGER PRIMARY KEY, tid INTEGER, mid TEXT, ordinal INTEGER, role TEXT,
+ recorded TEXT, branch TEXT, parent TEXT, kind TEXT, digest BLOB);
+CREATE INDEX IF NOT EXISTS by_thread ON passages(tid);
+CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(body,content='',contentless_delete=1);
+"""
+
+
+def location(runtime, ws):
+    if not ws:
+        raise ValueError('Workspace required')
+    source = Path(runtime.repo.db.db_path)
+    key = sha256(json.dumps([source.name, ws]).encode()).hexdigest()
+    return source.parent / 'evidence-v1' / (key + '.sqlite3')
+
+
+@contextmanager
+def connect(runtime, ws, write=False):
+    path = location(runtime, ws)
+    if write:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    db = sqlite3.connect(path.resolve().as_uri() + ('?mode=rwc' if write else '?mode=ro'),
+                         timeout=5, uri=True)
+    db.row_factory = sqlite3.Row
+    try:
+        if write:
+            db.execute('PRAGMA journal_mode=WAL')
+            db.executescript(SCHEMA)
+        else:
+            db.execute('BEGIN')
+        yield db
+    finally:
+        db.close()
+
+
+def replace(db, store, cid, title, app, stamp, receipt, items):
+    """Caller owns transaction. Replace only derived pointers and postings."""
+    row = db.execute('SELECT tid FROM threads WHERE store=? AND cid=?',(store,cid)).fetchone()
+    if row:
+        db.execute('DELETE FROM words WHERE rowid IN (SELECT pid FROM passages WHERE tid=?)',(row[0],))
+        db.execute('DELETE FROM passages WHERE tid=?',(row[0],))
+        db.execute('DELETE FROM threads WHERE tid=?',(row[0],))
+    if stamp is None:
+        return
+    tid = db.execute('INSERT INTO threads(store,cid,title,app,stamp,receipt) VALUES(?,?,?,?,?,?)',
+                     (store,cid,title,app,stamp,json.dumps(receipt))).lastrowid
+    for item in items:
+        pid = db.execute('INSERT INTO passages VALUES(NULL,?,?,?,?,?,?,?,?,?)',
+                         (tid,item.mid,item.ordinal,item.role,item.recorded,item.branch,item.parent,
+                          item.kind,sha256(item.body.encode()).digest())).lastrowid
+        db.execute('INSERT INTO words(rowid,body) VALUES(?,?)',(pid,item.body))
+
+
+def phrase(query):
+    tokens = re.findall(r'[^\W_]+', query, re.UNICODE)
+    if not tokens or len(query)>610:
+        raise ValueError('Enter a search term up to 610 characters')
+    return '"' + ' '.join(tokens) + '"'
+
+
+def filters(allowed=None, app='', role=''):
+    sql = ''
+    args = []
+    if allowed is not None:
+        sql += ' AND cid IN (SELECT value FROM json_each(?))'
+        args.append(json.dumps(list(allowed)))
+    if app:
+        sql += ' AND app=?'
+        args.append(app)
+    if role == 'human':
+        sql += " AND role IN ('user','owner','human')"
+    elif role:
+        sql += ' AND role=?'
+        args.append(role)
+    return sql,args
+
+
+def source_body(runtime, ws, row):
+    factory,prefix,scoped = list(knowledge.sources(runtime,ws))[row['store']]
+    with factory() as source:
+        cid,mid = row['cid'],row['mid']
+        if row['kind']=='attachment':
+            hit = source.execute('SELECT extracted_text FROM work_package_attachments '
+                                 'WHERE workspace_id=? AND conversation_id=? AND id=?',(ws,cid,mid)).fetchone()
+        elif row['kind']=='supplemental':
+            hit = source.execute("""SELECT json_extract(j.value,'$.content') FROM thread_paths p,
+                json_each(p.graph,'$.supplemental') j WHERE p.workspace_id=? AND p.conversation_id=?
+                AND json_extract(j.value,'$.id')=?""",(ws,cid,mid)).fetchone()
+        else:
+            sql = f'SELECT content FROM {prefix}messages WHERE id=? AND conversation_id=?'
+            hit = source.execute(sql + (' AND workspace_id=?' if scoped else ''),
+                                 (mid,cid,ws) if scoped else (mid,cid)).fetchone()
+    if hit and hit[0] and sha256(hit[0].encode()).digest()==row['digest']:
+        return hit[0]
+    return None
+
+
+def search(db, runtime, ws, query, allowed=None, app='', role='', offset=0, limit=15, earliest=False):
+    condition,args = filters(allowed,app,role)
+    expr = phrase(query)
+    sql = """ FROM words JOIN passages ON pid=words.rowid JOIN threads USING(tid)
+              WHERE words MATCH ?""" + condition
+    order = "recorded='',recorded,pid" if earliest else 'rank,pid'
+    count,threads = db.execute('SELECT count(*),count(DISTINCT cid)'+sql,[expr,*args]).fetchone()
+    result = []
+    pattern = re.compile(r'[\W_]+'.join(map(re.escape,expr.strip('"').split())),re.I)
+    for row in db.execute('SELECT passages.*,cid,title,app,store'+sql+' ORDER BY '+order+
+                          ' LIMIT ? OFFSET ?',[expr,*args,limit,offset]):
+        body = source_body(runtime,ws,row)
+        if body is None:
+            continue
+        match = pattern.search(body)
+        start = max(0,match.start()-140) if match else 0
+        public = {k:row[k] for k in ('cid','mid','title','app','ordinal','role','recorded','branch','kind')}
+        result.append(dict(public,snippet=body[start:start+500],offset=start))
+    return dict(matches=count,threads=threads,results=result,
+                stale=min(limit,max(0,count-offset))-len(result))
