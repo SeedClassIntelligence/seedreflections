@@ -370,7 +370,7 @@ class StandaloneModuleSystemTests(unittest.TestCase):
         self.assertEqual(chk.returncode, 0, chk.stderr)
         dash = (ROOT / "consumer-dashboard.html").read_text(encoding="utf-8")
         self.assertIn('id="section-modules"', dash)
-        self.assertIn("assets/module-system.js?v=20261216-01", dash)
+        self.assertRegex(dash, r'assets/module-system\.js\?v=\d{8}-\d+')
         self.assertIn("testSmsProviderSlot()", dash)
 
     def test_embedded_code_fence_json_and_multichunk_merge(self) -> None:

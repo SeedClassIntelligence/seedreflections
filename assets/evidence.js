@@ -103,6 +103,16 @@
       column('Modules in this project', data.modules, module, x => {module=x;platform='';load();});
       column('Matching sources', data.graph.platforms, platform, x => {platform=x;load();});
       column('Topics in matching threads', data.graph.modules, module, x => {module=x;load();});
+      if (data.graph.subjects?.length) {
+        add(list,'strong','Recurring subjects in these conversations');
+        const topics=add(list,'div','');
+        for (const item of data.graph.subjects) {
+          button(topics,item.name+' · '+item.threads,()=>{
+            form.elements[0].value=item.name;
+            load();
+          });
+        }
+      }
       add(list,'strong',data.graph.nodes.length ? 'Matching conversations' : 'No matching conversations');
       data.graph.nodes.forEach(show);
       if (offset) button(list,'Previous',()=>load(offset-15));

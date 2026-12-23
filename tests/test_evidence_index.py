@@ -90,6 +90,7 @@ class EvidenceTest(unittest.TestCase):
         self.assertIn('software-and-platforms',g['modules'])
         self.assertFalse(e.neighborhood(db,allowed=set())['nodes'])
         self.assertFalse(e.neighborhood(db,query='database',role='human')['nodes'])
+        self.assertEqual(e.neighborhood(db,module='software-and-platforms')['nodes'][0]['mid'],'a')
 
 
     def test_semantic(self):

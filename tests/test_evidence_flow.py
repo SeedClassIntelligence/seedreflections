@@ -18,6 +18,7 @@ def test_explorer(runtime):
     data = explore(body,session,rt)
     assert data['ready']
     assert data['graph']['nodes'][0]['cid']==cid
+    assert 'Seed-Class' in data['graph']['nodes'][0]['snippet']
     assert data['graph']['platforms']=={'claude':1}
     assert not ev.explorer(rt,'work',set(),body)['graph']['nodes']
     ingest(rt,'software and database',app='codex')
@@ -61,4 +62,5 @@ def test_reconcile_after_interruption(runtime,monkeypatch):
     worker.reconcile()
     assert len(reads)==4
     assert ev.explorer(rt,'work',None,RequestView())['modules']['research']==1
+    assert ev.explorer(rt,'work',set(),RequestView())['graph']['subjects']==[]
 

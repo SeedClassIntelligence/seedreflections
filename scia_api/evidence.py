@@ -172,11 +172,15 @@ def catalog(db, allowed=None):
     return dict(threads=threads, modules=counts, method='local phrase matches')
 
 
-def neighborhood(db, allowed=None, module='', query='', app='', role='', offset=0, limit=15):
+def neighborhood(db, allowed=None, module='', query='', app='', role='', offset=0, limit=15,
+                 subjects=None):
     """Project an evidence-backed graph. Shared mentions never imply shared authorship."""
     cond,args = filters(allowed,app,role)
     if module=='unassigned':
         cond += ' AND NOT EXISTS(SELECT 1 FROM tags t WHERE t.tid=threads.tid)'
+    elif module and not query and not role:
+        cond += ' AND pid IN (SELECT pid FROM tags WHERE module=?)'
+        args.append(module)
     elif module:
         cond += ' AND EXISTS(SELECT 1 FROM tags t WHERE t.tid=threads.tid AND t.module=?)'
         args.append(module)
@@ -191,12 +195,16 @@ def neighborhood(db, allowed=None, module='', query='', app='', role='', offset=
     related = dict(db.execute(scope+"""SELECT module,count(DISTINCT cid) FROM hits
         JOIN tags USING(tid) GROUP BY module ORDER BY 2 DESC""",args))
     nodes = []
-    for r in db.execute(scope+"""SELECT h.cid,h.app,title,h.n,mid,ordinal,branch,role,recorded,kind,
+    for r in db.execute(scope+"""SELECT h.cid,h.app,title,h.n,mid,ordinal,branch,role,recorded,kind,pid,
         (SELECT group_concat(module) FROM tags WHERE tid=h.tid) AS labels FROM hits h
         JOIN threads ON threads.tid=h.tid JOIN passages ON pid=h.anchor
         ORDER BY h.n DESC,h.tid LIMIT ? OFFSET ?""",[*args,limit,offset]):
         nodes.append(dict(r))
-    return dict(platforms=platforms,modules=related,nodes=nodes,relation='co-occurrence')
+    graph = dict(platforms=platforms,modules=related,nodes=nodes,relation='co-occurrence')
+    if subjects:
+        ids = {r[0] for r in db.execute(scope+'SELECT cid FROM hits',args)} if cond else allowed
+        graph['subjects'] = subjects(ids)
+    return graph
 
 
 SCHEMA += """
@@ -320,6 +328,19 @@ def available(db, runtime, ws):
     return bool(revision and revision==current_revision(runtime,ws))
 
 
+def recurring(runtime, ws, ids):
+    """Scope dynamic subjects to the matching set before ranking or counting."""
+    from scia_api import subject_index, topic_catalog
+    with topic_catalog.connect(runtime) as catalog_db:
+        if catalog_db is None or 'automatic' not in knowledge.tables(catalog_db):
+            return []
+        shared = topic_catalog.workspace_owner(ws)
+        stamp = catalog_db.execute('SELECT revision FROM automatic WHERE owner=?',(shared,)).fetchone()
+        if not stamp or stamp[0]!=topic_catalog.current_revision(runtime,ws):
+            return []
+        return subject_index.subjects(catalog_db,shared,ids,limit=16,scope='recurring')
+
+
 def explorer(runtime, ws, allowed, body):
     if not location(runtime,ws).is_file():
         return dict(ready=False)
@@ -329,7 +350,20 @@ def explorer(runtime, ws, allowed, body):
         data = catalog(db,allowed)
         query = body.query.strip()
         opts = dict(allowed=allowed,app=body.platform,role=body.role,module=body.module)
-        graph = neighborhood(db,query=query,offset=body.offset,limit=16,**opts)
+        graph = neighborhood(db,query=query,offset=body.offset,limit=16,
+                             subjects=lambda ids:recurring(runtime,ws,ids),**opts)
+        # Resolve bodies only for the visible page. Never send unrelated thread text.
+        if query or body.module or body.role=='document':
+            for node in graph['nodes'][:15]:
+                row = db.execute("""SELECT passages.*,store,cid FROM passages JOIN threads USING(tid)
+                    WHERE pid=?""",(node['pid'],)).fetchone()
+                source = source_body(runtime,ws,row) if row else None
+                if source:
+                    terms = [query] if query else RULES.get(body.module,[])
+                    pattern = '|'.join(r'[\W_]+'.join(map(re.escape,phrase(t).strip('"').split())) for t in terms)
+                    match = re.search(pattern,source,re.I) if pattern else None
+                    start = max(0,match.start()-120) if match else 0
+                    node.update(snippet=source[start:start+400],offset=start)
         more = len(graph['nodes'])>15
         graph['nodes'] = graph['nodes'][:15]
         suggestions = []
