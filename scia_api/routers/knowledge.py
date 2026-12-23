@@ -327,3 +327,21 @@ def trace(body: RequestView, session=Depends(require_authenticated), runtime=Dep
                 threads=len(counts), undated=undated, repeats=repeats, total=len(rows), saved=tags.get(('',''))=='saved',
                 platforms={p:len(ids) for p,ids in platforms.items()}, roles=sorted(roles),
                 items=[dict(e,label=label,occurrences=counts[e['cid']]) for e,label in rows[body.offset:body.offset+20]])
+
+@router.post('/explore')
+def explore(body: RequestView, session=Depends(require_authenticated), runtime=Depends(get_runtime)):
+    from scia_api import evidence
+    _, allowed = scope(runtime, session, body.project)
+    if body.module and body.module not in (*evidence.RULES,'unassigned'):
+        raise HTTPException(422,'Unknown module')
+    if body.query.strip():
+        try:
+            evidence.phrase(body.query)
+        except ValueError as error:
+            raise HTTPException(422,str(error)) from error
+    try:
+        return evidence.explorer(runtime,session.workspace_id,allowed,body)
+    except (OSError,sqlite3.Error,ImportError,ValueError) as error:
+        logging.exception('Evidence explorer unavailable')
+        raise HTTPException(503,'Index unavailable. Your original conversations remain in Library.') from error
+

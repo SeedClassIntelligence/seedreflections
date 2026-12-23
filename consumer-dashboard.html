@@ -2946,10 +2946,35 @@ body {
 
 <div class="section" id="section-modules" style="display:none">
   <div class="journey-shell">
+    <style>
+      #ev {padding:18px 0 24px;border-bottom:1px solid var(--border);margin-bottom:28px}
+      #ev form {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+      #ev input:not([type]),#ev select {min-width:0;max-width:100%;padding:10px;color:var(--text);background:var(--bg-card);border:1px solid var(--border);border-radius:8px}
+      #ev input:not([type]) {flex:1 1 250px}
+      #ev p,#ev small {color:var(--text-muted);overflow-wrap:anywhere}
+      #ev .ev-map {display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));margin-bottom:20px}
+      #ev .ev-map>div,#ev article {display:flex;flex-direction:column;align-items:stretch;gap:6px}
+      #ev article {border-bottom:1px solid var(--border);padding:12px 0;align-items:flex-start}
+      #ev button {max-width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere;justify-content:flex-start}
+      #ev button[aria-pressed] {background:linear-gradient(to right,rgba(44,188,113,.16) var(--share,0%),transparent var(--share,0%));text-transform:capitalize}
+      #ev button[aria-pressed=true] {outline:1px solid var(--green)}
+    </style>
+    <section id="ev" aria-label="Explore connections">
+      <h2>Explore connections</h2>
+      <form>
+        <input aria-label="Search full messages" placeholder="Find a phrase across your archive" maxlength="610">
+        <select aria-label="Speaker"><option value="">All speakers</option><option value="human">Human</option><option value="assistant">Assistant</option><option value="document">Documents</option></select>
+        <button class="btn btn-primary">Search</button>
+        <label><input type="checkbox"> Include related passages</label>
+      </form>
+      <p role="status"></p>
+      <div class="ev-map"></div>
+      <div class="ev-list"></div>
+    </section>
     <div class="section-head" style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap">
       <div>
         <div class="journey-kicker">Library · Standalone Module System</div>
-        <div class="section-title">Organize first, dissect MI / MKH / MIKH / MIE on demand.</div>
+        <div class="section-title">Optional AI classification</div>
         <p class="workspace-intro">Archive threads locally at $0 tokens, classify compact Conversation Cards into 10 Module Sets &amp; named Project Modules with an LLM, pull compact Context Packets, and trigger 4-layer dissection only on what you choose.</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -10294,7 +10319,7 @@ function switchDashTab(tabId) {
   if (tabId === 'projects') loadProjectsSpace();
   if (tabId === 'intake') loadWorkspaceStorageQuota();
   if (tabId === 'map') renderArchiveMap();
-  if (tabId === 'modules') { if (typeof loadSmsProviderSlots === 'function') loadSmsProviderSlots(); if (typeof loadModuleSystemView === 'function') loadModuleSystemView(); }
+  if (tabId === 'modules') { window.loadEvidence?.(); if (typeof loadSmsProviderSlots === 'function') loadSmsProviderSlots(); if (typeof loadModuleSystemView === 'function') loadModuleSystemView(); }
   if (tabId === 'account') { if (typeof loadSmsProviderSlots === 'function') loadSmsProviderSlots(); }
   if (tabId === 'review') loadCandidateQueue();
   if (tabId === 'artifacts') loadArtifacts();
@@ -11026,6 +11051,7 @@ function checkPendingClipperApproval() {
 </script>
 <script src="assets/prompt-engine.js?v=20261214-04"></script>
 <script src="assets/module-system.js?v=20261216-01"></script>
+<script src="/assets/evidence.js"></script>
 <script src="assets/a11y.js"></script>
 <script src="assets/dialogs.js"></script>
 </body>

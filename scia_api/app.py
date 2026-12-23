@@ -247,6 +247,11 @@ def create_app(
             return None
         return candidate
 
+    @api.get("/assets/evidence.js")
+    def serve_evidence():
+        return FileResponse(ROOT / "assets" / "evidence.js", media_type="application/javascript",
+                            headers={"Cache-Control": "no-cache"})
+
     @api.get("/assets/agent-workspace.js")
     def serve_embedded_workspace_js():
         target = _safe_file(embed_dist, "agent-workspace.js")

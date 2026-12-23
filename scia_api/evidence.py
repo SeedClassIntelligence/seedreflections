@@ -250,3 +250,92 @@ def similar(db, runtime, ws, query, encoder, allowed=None, app='', role='', limi
                             relation='suggestion'))
     return out
 
+
+def inventory(runtime, ws):
+    """Fingerprint committed thread and attachment metadata without reading bodies."""
+    result = {}
+    for store,(factory,prefix,scoped) in enumerate(knowledge.sources(runtime,ws)):
+        with factory() as source:
+            tables = knowledge.tables(source)
+            if prefix+'conversations' not in tables:
+                continue
+            assets = {}
+            if 'work_package_attachments' in tables:
+                for cid,n,updated,last in source.execute("""SELECT conversation_id,count(*),max(updated_at),
+                        max(rowid) FROM work_package_attachments WHERE workspace_id=? GROUP BY conversation_id""",(ws,)):
+                    assets[cid] = [n,updated,last]
+            where = ' WHERE workspace_id=?' if scoped else ''
+            for row in source.execute(f"""SELECT id,title,platform,import_id,updated_at,message_count
+                FROM {prefix}conversations"""+where,(ws,) if scoped else ()):
+                cid,title,app = row[:3]
+                stamp = sha256(json.dumps([list(row),assets.get(cid)]).encode()).hexdigest()
+                result[store,cid] = (title,app,stamp)
+    return result
+
+
+def build(runtime, ws, revision, encoder=None, progress=None):
+    """Resumable per-thread checkpoints. Readers require the published revision."""
+    from scia_api.semantic_model import REVISION
+    import shutil
+    sources = list(knowledge.sources(runtime,ws))
+    current = inventory(runtime,ws)
+    version = REVISION if encoder else 'lexical'
+    with connect(runtime,ws,True) as db:
+        old = dict(db.execute('SELECT * FROM meta'))
+        stamps = {(s,c):v for s,c,v in db.execute('SELECT store,cid,stamp FROM threads')}
+        changed = [k for k,v in current.items() if stamps.get(k)!=v[2] or old.get('model')!=version]
+        with db:
+            db.execute("INSERT OR REPLACE INTO meta VALUES('revision','')")
+            db.execute("INSERT OR REPLACE INTO meta VALUES('model',?)",(version,))
+            # Never mix model versions when resuming after a crash.
+            if old.get('model')!=version:
+                db.execute("UPDATE threads SET stamp=''")
+            for store,cid in stamps.keys()-current.keys():
+                replace(db,store,cid,'','',None,None,[])
+        for n,(store,cid) in enumerate(changed):
+            if progress:
+                progress(n,len(changed))
+            if n%20==0 and shutil.disk_usage(location(runtime,ws).parent).free < 1024**3:
+                raise OSError('Less than 1 GiB free for local indexing')
+            factory,prefix,scoped = sources[store]
+            title,app,stamp = current[store,cid]
+            with factory() as source:
+                receipt,items = read_thread(source,prefix,scoped,ws,knowledge.tables(source),cid)
+            with db:
+                replace(db,store,cid,title,app,stamp,receipt,items)
+                tid = db.execute('SELECT tid FROM threads WHERE store=? AND cid=?',(store,cid)).fetchone()[0]
+                embed(db,tid,items,encoder)
+        if inventory(runtime,ws)!=current:
+            raise InterruptedError('Imports changed during indexing')
+        with db:
+            if changed or not old.get('revision'):
+                classify(db)
+            db.execute("INSERT OR REPLACE INTO meta VALUES('revision',?)",(revision,))
+        return len(changed)
+
+
+def available(db, runtime, ws):
+    from scia_api.topic_catalog import current_revision
+    revision = dict(db.execute('SELECT * FROM meta')).get('revision')
+    return bool(revision and revision==current_revision(runtime,ws))
+
+
+def explorer(runtime, ws, allowed, body):
+    if not location(runtime,ws).is_file():
+        return dict(ready=False)
+    with connect(runtime,ws) as db:
+        if not available(db,runtime,ws):
+            return dict(ready=False)
+        data = catalog(db,allowed)
+        query = body.query.strip()
+        opts = dict(allowed=allowed,app=body.platform,role=body.role,module=body.module)
+        graph = neighborhood(db,query=query,offset=body.offset,limit=16,**opts)
+        more = len(graph['nodes'])>15
+        graph['nodes'] = graph['nodes'][:15]
+        suggestions = []
+        has_vectors = bool(db.execute('SELECT 1 FROM embeddings LIMIT 1').fetchone())
+        if query and body.semantic and has_vectors:
+            from scia_api.semantic_model import Encoder
+            suggestions = similar(db,runtime,ws,query,Encoder(),**opts)
+        return dict(ready=True,graph=graph,more=more,semantic=has_vectors,suggestions=suggestions,**data)
+
