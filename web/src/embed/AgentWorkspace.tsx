@@ -197,6 +197,74 @@ interface CitedSource {
   conversation_id: string;
   title: string;
   messages: number[];
+  originals?: { total: number; seed: boolean; fingerprint: string };
+}
+
+type OriginalDocument = { name: string; position: number; ordinal: number; body: string };
+
+function OriginalReader({ source, latest }: { source: CitedSource; latest: boolean }) {
+  const manifest = source.originals!;
+  const [open, setOpen] = useState(latest);
+  const [docs, setDocs] = useState<OriginalDocument[]>([]);
+  const [index, setIndex] = useState(0);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [copyLabel, setCopyLabel] = useState("Copy text");
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    setError("");
+    apiJson<{ documents: OriginalDocument[] }>("/api/v2/work/originals", {
+      method: "POST", signal: controller.signal,
+      body: JSON.stringify({ conversation_id: source.conversation_id, ...manifest }),
+    }).then(({ documents }) => {
+      if (controller.signal.aborted) return;
+      if (documents.length !== manifest.total || documents.some((doc, i) =>
+        doc.position !== i + 1 || doc.ordinal !== source.messages[i] || !doc.body)) {
+        throw new Error("The returned collection is incomplete. Please run the lookup again.");
+      }
+      setDocs(documents);
+    }).catch(err => {
+      if (!controller.signal.aborted) setError(err.message || "Unable to retrieve the originals.");
+    });
+    return () => controller.abort();
+  }, [open, attempt, source]);
+  if (!open) return <button type="button" className="aw-turn-act-btn" onClick={() => setOpen(true)}>Read {manifest.total} originals</button>;
+  if (error) return <div role="alert">{error} <button type="button" className="aw-turn-act-btn" onClick={() => setAttempt(attempt + 1)}>Retry</button></div>;
+  const current = docs[index];
+  if (!current) return <div role="status">Verifying {manifest.total} original messages…</div>;
+  function download(all: boolean) {
+    const text = all ? docs.map(d => d.body).join("\n\n") : current.body;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+    a.download = (manifest.seed ? "SeedFlow" : "Originals") + "-" + (all ? "all-" + docs.length : current.position) + ".txt";
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  }
+  function select(i: number) {
+    setIndex(i);
+    setCopyLabel("Copy text");
+  }
+  return <section className="aw-originals" aria-label="Original documents">
+    <select aria-label="Choose original document" value={index} onChange={e => select(Number(e.target.value))}>
+      {docs.map((d,i) => <option key={d.position} value={i}>{d.name}</option>)}
+    </select>
+    <div className="aw-original-controls">
+      <button type="button" className="aw-turn-act-btn" disabled={!index} onClick={() => select(index - 1)}>Previous</button>
+      <span aria-live="polite">{index + 1} of {docs.length} · #{current.ordinal}</span>
+      <button type="button" className="aw-turn-act-btn" disabled={index + 1 === docs.length} onClick={() => select(index + 1)}>Next</button>
+    </div>
+    <pre key={index} tabIndex={0}>{current.body}</pre>
+    <div className="aw-original-controls">
+      <button type="button" className="aw-turn-act-btn" onClick={async () => {
+        try { await navigator.clipboard.writeText(current.body); setCopyLabel("Copied"); }
+        catch { setCopyLabel("Copy failed · download instead"); }
+      }}>{copyLabel}</button>
+      <button type="button" className="aw-turn-act-btn" onClick={() => download(false)}>Download this text</button>
+      <button type="button" className="aw-turn-act-btn" onClick={() => download(true)}>Download all {docs.length} (.txt)</button>
+      <button type="button" className="aw-turn-act-btn" onClick={() => { setDocs([]); setOpen(false); }}>Collapse</button>
+    </div>
+  </section>;
 }
 
 interface ArtifactRecord {
@@ -731,6 +799,7 @@ export const AgentWorkspace: React.FC<{
   const [srt1Notice, setSrt1Notice] = useState<string | null>(null);
   const [chatsFilter, setChatsFilter] = useState("");
   const [chatsRailOpen, setChatsRailOpen] = useState<boolean>(() => {
+    if (window.innerWidth <= 900) return false;
     try {
       const saved = window.localStorage.getItem("seed_ws_chats_rail");
       if (saved === "1") return true;
@@ -1822,6 +1891,19 @@ export const AgentWorkspace: React.FC<{
   };
 
   useEffect(() => {
+    const mobile = window.matchMedia("(max-width: 900px)");
+    const onChange = () => {
+      if (mobile.matches) setChatsRailOpen(false);
+      else {
+        try { setChatsRailOpen(window.localStorage.getItem("seed_ws_chats_rail") === "1"); }
+        catch { setChatsRailOpen(false); }
+      }
+    };
+    mobile.addEventListener("change", onChange);
+    return () => mobile.removeEventListener("change", onChange);
+  }, []);
+  useEffect(() => {
+    if (window.innerWidth <= 900) return;
     try {
       window.localStorage.setItem("seed_ws_chats_rail", chatsRailOpen ? "1" : "0");
     } catch {
@@ -5779,6 +5861,8 @@ export const AgentWorkspace: React.FC<{
                       })()}
 
                       {turn.content && <MarkdownView content={turn.content} />}
+                      {turn.sources?.map(src => src.originals ?
+                        <OriginalReader key={src.originals.fingerprint} source={src} latest={turn === turns[turns.length - 1]} /> : null)}
                       {turn.error && <div className="aw-alert">{turn.error}</div>}
 
                       {(() => {
@@ -6041,7 +6125,7 @@ export const AgentWorkspace: React.FC<{
                         </div>
                       )}
 
-                      {!turn.streaming && turn.content && (
+                      {!turn.streaming && turn.content && !turn.sources?.some(s => s.originals) && (
                         <div className="aw-turn-actions" role="group" aria-label="Response actions">
                           <button
                             type="button"

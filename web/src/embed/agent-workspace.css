@@ -2299,3 +2299,37 @@
   opacity: 0.6;
   cursor: default;
 }
+
+.aw-originals {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin: 12px 0;
+  min-width: 0;
+}
+.aw-originals select, .aw-originals pre {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 12px;
+  background: var(--aw-surface);
+  color: var(--aw-text);
+  border: 1px solid var(--aw-border);
+  border-radius: 10px;
+}
+.aw-originals pre {
+  margin: 0;
+  max-height: 48vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  line-height: 1.6;
+}
+.aw-original-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
