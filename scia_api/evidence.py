@@ -167,9 +167,13 @@ def classify(db):
 def catalog(db, allowed=None):
     cond,args = filters(allowed)
     counts = dict(db.execute("""SELECT coalesce(module,'unassigned'),count(DISTINCT cid)
-        FROM threads LEFT JOIN tags USING(tid) WHERE 1""" + cond + ' GROUP BY module',args))
+        FROM threads LEFT JOIN tags USING(tid)
+        WHERE EXISTS(SELECT 1 FROM passages p WHERE p.tid=threads.tid)""" + cond + ' GROUP BY module',args))
     threads = db.execute('SELECT count(DISTINCT cid) FROM threads WHERE 1'+cond,args).fetchone()[0]
-    return dict(threads=threads, modules=counts, method='local phrase matches')
+    searchable = db.execute("""SELECT count(DISTINCT cid) FROM threads WHERE
+        EXISTS(SELECT 1 FROM passages p WHERE p.tid=threads.tid)"""+cond,args).fetchone()[0]
+    return dict(threads=threads, searchable=searchable, empty=threads-searchable,
+                modules=counts, method='local phrase matches')
 
 
 def neighborhood(db, allowed=None, module='', query='', app='', role='', offset=0, limit=15,

@@ -79,6 +79,15 @@ class EvidenceTest(unittest.TestCase):
         e.replace(db,0,'c','x','y',None,{},[])
         self.assertEqual(e.catalog(db)['threads'],0)
 
+    def test_empty_records_are_separate_from_unassigned(self):
+        from scia_api import evidence as e
+        db,_=self.index()
+        e.replace(db,0,'empty','Empty','claude','1',{},[])
+        data=e.catalog(db)
+        self.assertEqual((data['threads'],data['searchable'],data['empty']),(2,1,1))
+        self.assertEqual(data['modules']['unassigned'],1)
+        self.assertEqual(e.catalog(db,{'empty'})['modules'],{})
+
 
     def test_graph(self):
         from scia_api import evidence as e

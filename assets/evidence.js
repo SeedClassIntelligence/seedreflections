@@ -97,7 +97,8 @@
         timer = setTimeout(() => { if (panel.offsetWidth) load(); }, 10000);
         return;
       }
-      status.textContent = data.threads + ' indexed conversations · Local phrase matches can overlap. Shared topics suggest a connection. Verify it in the original.' +
+      status.textContent = data.searchable + ' indexed conversations · ' + data.empty +
+        ' without searchable text · Local phrase matches can overlap. Shared topics suggest a connection. Verify it in the original.' +
         (data.vector_state === 'waiting' ? ' Related passages are still being indexed.' :
           body.semantic && !data.semantic ? ' Local semantic search is unavailable.' : '');
       draw(data.graph,body.query);
