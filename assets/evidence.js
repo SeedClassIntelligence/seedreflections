@@ -98,7 +98,8 @@
         return;
       }
       status.textContent = data.threads + ' indexed conversations · Local phrase matches can overlap. Shared topics suggest a connection. Verify it in the original.' +
-        (body.semantic && !data.semantic ? ' Local semantic search is unavailable.' : '');
+        (data.vector_state === 'waiting' ? ' Related passages are still being indexed.' :
+          body.semantic && !data.semantic ? ' Local semantic search is unavailable.' : '');
       draw(data.graph,body.query);
       column('Modules in this project', data.modules, module, x => {module=x;platform='';load();});
       column('Matching sources', data.graph.platforms, platform, x => {platform=x;load();});

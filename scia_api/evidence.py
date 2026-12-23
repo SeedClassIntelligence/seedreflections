@@ -281,7 +281,7 @@ def inventory(runtime, ws):
     return result
 
 
-def build(runtime, ws, revision, encoder=None, progress=None):
+def build(runtime, ws, revision, encoder=None, progress=None, *, defer_vectors=False):
     """Resumable per-thread checkpoints. Readers require the published revision."""
     from scia_api.semantic_model import REVISION
     import shutil
@@ -312,14 +312,51 @@ def build(runtime, ws, revision, encoder=None, progress=None):
             with db:
                 replace(db,store,cid,title,app,stamp,receipt,items)
                 tid = db.execute('SELECT tid FROM threads WHERE store=? AND cid=?',(store,cid)).fetchone()[0]
-                embed(db,tid,items,encoder)
+                if not defer_vectors:
+                    embed(db,tid,items,encoder)
         if inventory(runtime,ws)!=current:
             raise InterruptedError('Imports changed during indexing')
         with db:
             if changed or not old.get('revision'):
                 classify(db)
             db.execute("INSERT OR REPLACE INTO meta VALUES('revision',?)",(revision,))
+            db.execute("INSERT OR REPLACE INTO meta VALUES('vectors',?)",
+                       ('waiting' if encoder and defer_vectors else 'ready' if encoder else 'off',))
         return len(changed)
+
+
+def finish_vectors(runtime, ws, revision, encoder, progress):
+    """Yield between threads on cancellation. No partial semantic results."""
+    import shutil
+    from scia_api.semantic_model import REVISION
+    sources = list(knowledge.sources(runtime,ws))
+    with connect(runtime,ws,True) as db:
+        def check():
+            meta = dict(db.execute('SELECT * FROM meta'))
+            if meta.get('revision')!=revision or meta.get('model')!=REVISION:
+                raise InterruptedError('The active index changed')
+        check()
+        pending = list(db.execute("""SELECT tid,store,cid FROM threads
+            WHERE EXISTS (SELECT 1 FROM passages p WHERE p.tid=threads.tid AND
+            NOT EXISTS (SELECT 1 FROM embeddings v WHERE v.pid=p.pid))"""))
+        for n,(tid,store,cid) in enumerate(pending):
+            progress(n,len(pending))
+            if n%20==0 and shutil.disk_usage(location(runtime,ws).parent).free < 1024**3:
+                raise OSError('Less than 1 GiB free for local vectors')
+            factory,prefix,scoped = sources[store]
+            with factory() as source:
+                _,items = read_thread(source,prefix,scoped,ws,knowledge.tables(source),cid)
+            with db:
+                db.execute('BEGIN IMMEDIATE')
+                check()
+                stored = db.execute('SELECT mid,digest FROM passages WHERE tid=? ORDER BY pid',(tid,))
+                if [tuple(r) for r in stored]!=[(i.mid,sha256(i.body.encode()).digest()) for i in items]:
+                    raise InterruptedError('Source changed during embedding')
+                embed(db,tid,items,encoder)
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            check()
+            db.execute("INSERT OR REPLACE INTO meta VALUES('vectors','ready')")
 
 
 def available(db, runtime, ws):
@@ -367,11 +404,13 @@ def explorer(runtime, ws, allowed, body):
         more = len(graph['nodes'])>15
         graph['nodes'] = graph['nodes'][:15]
         suggestions = []
-        has_vectors = bool(db.execute('SELECT 1 FROM embeddings LIMIT 1').fetchone())
+        vector_state = dict(db.execute('SELECT * FROM meta')).get('vectors')
+        has_vectors = vector_state=='ready' and bool(db.execute('SELECT 1 FROM embeddings LIMIT 1').fetchone())
         if query and body.semantic and has_vectors:
             from scia_api.semantic_model import Encoder
             suggestions = similar(db,runtime,ws,query,Encoder(),**opts)
-        return dict(ready=True,graph=graph,more=more,semantic=has_vectors,suggestions=suggestions,**data)
+        return dict(ready=True,graph=graph,more=more,semantic=has_vectors,
+                    vector_state=vector_state,suggestions=suggestions,**data)
 
 
 def packet(runtime, ws, query, allowed, limit=8, human=False, earliest=False):

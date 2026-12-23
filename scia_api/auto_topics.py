@@ -162,13 +162,16 @@ class ImportOrganizer:
         from scia_api import evidence
         from scia_api.semantic_model import Encoder, REVISION, directory, FILES
         model_ready = all((directory()/file).is_file() for file in FILES)
+        resume = False
         if evidence.location(self.runtime,ws).is_file():
             with evidence.connect(self.runtime,ws) as db:
                 if 'meta' in knowledge.tables(db):
                     meta = dict(db.execute('SELECT * FROM meta'))
-                    if meta.get('revision') == revision and (not model_ready or meta.get('model')==REVISION):
-                        self.evidence_status[ws] = dict(state='ready')
-                        return
+                    if meta.get('revision') == revision and meta.get('model')==(REVISION if model_ready else 'lexical'):
+                        resume = model_ready and meta.get('vectors')=='waiting'
+                        if not resume and meta.get('vectors'):
+                            self.evidence_status[ws] = dict(state='ready')
+                            return
         encoder = None
         if model_ready:
             try:
@@ -179,7 +182,17 @@ class ImportOrganizer:
             if self.stop.is_set():
                 raise InterruptedError('Stopping evidence worker')
             self.evidence_status[ws] = dict(state='indexing',done=done,total=total)
-        evidence.build(self.runtime,ws,revision,encoder,progress)
+        if not resume:
+            evidence.build(self.runtime,ws,revision,encoder,progress,defer_vectors=True)
+        if encoder:
+            from time import monotonic
+            deadline = monotonic()+20
+            def on_vector(done,total):
+                if self.stop.is_set() or self.wake.is_set() or monotonic()>deadline:
+                    self.wake.set()
+                    raise InterruptedError('Yielding to import notifications')
+                self.evidence_status[ws] = dict(state='embedding',done=done,total=total)
+            evidence.finish_vectors(self.runtime,ws,revision,encoder,on_vector)
         self.evidence_status[ws] = dict(state='ready')
 
     def _run(self):

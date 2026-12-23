@@ -39,6 +39,9 @@ def test_assistant_packet(runtime):
 
 
 def test_reconcile_after_interruption(runtime,monkeypatch):
+    # Isolate lexical checkpointing. The vector pass has its own read counter below.
+    from scia_api import semantic_model
+    monkeypatch.setattr(semantic_model,'directory',lambda:runtime.repo.db.db_path.parent/'no-model')
     rt = runtime
     ingest(rt,'SeedFlow and software')
     ingest(rt,'SeedBridge and software',app='codex')
@@ -63,4 +66,31 @@ def test_reconcile_after_interruption(runtime,monkeypatch):
     assert len(reads)==4
     assert ev.explorer(rt,'work',None,RequestView())['modules']['research']==1
     assert ev.explorer(rt,'work',set(),RequestView())['graph']['subjects']==[]
+
+
+def test_lexical_before_semantic_and_resume(runtime):
+    import numpy
+    import pytest
+    class Stub:
+        np=numpy
+        def encode(self,texts):
+            return numpy.eye(len(texts),256)
+    rt = runtime
+    ingest(rt,'SeedFlow review')
+    ingest(rt,'SeedFlow development',app='codex')
+    rev = topic_catalog.current_revision(rt,'work')
+    enc = Stub()
+    ev.build(rt,'work',rev,enc,defer_vectors=True)
+    assert ev.packet(rt,'work','seedflow',None)['total_matches']==2
+    def stop(n,total):
+        if n==1:
+            raise InterruptedError()
+    with pytest.raises(InterruptedError):
+        ev.finish_vectors(rt,'work',rev,enc,stop)
+    page = ev.explorer(rt,'work',None,RequestView())
+    assert not page['semantic'] and page['vector_state']=='waiting'
+    seen = []
+    ev.finish_vectors(rt,'work',rev,enc,lambda n,total:seen.append(total))
+    assert seen==[1]
+    assert ev.explorer(rt,'work',None,RequestView())['semantic']
 
