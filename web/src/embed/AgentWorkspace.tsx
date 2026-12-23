@@ -1667,7 +1667,18 @@ export const AgentWorkspace: React.FC<{
     }
   }, []);
 
+  const sourceRequest = useRef(0);
+  const [sourceTarget, setSourceTarget] = useState<number | null>(null);
+  const targetMessage = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (canvasOpen && canvasTab === "source" && !canvasSource?.loading && sourceTarget !== null) {
+      targetMessage.current?.scrollIntoView({block: "start", behavior: "instant"});
+    }
+  }, [canvasSource, canvasOpen, canvasTab, sourceTarget]);
+
   const openSourceInCanvas = useCallback(async (src: CitedSource) => {
+    const request = ++sourceRequest.current;
+    setSourceTarget(src.messages?.[0] ?? null);
     setCanvasNotice(null);
     setCanvasTab("source");
     setCanvasOpen(true);
@@ -1686,6 +1697,7 @@ export const AgentWorkspace: React.FC<{
         attachments?: WorkPackageAttachment[];
         attachment_coverage?: WorkPackageCoverage;
       }>(`/api/v2/conversations/${encodeURIComponent(src.conversation_id)}`);
+      if (sourceRequest.current !== request) return;
       setCanvasSource({
         conversation_id: src.conversation_id,
         title: data.conversation?.title || data.title || src.title,
@@ -1696,6 +1708,7 @@ export const AgentWorkspace: React.FC<{
         loading: false,
       });
     } catch {
+      if (sourceRequest.current !== request) return;
       setCanvasSource({
         conversation_id: src.conversation_id,
         title: src.title,
@@ -6022,7 +6035,7 @@ export const AgentWorkspace: React.FC<{
                             >
                               <OpIcon name="file" size={13} />
                               <span>{src.title}</span>
-                              {src.messages?.length ? <span>· #{src.messages[0]}</span> : null}
+                              {src.messages?.length ? <span>· #{src.messages[0]}{src.messages.length > 1 ? " +" + (src.messages.length - 1) : ""}</span> : null}
                             </button>
                           ))}
                         </div>
@@ -6333,6 +6346,19 @@ export const AgentWorkspace: React.FC<{
                     <div style={{ color: "var(--aw-text-muted)", fontSize: 13 }}>Loading original conversation…</div>
                   ) : (
                     <>
+                      {canvasSource.citedOrdinals.length > 0 && (
+                        <div style={{ position: "sticky", top: 0, zIndex: 2, background: "var(--aw-bg, #111827)", padding: 8 }}>
+                          <label>Jump to citation{" "}
+                            <select value={sourceTarget ?? ""} onChange={ev => setSourceTarget(Number(ev.target.value))}>
+                              {canvasSource.citedOrdinals.map(n => <option key={n} value={n}>#{n}</option>)}
+                            </select>
+                          </label>
+                          <button type="button" className="aw-pill-btn"
+                            onClick={() => targetMessage.current?.scrollIntoView({block: "start"})}>Show passage</button>
+                          {!canvasSource.messages.some(m => m.ordinal === sourceTarget) &&
+                            <div role="status">Cited message unavailable in this conversation view.</div>}
+                        </div>
+                      )}
                       {(canvasSource.attachments?.length || 0) > 0 && (
                         <div
                           style={{
@@ -6431,7 +6457,7 @@ export const AgentWorkspace: React.FC<{
                         canvasSource.messages.map((m) => {
                           const isCited = canvasSource.citedOrdinals.includes(m.ordinal);
                           return (
-                            <div key={m.ordinal} className={`aw-source-msg ${isCited ? "cited" : ""}`}>
+                            <div key={m.ordinal} ref={m.ordinal === sourceTarget ? targetMessage : undefined} style={{ scrollMarginTop: 76 }} className={`aw-source-msg ${isCited ? "cited" : ""}`}>
                               <div className="aw-source-msg-head">
                                 <span>#{m.ordinal} · {m.role}</span>
                                 {isCited && <span style={{ color: "var(--aw-cyan)" }}>Cited</span>}
