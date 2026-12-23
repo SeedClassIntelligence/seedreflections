@@ -339,3 +339,28 @@ def explorer(runtime, ws, allowed, body):
             suggestions = similar(db,runtime,ws,query,Encoder(),**opts)
         return dict(ready=True,graph=graph,more=more,semantic=has_vectors,suggestions=suggestions,**data)
 
+
+def packet(runtime, ws, query, allowed, limit=8, human=False, earliest=False):
+    """Bounded excerpts for search_archive. Never present a hit as verified authorship."""
+    import logging
+    if not query.strip() or '"' in query or not location(runtime,ws).is_file():
+        return None
+    try:
+        with connect(runtime,ws) as db:
+            if not available(db,runtime,ws):
+                return None
+            page = search(db,runtime,ws,query,allowed,role='human' if human else '',
+                          earliest=earliest,limit=limit)
+            if page['stale']:
+                return None
+            return dict(query=query,match_kind='token_phrase',total_matches=page['threads'],
+                        matching_passages=page['matches'],showing=len(page['results']),
+                        notice=('Excerpts across all branches. Cite message IDs. Speaker labels do not prove '
+                                'authorship or model identity. An early mention does not prove original intent. '
+                                'Check corrections and distinguish alternate or unresolved branches.'),
+                        results=[dict(r,conversation_id=r['cid'],message_id=r['mid'],platform=r['app'],
+                                      date=r['recorded']) for r in page['results']])
+    except (OSError,sqlite3.Error,ValueError):
+        logging.warning('Evidence unavailable for archive search',exc_info=True)
+        return None
+

@@ -24,3 +24,15 @@ def test_explorer(runtime):
     assert not explore(body,session,rt)['ready']
     assert ev.build(rt,'work',topic_catalog.current_revision(rt,'work'))==1
     assert explore(body,session,rt)['threads']==2
+
+def test_assistant_packet(runtime):
+    rt = runtime
+    cid = ingest(rt,'Seed-Class Intelligence Architecture')
+    rev = topic_catalog.current_revision(rt,'work')
+    ev.build(rt,'work',rev)
+    assert ev.packet(rt,'work','seed class',set())['total_matches']==0
+    row = ev.packet(rt,'work','seed class',{cid},human=True,earliest=True)['results'][0]
+    assert row['message_id'] and row['conversation_id']==cid
+    assert ev.packet(rt,'work','"seed class"',None) is None
+    assert ev.packet(rt,'other','seed class',None) is None
+

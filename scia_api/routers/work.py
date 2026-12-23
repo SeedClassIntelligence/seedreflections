@@ -152,11 +152,13 @@ BASE_TOOLS = [
     },
     {
         "name": "search_archive",
-        "description": "Search the user's normalized conversation archive in this workspace. Unquoted searches return broad candidates, possibly across turns. Use double quotes for a literal phrase within one message.",
+        "description": "Find source passages by short phrase. Unquoted searches prefer indexed token phrases across branches, falling back to broad candidates. Double quotes require literal text. For origins, request earliest human messages, compare corrections and cite evidence. Never infer a model from the source app.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "Search query terms."},
+                "human_only": {"type":"boolean","description":"Only indexed human-role passages."},
+                "earliest": {"type":"boolean","description":"Order indexed results by recorded message date."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 15, "default": 8},
             },
             "required": ["query"],
@@ -1284,6 +1286,18 @@ def _prepare_work_turn(
                         ),
                     }
             query_str = str(args.get("query") or "")
+            from scia_api import evidence
+            human = args.get("human_only") is True
+            earliest = args.get("earliest") is True
+            packet = evidence.packet(runtime, ws_id, query_str, project_allowed_ids,
+                                     min(15,max(1,int(args.get("limit") or 8))),human,earliest)
+            if packet and (packet["results"] or human or earliest):
+                for item in packet["results"]:
+                    if item["kind"] != "attachment":
+                        note_source(item["cid"],item["title"],[item["ordinal"]])
+                return dict(packet,project_isolated=bool(active_project_id))
+            if human or earliest:
+                return {"error":"Filtered search requires a current index and an unquoted phrase."}
             rows, total_matches = archive_bridge.list_conversations(
                 runtime,
                 ws_id,
