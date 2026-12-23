@@ -95,6 +95,44 @@ class VerbatimCompilerAndPromptsTests(unittest.TestCase):
         )
         return imp["conversation_ids"][0], imp["conversation_ids"][1]
 
+    def test_originals_stream_read_and_reopen(self):
+        from scia_api import evidence, topic_catalog
+        app = create_app(mode="local", data_dir=self.tmp / "exact")
+        rt = app.state.runtime
+        client = TestClient(app)
+        bodies = [f"# SF-{i:02d} — SeedFlow Methodology\nPosition: {i} of 43\n"
+                  + "preserve **this** <script> ✓\r\n" * 40 + f"end-{i}  \n" for i in range(1,44)]
+        rt.repo.import_conversations("local", [
+            dict(title="MIKH", source_platform="chatgpt",
+                 messages=[dict(role="assistant",content=b) for b in reversed(bodies)])
+        ])
+        rev = evidence.source_revision(rt,"local",topic_catalog.current_revision(rt,"local"))
+        evidence.build(rt,"local",rev)
+        prompt = "Give me all 43 full SeedFlow descriptions exactly as written"
+        def ask(**kwargs):
+            res = client.post("/api/v2/work/stream", json={"prompt":prompt, **kwargs})
+            self.assertEqual(res.status_code, 200, res.text[:300])
+            tag, payload = _parse_sse(res.text)[-1]
+            self.assertEqual(tag,"done",payload)
+            return payload
+        with patch.object(ModelGatewayV2,"stream_chat",side_effect=AssertionError("provider called")):
+            done = ask()
+            sid = done["session_id"]
+            src, = done["sources"]
+            self.assertEqual(done["usage"]["cost_usd"],0)
+            self.assertEqual(len(src["messages"]),43)
+            self.assertEqual(ask(session_id=sid,prompt="Give them to me verbatim")["sources"],[src])
+            self.assertFalse(ask(search_scope="attached_only",attached_conversation_ids=["other"])["sources"])
+        saved = client.get("/api/v2/work/sessions/"+sid).json()
+        self.assertEqual(saved["turns"][-1]["cited_sources"],[src])
+        self.assertNotIn("preserve **this**",json.dumps(saved))
+        req = dict(conversation_id=src["conversation_id"],**src["originals"])
+        resp = client.post("/api/v2/work/originals",json=req)
+        self.assertEqual(resp.status_code,200,resp.text[:200])
+        self.assertEqual([x["body"] for x in resp.json()["documents"]],bodies)
+        req["fingerprint"]="0"*64
+        self.assertEqual(client.post("/api/v2/work/originals",json=req).status_code,409)
+
     def test_compile_conversation_messages_verbatim_and_http_routes(self) -> None:
         app = create_app(mode="local", data_dir=self.tmp / "app1")
         rt = app.state.runtime

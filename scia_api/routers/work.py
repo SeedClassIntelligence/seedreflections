@@ -989,6 +989,25 @@ def download_generated_file(
     )
 
 
+class OriginalsRequest(BaseModel):
+    conversation_id: str = Field(min_length=1, max_length=512)
+    total: int = Field(ge=2, le=200)
+    seed: bool
+    fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.post("/work/originals")
+def read_originals(body: OriginalsRequest, session: SessionContext = Depends(require_authenticated),
+                   runtime: AppRuntime = Depends(get_runtime)):
+    from fastapi.responses import JSONResponse
+    from scia_api.numbered_documents import collect
+    query = f"{body.total} {'SeedFlow ' if body.seed else ''}methodologies"
+    result = collect(runtime, session.workspace_id, query, {body.conversation_id}, read=True)
+    if not result or result.get("originals", {}).get("fingerprint") != body.fingerprint:
+        raise HTTPException(409, "The originals have changed or cannot be verified. Run the lookup again.")
+    return JSONResponse({"documents": result["documents"]}, headers={"Cache-Control": "no-store"})
+
+
 def _prepare_work_turn(
     body: WorkStreamBody,
     session: SessionContext,
@@ -1034,6 +1053,55 @@ def _prepare_work_turn(
     work_repo.append_turn(ws_id, session_id, "user", body.prompt)
     refreshed_sess = work_repo.get_session(ws_id, session_id)
     session_title = ((refreshed_sess or {}).get("session") or {}).get("title") or "Untitled work thread"
+
+    # Exact retrieval never passes the original documents through the model, tools,
+    # chat history or a revision pass. Persist only the ordered source manifest.
+    from scia_api import numbered_documents as numbered
+    collection_scope = project_allowed_ids
+    if body.search_scope == "attached_only" or (explicit_attached_ids and body.search_scope == "auto"):
+        collection_scope = explicit_attached_ids
+    lookup = body.prompt
+    previous = None
+    if numbered.wants_originals(lookup) and not numbered.requested(lookup) and prior_turns:
+        refs = prior_turns[-1].get("cited_sources") or []
+        if len(refs) == 1 and refs[0].get("originals") and re.search(
+            r"\b(?:them|those|all of these|these descriptions)\b", lookup, re.I
+        ):
+            previous = refs[0]["originals"]
+            lookup = f"{previous['total']} {'SeedFlow ' if previous['seed'] else ''}methodologies"
+            ids = {refs[0]["conversation_id"]}
+            collection_scope = ids if collection_scope is None else ids & collection_scope
+    if numbered.requested(lookup) and numbered.wants_originals(body.prompt):
+        def originals_events():
+            yield "session", {"session_id": session_id, "title": session_title}
+            check = evaluate_hosted_prompt(body.prompt, mode=runtime.mode)
+            if not check.allowed:
+                runtime.event_bus.publish(ws_id, "abuse.blocked", {"category": check.category, "session_id": session_id})
+                yield "error", {"session_id": session_id, "detail": check.message, "charge_unknown": False}
+                return
+            yield "step", {"id": "originals", "label": "Checking the original messages", "status": "in_progress"}
+            found = numbered.collect(runtime, ws_id, lookup, collection_scope)
+            sources = []
+            answer = "I couldn't verify one complete collection in the selected archive. Check the thread, scope and indexing status."
+            if previous and (not found or found.get("originals") != previous):
+                answer = "The previous collection could not be verified again. Please repeat the original search."
+            elif found:
+                src = dict(conversation_id=found["cid"], title=found["title"], messages=found["ordinals"])
+                sources.append(src)
+                if found.get("originals"):
+                    src["originals"] = found["originals"]
+                    answer = f"**{len(found['ordinals'])} original documents** · Retrieved directly from the archived messages in numbered order."
+                else:
+                    answer = "I couldn't verify a complete set. No missing text was generated.\n\n" + found["text"]
+            if cancel_check and cancel_check():
+                yield "done", {"session_id": session_id, "cancelled": True}
+                return
+            usage = dict(prompt_tokens=0, completion_tokens=0, cost_usd=0)
+            work_repo.append_turn(ws_id, session_id, "assistant", answer, cited_sources=sources, usage=usage)
+            yield "step", {"id": "originals", "label": "Source check complete", "status": "done"}
+            yield "delta", {"text": answer}
+            yield "done", dict(session_id=session_id, title=session_title, sources=sources, usage=usage, cancelled=False)
+        return session_id, originals_events()
 
     api_key = (
         runtime.gateway.resolve_workspace_key(ws_id, body.provider)
@@ -2186,7 +2254,7 @@ def _prepare_work_turn(
             yield ("step", {"id": "attach", "label": f"Loaded {len(attachment_blocks)} attached source(s)", "status": "done"})
         try:
             from scia_api.numbered_documents import collect
-            collection = collect(runtime, ws_id, body.prompt, project_allowed_ids)
+            collection = collect(runtime, ws_id, body.prompt, collection_scope)
             if collection:
                 note_source(collection["cid"], collection["title"], collection["ordinals"])
                 messages.append({"role": "user", "content": (

@@ -5,6 +5,14 @@ from scia_api import evidence, numbered_documents as docs
 
 
 class CollectionTests(unittest.TestCase):
+    def test_retrieval_intent(self):
+        for prompt in ("Give me all 43 SeedFlow methodologies", "All SeedFlow descriptions verbatim",
+                       "Show me the full descriptions of the 43 SeedFlow methodologies"):
+            self.assertTrue(docs.wants_originals(prompt))
+            self.assertEqual(docs.requested(prompt), 43)
+        self.assertFalse(docs.wants_originals("Summarize all 43 full SeedFlow descriptions"))
+        self.assertFalse(docs.wants_originals("Give me all 43 SeedFlow methodologies, titles only"))
+
     def test_complete_scoped_and_ambiguous(self):
         db = sqlite3.connect(':memory:')
         self.addCleanup(db.close)
@@ -32,4 +40,5 @@ class CollectionTests(unittest.TestCase):
             self.assertIn('Missing positions — 3',result['text'])
             self.assertIn('Ambiguous positions excluded below — 2',result['text'])
             self.assertEqual(len(result['ordinals']),41)
+            self.assertNotIn('originals',result)
         self.assertIsNone(docs.requested('What is SCIA?'))

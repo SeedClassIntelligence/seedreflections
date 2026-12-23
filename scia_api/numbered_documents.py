@@ -1,5 +1,7 @@
 """Verify numbered documents from stored bodies, independently of LLM sampling."""
 import re
+import hashlib
+import json
 from scia_api import evidence
 
 _POSITION = re.compile(r"(?im)^\s*[*# ]*position[*: ]+(\d{1,3})\s+of\s+(\d{1,3})\b")
@@ -13,20 +15,31 @@ def requested(prompt):
     seed = bool(re.search(r"\bseed[\s-]?flow\b", prompt, re.I))
     if not m and seed and re.search(r"\ball\b.*\bmethodologies\b", prompt, re.I):
         return 43
+    if seed and not m and re.search(r'\b(?:43|all)\b', prompt, re.I) and re.search(r'\b(?:descriptions?|methodologies|methods|documents)\b', prompt, re.I):
+        return 43
     return int(m[1]) if m and 2 <= int(m[1]) <= 200 else None
 
 
-def collect(runtime, ws, prompt, allowed=None):
+def wants_originals(prompt):
+    return bool(re.search(
+        r'\b(?:verbatim|unabridged|word.for.word|as (?:they were |originally )?written|'
+        r'exact(?:ly)?|in full|full(?:y descriptive)?|complete|original (?:text|descriptions?)|'
+        r'(?:give|show|retrieve|pull|download|export|compile)(?: me)? all|'
+        r'without (?:paraphrasing|summari[sz]ing))\b', prompt, re.I
+    )) and not re.search(r'\b(?:summari[sz]e|summary|compare|analy[sz]e|rewrite|headings only|titles only)\b', prompt, re.I)
+
+
+def collect(runtime, ws, prompt, allowed=None, *, read=False):
     total = requested(prompt)
     if not total or not evidence.location(runtime, ws).is_file():
         return None
     with evidence.connect(runtime, ws) as db:
         if not evidence.available(db, runtime, ws):
             return None
-        return scan(db, runtime, ws, prompt, allowed, total)
+        return scan(db, runtime, ws, prompt, allowed, total, read=read)
 
 
-def scan(db, runtime, ws, prompt, allowed, total):
+def scan(db, runtime, ws, prompt, allowed, total, *, read=False):
     clause, args = evidence.filters(allowed)
     seed = bool(re.search(r"\bseed[\s-]?flow\b", prompt, re.I))
     expr = f'position AND "of {total}"'
@@ -54,12 +67,14 @@ def scan(db, runtime, ws, prompt, allowed, total):
         group = groups.setdefault(key, dict(cid=row['cid'], title=row['title'], entries={}, duplicates=set()))
         if n in group['entries']:
             group['duplicates'].add(n)
-        group['entries'][n] = (row['ordinal'], title[0].lstrip('# '), len(body))
+        group['entries'][n] = (row['ordinal'], title[0].lstrip('# '), len(body),
+                               row['mid'], hashlib.sha256(body.encode()).hexdigest(),
+                               body if read else None)
     if not groups:
         return None
     # Never join positions from distinct threads or across alternate versions.
     def rank(g):
-        return (len(g['entries']), bool(g['title'] and g['title'].casefold() in prompt.casefold()))
+        return (bool(g['title'] and g['title'].casefold() in prompt.casefold()), len(g['entries']))
     group = max(groups.values(), key=rank)
     if sum(rank(g) == rank(group) for g in groups.values()) > 1:
         return None
@@ -72,8 +87,20 @@ def scan(db, runtime, ws, prompt, allowed, total):
     if group['duplicates']:
         lines.append("Ambiguous positions excluded below — " + ", ".join(map(str, sorted(group['duplicates']))))
     ordinals = []
+    identities = []
+    documents = []
     for n in sorted(entries.keys() - group['duplicates']):
-        ordinal, name, size = entries[n]
+        ordinal, name, size, mid, digest, body = entries[n]
+        identities.append((n, ordinal, mid, digest))
+        if read:
+            documents.append(dict(position=n, ordinal=ordinal, name=name, body=body))
         ordinals.append(ordinal)
         lines.append(f"- {name} · #{ordinal} · {size:,} characters")
-    return dict(cid=group['cid'], title=group['title'], ordinals=ordinals, text="\n".join(lines))
+    result = dict(cid=group['cid'], title=group['title'], ordinals=ordinals, text="\n".join(lines))
+    if len(set(ordinals)) == total:
+        fingerprint = json.dumps([ws, group['cid'], identities], ensure_ascii=False)
+        result['originals'] = dict(total=total, seed=seed,
+                                   fingerprint=hashlib.sha256(fingerprint.encode()).hexdigest())
+        if read:
+            result['documents'] = documents
+    return result
