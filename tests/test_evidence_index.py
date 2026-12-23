@@ -91,3 +91,21 @@ class EvidenceTest(unittest.TestCase):
         self.assertFalse(e.neighborhood(db,allowed=set())['nodes'])
         self.assertFalse(e.neighborhood(db,query='database',role='human')['nodes'])
 
+
+    def test_semantic(self):
+        from scia_api import evidence as e
+        import numpy
+        class Encoder:
+            np=numpy
+            def encode(self,texts):
+                v=numpy.zeros((1,256))
+                v[0,int('database' in texts[0] or 'sql' in texts[0])]=1
+                return v
+        db,runtime=self.index()
+        enc=Encoder()
+        e.embed(db,1,self.read()[1],enc)
+        self.assertEqual(e.similar(db,runtime,'w','sql',enc)[0]['mid'],'a')
+        self.assertFalse(e.similar(db,runtime,'w','sql',enc,allowed=set()))
+        e.replace(db,0,'c','x','y',None,{},[])
+        self.assertEqual(db.execute('select count(*) from embeddings').fetchone()[0],0)
+

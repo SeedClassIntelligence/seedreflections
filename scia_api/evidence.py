@@ -198,3 +198,55 @@ def neighborhood(db, allowed=None, module='', query='', app='', role='', offset=
         nodes.append(dict(r))
     return dict(platforms=platforms,modules=related,nodes=nodes,relation='co-occurrence')
 
+
+SCHEMA += """
+CREATE TABLE IF NOT EXISTS embeddings(pid INTEGER, start INTEGER, vector BLOB,
+ PRIMARY KEY(pid,start)) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS clear_embeddings AFTER DELETE ON passages
+ BEGIN DELETE FROM embeddings WHERE pid=OLD.pid; END;
+"""
+
+
+def embed(db, tid, items, encoder):
+    if encoder is None:
+        return
+    np = encoder.np
+    pids = db.execute('SELECT pid FROM passages WHERE tid=? ORDER BY pid',(tid,))
+    for (pid,),item in zip(pids,items,strict=True):
+        for start in range(0,len(item.body),1920):
+            vec = encoder.encode([item.body[start:start+2048]])[0]
+            data = np.rint(vec * 127).astype(np.int8).tobytes()
+            db.execute('INSERT INTO embeddings VALUES(?,?,?)',(pid,start,data))
+            if start+2048 >= len(item.body):
+                break
+
+
+def similar(db, runtime, ws, query, encoder, allowed=None, app='', role='', limit=10, module=''):
+    """Bounded memory cosine scan of persisted vectors. One suggestion per thread."""
+    np = encoder.np
+    q = encoder.encode([query])[0]
+    cond,args = filters(allowed,app,role)
+    if module=='unassigned':
+        cond += ' AND NOT EXISTS(SELECT 1 FROM tags t WHERE t.tid=threads.tid)'
+    elif module:
+        cond += ' AND EXISTS(SELECT 1 FROM tags t WHERE t.tid=threads.tid AND t.module=?)'
+        args.append(module)
+    rows = db.execute("""SELECT pid,start,vector,cid FROM embeddings JOIN passages USING(pid)
+        JOIN threads USING(tid) WHERE 1""" + cond,args)
+    best = {}
+    while batch := rows.fetchmany(1024):
+        mat = np.frombuffer(b''.join(r[2] for r in batch),dtype=np.int8).reshape(-1,256).astype(np.float32)
+        scores = (mat*q).sum(axis=1) / np.maximum(1,np.linalg.norm(mat,axis=1))
+        for i in np.flatnonzero(scores>=0.30):
+            pid,start,_,cid = batch[int(i)]
+            best[cid] = max(best.get(cid,(0,0,0)),(float(scores[i]),pid,start))
+    out = []
+    for score,pid,start in sorted(best.values(),reverse=True)[:limit]:
+        row = db.execute('SELECT * FROM passages JOIN threads USING(tid) WHERE pid=?',(pid,)).fetchone()
+        body = source_body(runtime,ws,row)
+        if body is not None:
+            fields = {k:row[k] for k in ('cid','mid','ordinal','title','app','recorded','role','branch','kind')}
+            out.append(dict(fields,score=round(score,4),offset=start,snippet=body[start:start+500],
+                            relation='suggestion'))
+    return out
+
